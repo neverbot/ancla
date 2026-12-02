@@ -9,8 +9,13 @@ import CTreeSitterMarkdownInline
 /// continuations such as a quote's `> ` on later lines) are cut out of the ranges handed to the inline parse. The
 /// result is one tree of named nodes where each inline region holds the inline grammar's nodes.
 ///
-/// Not thread-safe: use one parser per thread.
+/// Not Sendable: keep each parser within one isolation domain.
 public final class MarkdownParser {
+    /// Nodes at this depth keep their kind and range but lose their children. Every recursion over the tree
+    /// (traversal, `sExpression`, destruction of the nested nodes) is bounded by this depth, so deeply nested input
+    /// cannot overflow the stack.
+    public static let maximumDepth = 256
+
     private let parser: OpaquePointer
 
     public init() {
@@ -24,8 +29,10 @@ public final class MarkdownParser {
 
     public func parse(_ text: SourceText) -> SyntaxTree {
         guard !text.bytes.isEmpty else {
-            return SyntaxTree(root: SyntaxNode(kind: "document", range: ByteRange(0, 0), children: []), hasError: false)
+            let root = SyntaxNode(kind: "document", range: ByteRange(0, 0), children: [])
+            return SyntaxTree(root: root, hasError: false, isTruncated: false)
         }
+        precondition(text.bytes.count <= Int(UInt32.max), "tree-sitter reads at most 4 GiB")
         return text.bytes.withUnsafeBufferPointer { buffer in
             buffer.withMemoryRebound(to: CChar.self) { characters in
                 let source = Source(base: characters.baseAddress, length: UInt32(characters.count))
@@ -33,14 +40,14 @@ public final class MarkdownParser {
                 ts_parser_set_language(parser, tree_sitter_markdown())
                 guard let blockTree = ts_parser_parse_string(parser, nil, source.base, source.length) else {
                     let empty = SyntaxNode(kind: "document", range: ByteRange(0, text.bytes.count), children: [])
-                    return SyntaxTree(root: empty, hasError: true)
+                    return SyntaxTree(root: empty, hasError: true, isTruncated: false)
                 }
                 defer { ts_tree_delete(blockTree) }
                 let blockRoot = ts_tree_root_node(blockTree)
-                var hasError = ts_node_has_error(blockRoot)
+                var flags = Flags(hasError: ts_node_has_error(blockRoot), isTruncated: false)
                 ts_parser_set_language(parser, tree_sitter_markdown_inline())
-                let root = convertBlock(blockRoot, source: source, hasError: &hasError)
-                return SyntaxTree(root: root, hasError: hasError)
+                let root = convertBlock(blockRoot, depth: 0, source: source, flags: &flags)
+                return SyntaxTree(root: root, hasError: flags.hasError, isTruncated: flags.isTruncated)
             }
         }
     }
@@ -50,22 +57,31 @@ public final class MarkdownParser {
         let length: UInt32
     }
 
-    private func convertBlock(_ node: TSNode, source: Source, hasError: inout Bool) -> SyntaxNode {
+    private struct Flags {
+        var hasError: Bool
+        var isTruncated: Bool
+    }
+
+    private func convertBlock(_ node: TSNode, depth: Int, source: Source, flags: inout Flags) -> SyntaxNode {
         let kind = Self.kind(of: node)
         let range = Self.range(of: node)
+        if depth >= Self.maximumDepth {
+            if ts_node_named_child_count(node) > 0 { flags.isTruncated = true }
+            return SyntaxNode(kind: kind, range: range, children: [])
+        }
         if kind == "inline" || kind == "pipe_table_cell" {
-            return SyntaxNode(kind: kind, range: range, children: parseInline(node, source: source, hasError: &hasError))
+            return SyntaxNode(kind: kind, range: range, children: parseInline(node, depth: depth + 1, source: source, flags: &flags))
         }
         var children: [SyntaxNode] = []
         let count = ts_node_named_child_count(node)
         children.reserveCapacity(Int(count))
         for index in 0..<count {
-            children.append(convertBlock(ts_node_named_child(node, index), source: source, hasError: &hasError))
+            children.append(convertBlock(ts_node_named_child(node, index), depth: depth + 1, source: source, flags: &flags))
         }
         return SyntaxNode(kind: kind, range: range, children: children)
     }
 
-    private func parseInline(_ node: TSNode, source: Source, hasError: inout Bool) -> [SyntaxNode] {
+    private func parseInline(_ node: TSNode, depth: Int, source: Source, flags: inout Flags) -> [SyntaxNode] {
         var ranges: [TSRange] = []
         var startByte = ts_node_start_byte(node)
         var startPoint = ts_node_start_point(node)
@@ -84,18 +100,31 @@ public final class MarkdownParser {
         let accepted = ranges.withUnsafeBufferPointer {
             ts_parser_set_included_ranges(parser, $0.baseAddress, UInt32($0.count))
         }
-        guard accepted, let tree = ts_parser_parse_string(parser, nil, source.base, source.length) else {
-            hasError = true
+        guard accepted else {
+            assertionFailure("tree-sitter rejected ordered inline ranges")
+            flags.hasError = true
+            return []
+        }
+        guard let tree = ts_parser_parse_string(parser, nil, source.base, source.length) else {
+            flags.hasError = true
             return []
         }
         defer { ts_tree_delete(tree) }
         let root = ts_tree_root_node(tree)
-        if ts_node_has_error(root) { hasError = true }
-        return (0..<ts_node_named_child_count(root)).map { convertInline(ts_node_named_child(root, $0)) }
+        if ts_node_has_error(root) { flags.hasError = true }
+        return (0..<ts_node_named_child_count(root)).map {
+            convertInline(ts_node_named_child(root, $0), depth: depth, flags: &flags)
+        }
     }
 
-    private func convertInline(_ node: TSNode) -> SyntaxNode {
-        let children = (0..<ts_node_named_child_count(node)).map { convertInline(ts_node_named_child(node, $0)) }
+    private func convertInline(_ node: TSNode, depth: Int, flags: inout Flags) -> SyntaxNode {
+        if depth >= Self.maximumDepth {
+            if ts_node_named_child_count(node) > 0 { flags.isTruncated = true }
+            return SyntaxNode(kind: Self.kind(of: node), range: Self.range(of: node), children: [])
+        }
+        let children = (0..<ts_node_named_child_count(node)).map {
+            convertInline(ts_node_named_child(node, $0), depth: depth + 1, flags: &flags)
+        }
         return SyntaxNode(kind: Self.kind(of: node), range: Self.range(of: node), children: children)
     }
 

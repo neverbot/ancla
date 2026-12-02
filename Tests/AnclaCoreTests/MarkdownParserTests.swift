@@ -40,10 +40,31 @@ import Testing
         #expect(link.map { text.substring($0.range) } == "[x](y.md)")
     }
 
-    @Test func oneParserParsesManyDocuments() {
-        for _ in 0..<3 {
-            let (_, tree) = parse("text with `code`\n")
-            #expect(tree.root.descendants(ofKind: "code_span").count == 1)
-        }
+    @Test func oneParserParsesDifferentDocumentsInSequence() {
+        let (tableText, table) = parse("| a | [t](t.md) |\n|---|---|\n")
+        #expect(table.root.descendants(ofKind: "link_destination").map { tableText.substring($0.range) } == ["t.md"])
+        let (quoteText, quote) = parse("> q [l](l.md)\n> more\n")
+        #expect(quote.root.descendants(ofKind: "link_destination").map { quoteText.substring($0.range) } == ["l.md"])
+        let (_, plain) = parse("plain `code`\n")
+        #expect(plain.root.descendants(ofKind: "code_span").count == 1)
+    }
+
+    @Test func deeplyNestedInlineContentIsTruncated() {
+        let input = String(repeating: "*a ", count: 5000) + "x" + String(repeating: " b*", count: 5000)
+        let (_, tree) = parse(input)
+        #expect(tree.isTruncated)
+        #expect(!tree.root.sExpression.isEmpty)
+        #expect(!tree.root.descendants(ofKind: "emphasis").isEmpty)
+    }
+
+    @Test func ordinaryDocumentsAreNotTruncated() {
+        let (_, tree) = parse("# Title\n\ntext *a **b** c*\n")
+        #expect(!tree.isTruncated)
+    }
+
+    @Test func malformedInputReportsErrors() {
+        let (_, tree) = parse("\0\0")
+        #expect(tree.hasError)
+        #expect(!tree.root.descendants(ofKind: "ERROR").isEmpty)
     }
 }

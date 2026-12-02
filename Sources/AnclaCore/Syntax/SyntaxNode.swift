@@ -40,4 +40,6 @@ public struct SyntaxTree: Sendable {
     public let root: SyntaxNode
     /// Whether the parser had to recover from text it could not fit the grammar to.
     public let hasError: Bool
+    /// Whether some nodes deeper than `MarkdownParser.maximumDepth` were left without children.
+    public let isTruncated: Bool
 }
