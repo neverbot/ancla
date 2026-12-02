@@ -124,4 +124,19 @@ import Testing
     @Test func malformedBytesReportSyntaxErrors() {
         #expect(MarkdownDocument("\0\0").hasSyntaxErrors)
     }
+
+    @Test func veryDeepEmphasisInHeadingsAndTasks() {
+        let deep = String(repeating: "*a ", count: 5000) + "x" + String(repeating: " b*", count: 5000)
+        let heading = MarkdownDocument("# " + deep)
+        #expect(heading.headings.count == 1)
+        #expect(!(heading.headings.first?.title ?? "").isEmpty)
+        let task = MarkdownDocument("- [ ] " + deep)
+        #expect(task.tasks.count == 1)
+        #expect(!(task.tasks.first?.title ?? "").isEmpty)
+    }
+
+    @Test func labelsCollapseCRLF() {
+        let document = MarkdownDocument("[a b][]\r\n\r\n[a\r\nb]: ab.md\r\n")
+        #expect(document.links.map(\.destination) == ["ab.md"])
+    }
 }

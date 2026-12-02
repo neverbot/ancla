@@ -14,41 +14,57 @@ enum PlainText {
         of(node, in: text, upTo: node.range.end)
     }
 
+    private enum Work {
+        case bytes(ByteRange)
+        case node(SyntaxNode, clip: Int)
+    }
+
+    /// Walks the nodes with an explicit stack, so nesting depth never grows the call stack.
     static func of(_ node: SyntaxNode, in text: SourceText, upTo clip: Int) -> String {
-        if dropped.contains(node.kind) { return "" }
-        switch node.kind {
-        case "inline_link", "full_reference_link", "collapsed_reference_link", "shortcut_link":
-            return node.first("link_text").map { of($0, in: text, upTo: clip) } ?? ""
-        case "image":
-            return node.first("image_description").map { of($0, in: text, upTo: clip) } ?? ""
-        case "backslash_escape":
-            return String(text.substring(node.range).dropFirst())
-        case "hard_line_break":
-            return " "
-        case "entity_reference":
-            let name = String(text.substring(node.range).dropFirst().dropLast())
-            return entities[name].map { String($0) } ?? text.substring(node.range)
-        case "numeric_character_reference":
-            var digits = String(text.substring(node.range).dropFirst(2).dropLast())
-            var radix = 10
-            if digits.first == "x" || digits.first == "X" {
-                digits.removeFirst()
-                radix = 16
+        var result = ""
+        var stack: [Work] = [.node(node, clip: clip)]
+        while let work = stack.popLast() {
+            switch work {
+            case .bytes(let range):
+                result += text.substring(range)
+            case .node(let node, let clip):
+                if dropped.contains(node.kind) { continue }
+                switch node.kind {
+                case "inline_link", "full_reference_link", "collapsed_reference_link", "shortcut_link":
+                    if let linkText = node.first("link_text") { stack.append(.node(linkText, clip: clip)) }
+                case "image":
+                    if let description = node.first("image_description") { stack.append(.node(description, clip: clip)) }
+                case "backslash_escape":
+                    result += String(text.substring(node.range).dropFirst())
+                case "hard_line_break":
+                    result += " "
+                case "entity_reference":
+                    let name = String(text.substring(node.range).dropFirst().dropLast())
+                    result += entities[name].map { String($0) } ?? text.substring(node.range)
+                case "numeric_character_reference":
+                    var digits = String(text.substring(node.range).dropFirst(2).dropLast())
+                    var radix = 10
+                    if digits.first == "x" || digits.first == "X" {
+                        digits.removeFirst()
+                        radix = 16
+                    }
+                    let value = UInt32(digits, radix: radix) ?? 0
+                    result += String(Unicode.Scalar(value).flatMap { value == 0 ? nil : $0 } ?? "\u{FFFD}")
+                default:
+                    let end = min(node.range.end, clip)
+                    var items: [Work] = []
+                    var cursor = node.range.start
+                    for child in node.children where child.range.start < end {
+                        items.append(.bytes(ByteRange(cursor, child.range.start)))
+                        items.append(.node(child, clip: end))
+                        cursor = max(cursor, min(child.range.end, end))
+                    }
+                    if cursor < end { items.append(.bytes(ByteRange(cursor, end))) }
+                    stack.append(contentsOf: items.reversed())
+                }
             }
-            let value = UInt32(digits, radix: radix) ?? 0
-            return String(Unicode.Scalar(value).flatMap { value == 0 ? nil : $0 } ?? "\u{FFFD}")
-        default:
-            let end = min(node.range.end, clip)
-            var result = ""
-            var cursor = node.range.start
-            for child in node.children where child.range.start < end {
-                result += text.substring(ByteRange(cursor, child.range.start))
-                result += of(child, in: text, upTo: end)
-                cursor = max(cursor, min(child.range.end, end))
-            }
-            if cursor < end { result += text.substring(ByteRange(cursor, end)) }
-            return result
         }
+        return result
     }
 
     private static let entities: [String: Character] = [

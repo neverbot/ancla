@@ -212,7 +212,7 @@ struct DocumentBuilder {
             label = label.dropFirst().dropLast()
         }
         return String(label).folding(options: [.caseInsensitive], locale: nil)
-            .split(whereSeparator: { " \t\n\r".contains($0) }).joined(separator: " ")
+            .split(whereSeparator: { $0 == " " || $0 == "\t" || $0.isNewline }).joined(separator: " ")
     }
 
     /// `[^1]` labels name footnotes, which are not links.
