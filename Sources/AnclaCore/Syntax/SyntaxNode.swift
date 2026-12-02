@@ -18,9 +18,10 @@ public struct SyntaxNode: Sendable, Equatable {
 
     /// Visits every descendant, parents before children, in document order. The node itself is not visited.
     public func forEachDescendant(_ body: (SyntaxNode) -> Void) {
-        for child in children {
-            body(child)
-            child.forEachDescendant(body)
+        var stack = Array(children.reversed())
+        while let node = stack.popLast() {
+            body(node)
+            stack.append(contentsOf: node.children.reversed())
         }
     }
 

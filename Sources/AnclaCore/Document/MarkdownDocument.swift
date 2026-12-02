@@ -33,6 +33,7 @@ public struct MathSpan: Sendable, Equatable {
     public let range: ByteRange
 }
 
+/// Not reported: bare URLs and `www.` autolinks, email autolinks, HTML anchors, and links whose text contains brackets.
 public struct Link: Sendable, Equatable {
     public enum Kind: String, Sendable, Codable {
         case inline, image, reference, autolink, wiki, wikiEmbed
@@ -48,6 +49,8 @@ public struct Link: Sendable, Equatable {
 public struct MarkdownDocument: Sendable {
     public let text: SourceText
     public let hasSyntaxErrors: Bool
+    /// The text nests deeper than the parser follows; content below that depth is not in the model.
+    public let isTruncated: Bool
     public let frontMatter: FrontMatter?
     public let headings: [Heading]
     /// Every link in document order.
@@ -62,6 +65,7 @@ public struct MarkdownDocument: Sendable {
         builder.visit(tree.root)
         self.text = text
         self.hasSyntaxErrors = tree.hasError
+        self.isTruncated = tree.isTruncated
         self.frontMatter = builder.frontMatter
         self.headings = builder.headings
         self.links = builder.finishLinks()
@@ -83,20 +87,32 @@ struct DocumentBuilder {
     var codeBlocks: [CodeBlock] = []
     var math: [MathSpan] = []
     private var links: [Link] = []
-    private var references: [(label: String, range: ByteRange)] = []
+    private var references: [(label: String, range: ByteRange, kind: Link.Kind)] = []
+    private var wikiRanges: [ByteRange] = []
     private var definitions: [String: String] = [:]
     private var slugger = HeadingSlugger()
 
     /// Inline nodes whose text is not prose, so `[[…]]` inside them is not a wiki link.
     private static let notProse: Set<String> = [
-        "code_span", "latex_block", "uri_autolink", "email_autolink", "html_tag", "inline_link", "image",
+        "code_span", "latex_block", "uri_autolink", "email_autolink", "html_tag", "inline_link",
     ]
 
     init(text: SourceText) {
         self.text = text
     }
 
-    mutating func visit(_ node: SyntaxNode) {
+    /// Walks the tree in document order with an explicit stack, so nesting depth never grows the call stack.
+    mutating func visit(_ root: SyntaxNode) {
+        var stack = [root]
+        while let node = stack.popLast() {
+            if process(node) {
+                stack.append(contentsOf: node.children.reversed())
+            }
+        }
+    }
+
+    /// Reads one node; false when its children are not to be visited.
+    private mutating func process(_ node: SyntaxNode) -> Bool {
         switch node.kind {
         case "minus_metadata":
             frontMatter = FrontMatter(format: .yaml, range: node.range)
@@ -112,10 +128,10 @@ struct DocumentBuilder {
         case "fenced_code_block":
             let language = node.first("info_string")?.first("language").map { text.substring($0.range) }
             codeBlocks.append(CodeBlock(language: language, range: node.range))
-            return
+            return false
         case "indented_code_block":
             codeBlocks.append(CodeBlock(language: nil, range: node.range))
-            return
+            return false
         case "list_item":
             let marker = node.children.first {
                 $0.kind == "task_list_marker_checked" || $0.kind == "task_list_marker_unchecked"
@@ -127,20 +143,27 @@ struct DocumentBuilder {
             }
         case "link_reference_definition":
             if let label = node.first("link_label"), let destination = node.first("link_destination") {
-                let key = Self.normalizedLabel(text.substring(label.range))
-                if definitions[key] == nil { definitions[key] = text.substring(destination.range) }
+                let raw = text.substring(label.range)
+                let key = Self.normalizedLabel(raw)
+                if !Self.isFootnote(raw), definitions[key] == nil { definitions[key] = text.substring(destination.range) }
             }
-            return
-        case "inline_link", "image":
+            return false
+        case "inline_link":
             let destination = node.first("link_destination").map { text.substring($0.range) } ?? ""
-            links.append(Link(kind: node.kind == "image" ? .image : .inline, destination: destination, range: node.range))
+            links.append(Link(kind: .inline, destination: destination, range: node.range))
+        case "image":
+            if let destination = node.first("link_destination") {
+                links.append(Link(kind: .image, destination: text.substring(destination.range), range: node.range))
+            } else if let label = node.first("link_label") ?? node.first("image_description") {
+                references.append((text.substring(label.range), node.range, .image))
+            }
         case "full_reference_link":
             if let label = node.first("link_label") {
-                references.append((text.substring(label.range), node.range))
+                references.append((text.substring(label.range), node.range, .reference))
             }
         case "collapsed_reference_link", "shortcut_link":
             if let label = node.first("link_text") {
-                references.append((text.substring(label.range), node.range))
+                references.append((text.substring(label.range), node.range, .reference))
             }
         case "uri_autolink":
             let destination = String(text.substring(node.range).dropFirst().dropLast())
@@ -149,23 +172,29 @@ struct DocumentBuilder {
             math.append(MathSpan(isDisplay: text.substring(node.range).hasPrefix("$$"), range: node.range))
         case "inline", "pipe_table_cell":
             var excluded: [ByteRange] = []
-            node.forEachDescendant { if Self.notProse.contains($0.kind) { excluded.append($0.range) } }
+            node.forEachDescendant {
+                if Self.notProse.contains($0.kind) || ($0.kind == "image" && $0.first("link_destination") != nil) {
+                    excluded.append($0.range)
+                }
+            }
             for wiki in WikiLinkScanner.scan(text.bytes, in: node.range, excluding: excluded) {
+                wikiRanges.append(wiki.range)
                 links.append(Link(kind: wiki.isEmbed ? .wikiEmbed : .wiki, destination: wiki.target, range: wiki.range))
             }
         default:
             break
         }
-        for child in node.children { visit(child) }
+        return true
     }
 
     /// Links in document order, with reference links whose label has a definition. A `[label]` without a
     /// definition is plain text.
-    mutating func finishLinks() -> [Link] {
+    func finishLinks() -> [Link] {
         var all = links
-        for reference in references {
-            if let destination = definitions[Self.normalizedLabel(reference.label)] {
-                all.append(Link(kind: .reference, destination: destination, range: reference.range))
+        for reference in references where !Self.isFootnote(reference.label) {
+            let insideWiki = wikiRanges.contains { $0.start <= reference.range.start && reference.range.end <= $0.end }
+            if !insideWiki, let destination = definitions[Self.normalizedLabel(reference.label)] {
+                all.append(Link(kind: reference.kind, destination: destination, range: reference.range))
             }
         }
         return all.sorted { ($0.range.start, $0.range.end) < ($1.range.start, $1.range.end) }
@@ -182,6 +211,14 @@ struct DocumentBuilder {
         if label.count >= 2, label.hasPrefix("["), label.hasSuffix("]") {
             label = label.dropFirst().dropLast()
         }
-        return label.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return String(label).folding(options: [.caseInsensitive], locale: nil)
+            .split(whereSeparator: { " \t\n\r".contains($0) }).joined(separator: " ")
+    }
+
+    /// `[^1]` labels name footnotes, which are not links.
+    static func isFootnote(_ rawLabel: String) -> Bool {
+        var label = Substring(rawLabel)
+        if label.hasPrefix("[") { label = label.dropFirst() }
+        return label.hasPrefix("^")
     }
 }

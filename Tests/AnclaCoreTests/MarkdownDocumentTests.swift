@@ -51,4 +51,77 @@ import Testing
     @Test func wellFormedTextHasNoSyntaxErrors() {
         #expect(!MarkdownDocument("# Title\n\nText.\n").hasSyntaxErrors)
     }
+
+    @Test func wikiEmbedsAreFoundInsideImageSyntax() {
+        let document = MarkdownDocument("see ![[a.png]] here and ![[b|x]]")
+        #expect(document.links.map(\.kind) == [.wikiEmbed, .wikiEmbed])
+        #expect(document.links.map(\.destination) == ["a.png", "b"])
+    }
+
+    @Test func referenceImagesResolveThroughDefinitions() {
+        let document = MarkdownDocument("![alt][r] ![r][] ![r]\n\n[r]: r.png")
+        #expect(document.links.map(\.kind) == [.image, .image, .image])
+        #expect(document.links.map(\.destination) == ["r.png", "r.png", "r.png"])
+        #expect(MarkdownDocument("![nothing]").links.isEmpty)
+    }
+
+    @Test func referencesInsideWikiLinksAreNotLinks() {
+        let document = MarkdownDocument("[[Note]]\n\n[Note]: n.md")
+        #expect(document.links.map(\.kind) == [.wiki])
+    }
+
+    @Test func footnotesAreNotLinks() {
+        #expect(MarkdownDocument("Text[^1]\n\n[^1]: note").links.isEmpty)
+    }
+
+    @Test func deepNestingDoesNotExhaustTheStack() {
+        let quoted = MarkdownDocument(String(repeating: "> ", count: 100) + "[a](a.md)\n")
+        #expect(quoted.links.map(\.destination) == ["a.md"])
+        let emphasis = MarkdownDocument("# " + String(repeating: "*a ", count: 300) + "x" + String(repeating: " b*", count: 300))
+        #expect(emphasis.headings.count == 1)
+    }
+
+    @Test func truncationIsReported() {
+        #expect(MarkdownDocument(String(repeating: "> ", count: 300) + "x\n").isTruncated)
+        #expect(!MarkdownDocument("# Title\n\n> quote\n").isTruncated)
+    }
+
+    @Test func linkTextWithBracketsIsAGrammarLimitation() {
+        #expect(!MarkdownDocument("[see [b] c](z.md)").links.contains { $0.destination == "z.md" })
+    }
+
+    @Test func definitionLabeledXIsAGrammarLimitation() {
+        let document = MarkdownDocument("[x]: y.md\n\nUse [x].")
+        #expect(document.links.isEmpty)
+    }
+
+    @Test func labelsMatchByCaseFoldingAndWhitespaceCollapse() {
+        #expect(MarkdownDocument("[STRASSE][]\n\n[Straße]: s.md").links.map(\.destination) == ["s.md"])
+        #expect(MarkdownDocument("[a  b][]\n\n[A B]: ab.md").links.map(\.destination) == ["ab.md"])
+    }
+
+    @Test func firstDefinitionWins() {
+        let document = MarkdownDocument("[r]\n\n[r]: one.md\n[r]: two.md")
+        #expect(document.links.map(\.destination) == ["one.md"])
+    }
+
+    @Test func definitionsInQuotesAndListItemsApplyEverywhere() {
+        let document = MarkdownDocument("Use [q] and [l].\n\n> [q]: q.md\n\n- [l]: l.md\n")
+        #expect(document.links.map(\.destination) == ["q.md", "l.md"])
+    }
+
+    @Test func tasksNestedInListsAndQuotes() {
+        let document = MarkdownDocument("- a\n  - [ ] inner\n\n> - [x] quoted\n")
+        #expect(document.tasks.map(\.title) == ["inner", "quoted"])
+        #expect(document.tasks.map(\.isDone) == [false, true])
+    }
+
+    @Test func tomlFrontMatter() {
+        let document = MarkdownDocument("+++\ntitle = 'x'\n+++\n")
+        #expect(document.frontMatter?.format == .toml)
+    }
+
+    @Test func malformedBytesReportSyntaxErrors() {
+        #expect(MarkdownDocument("\0\0").hasSyntaxErrors)
+    }
 }
