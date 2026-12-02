@@ -2,11 +2,23 @@ import Foundation
 
 /// A half-open range of UTF-8 byte offsets into a `SourceText`.
 public struct ByteRange: Hashable, Sendable, Codable {
-    public var start: Int
-    public var end: Int
+    public let start: Int
+    public let end: Int
 
     public init(_ start: Int, _ end: Int) {
         precondition(start <= end, "a range cannot end before it starts")
+        self.start = start
+        self.end = end
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let start = try container.decode(Int.self, forKey: .start)
+        let end = try container.decode(Int.self, forKey: .end)
+        guard start <= end else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .end, in: container, debugDescription: "a range cannot end before it starts")
+        }
         self.start = start
         self.end = end
     }
@@ -49,16 +61,21 @@ public struct SourceText: Sendable {
         self.lineStarts = starts
     }
 
+    /// The text of `range`. The range must lie within `bytes` and start and end on scalar boundaries.
     public func substring(_ range: ByteRange) -> String {
-        String(decoding: bytes[range.start..<range.end], as: UTF8.self)
+        precondition(range.end <= bytes.count, "the range extends past the end of the text")
+        return String(decoding: bytes[range.start..<range.end], as: UTF8.self)
     }
 
+    /// The UTF-16 range matching `range`. The range must lie within `bytes` and start and end on scalar boundaries.
     public func utf16Range(_ range: ByteRange) -> NSRange {
+        precondition(range.end <= bytes.count, "the range extends past the end of the text")
         let start = utf16Offsets[range.start]
         return NSRange(location: start, length: utf16Offsets[range.end] - start)
     }
 
-    /// The 1-based number of the line containing `offset`.
+    /// The 1-based number of the line containing `offset`. Only "\n" ends a line, and the newline byte belongs to the
+    /// line it ends. For a range that ends right after a "\n", pass `end - 1` to get the last line the range covers.
     public func line(ofByte offset: Int) -> Int {
         var low = 0
         var high = lineStarts.count - 1

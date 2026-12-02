@@ -8,11 +8,13 @@
 #
 # A test target that crashes or fails to build can drop out of the run while the process still exits 0, so an
 # unfiltered run checks the number of "Test run with N tests" summary lines: one under `native` (all targets share
-# one bundle), one per test target otherwise. A filtered run (`--filter`/`--skip`) skips the check; a mistyped
+# one bundle), one per test target otherwise. A filtered run (`--filter`/`--skip`) and the informational flags (`--list-tests`, `--help`, `-h`,
+# `--show-codecov-path`) skip the check; a mistyped
 # filter runs nothing and exits 0, so read the reported count.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$repo"
 
 developer_dir="$(xcode-select -p)"
 frameworks="$developer_dir/Library/Developer/Frameworks"
@@ -23,7 +25,7 @@ chosen_system=""
 previous=""
 for arg in "$@"; do
   case "$arg" in
-    --filter*|--skip*) filtered=1 ;;
+    --filter*|--skip*|--list-tests|--help|-h|--show-codecov-path) filtered=1 ;;
     --build-system=*) chosen_system="${arg#--build-system=}" ;;
   esac
   if [ "$previous" = "--build-system" ]; then chosen_system="$arg"; fi
