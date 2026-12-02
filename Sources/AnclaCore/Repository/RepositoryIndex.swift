@@ -137,7 +137,7 @@ public struct RepositoryIndex: Sendable {
         guard fstat(descriptor, &status) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         guard status.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EFTYPE) }
         guard status.st_size <= maxSize else { throw FileTooLarge() }
-        var data = Data()
+        var data = Data(capacity: Int(status.st_size))
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
             let count = buffer.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
@@ -164,8 +164,9 @@ public struct RepositoryIndex: Sendable {
     }
 
     /// What is wrong with a link, if anything. A fragment of a markdown link is compared, lowercased, with the
-    /// target's heading anchors; a wiki fragment is a heading title, or a path of titles (`Parent#Child`) whose last
-    /// title is checked, and is turned into its anchor first. Block
+    /// target's heading anchors. A wiki fragment is a heading title, which may itself contain `#`, or a path of titles
+    /// (`Parent#Child`): it matches when the anchor of the whole fragment or of the text after its last `#` is a
+    /// heading's; a fragment whose last part is empty or a block reference (`Parent#^id`) is not checked. Block
     /// references (`#^id`) and fragments of notes that could not be read are not checked.
     static func problem(_ resolution: LinkResolution, link: Link, notes: [String: Note]) -> LinkProblem? {
         switch resolution {
@@ -181,9 +182,15 @@ public struct RepositoryIndex: Sendable {
             return .ambiguous
         case .note(let path, let fragment):
             guard let note = notes[path], let fragment, !fragment.isEmpty, !fragment.hasPrefix("^") else { return nil }
-            let isWiki = link.kind == .wiki || link.kind == .wikiEmbed
-            let anchor = isWiki ? HeadingSlugger.baseSlug(lastHeading(fragment)) : fragment.lowercased()
-            return note.document.headings.contains { $0.slug == anchor } ? nil : .missingAnchor
+            let anchors: [String]
+            if link.kind == .wiki || link.kind == .wikiEmbed {
+                let last = lastHeading(fragment)
+                if last.isEmpty || last.hasPrefix("^") { return nil }
+                anchors = [HeadingSlugger.baseSlug(fragment), HeadingSlugger.baseSlug(last)]
+            } else {
+                anchors = [fragment.lowercased()]
+            }
+            return note.document.headings.contains { anchors.contains($0.slug) } ? nil : .missingAnchor
         }
     }
 

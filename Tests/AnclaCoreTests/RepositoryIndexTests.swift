@@ -160,4 +160,14 @@ import Testing
         #expect(notes == ["a.md"])
         #expect(unreadable == [RepositoryIndex.UnreadableFile(path: "b.md", reason: .readFailed)])
     }
+
+    @Test func wikiFragmentsWithHashes() {
+        let note = "# C# tips\n\n## Parent\n\n### Child\n\n"
+        let links = "[[n#C# tips]] [[n#Parent#Child]] [[n#Parent#^block]] [[n#Parent#]] [[n#Parent#Nope]]\n"
+        let snapshot = RepositorySnapshot(files: ["n.md"], directories: [])
+        let index = RepositoryIndex.build(snapshot: snapshot) { _ in Data((note + links).utf8) }
+        let problems = index.links.map(\.problem)
+        let expected: [LinkProblem?] = [nil, nil, nil, nil, .missingAnchor]
+        #expect(problems == expected)
+    }
 }
