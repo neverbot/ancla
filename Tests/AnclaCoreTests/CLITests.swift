@@ -117,7 +117,7 @@ final class Capture: @unchecked Sendable {
         let status = CLI.run(["parse", "/nonexistent-ancla-file.md"], console: capture.console)
         #expect(status == 1)
         #expect(capture.stdout.isEmpty)
-        #expect(capture.stderr.hasPrefix("ancla: "))
+        #expect(capture.stderr.hasPrefix("ancla-cli: "))
     }
 
     // MARK: - JSON contract
@@ -233,7 +233,7 @@ final class Capture: @unchecked Sendable {
         let status = CLI.run(["scan", "--", "--json"], console: capture.console)
         #expect(status == 1)
         #expect(capture.stdout.isEmpty)
-        #expect(capture.stderr == "ancla: not a folder: --json")
+        #expect(capture.stderr == "ancla-cli: not a folder: --json")
     }
 
     @Test func shortHelpPrintsHelp() {
@@ -281,7 +281,7 @@ final class Capture: @unchecked Sendable {
         let textStatus = CLI.run(["a\nb"], console: text.console)
         #expect(textStatus == 2)
         let first = text.stderr.components(separatedBy: "\n").first
-        #expect(first == #"ancla: unknown command a\nb"#)
+        #expect(first == #"ancla-cli: unknown command a\nb"#)
 
         let json = Capture()
         let jsonStatus = CLI.run(["a\nb", "--json"], console: json.console)
@@ -289,5 +289,23 @@ final class Capture: @unchecked Sendable {
         let object = try JSONSerialization.jsonObject(with: Data(json.stdout.utf8)) as! [String: Any]
         let error = object["error"] as! [String: String]
         #expect(error["message"] == "unknown command a\nb")
+    }
+
+    @Test func theCommandNamesItselfAnclaCLI() {
+        let version = Capture()
+        let versionStatus = CLI.run(["--version"], console: version.console)
+        #expect(versionStatus == 0)
+        #expect(version.stdout == "ancla-cli \(CLI.version)")
+
+        let help = Capture()
+        let helpStatus = CLI.run(["help"], console: help.console)
+        #expect(helpStatus == 0)
+        let lines = help.stdout.components(separatedBy: "\n")
+        let usage = lines.filter { $0.hasPrefix("  ancla") }
+        let allNamed = usage.allSatisfy { $0.hasPrefix("  ancla-cli ") }
+        #expect(!usage.isEmpty)
+        #expect(allNamed)
+        let scanHelp = CLI.scanHelp
+        #expect(scanHelp.hasPrefix("usage: ancla-cli scan "))
     }
 }

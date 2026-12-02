@@ -1,10 +1,12 @@
 import Foundation
 
-/// The `ancla` command, for scripts and automation. `--json` prints one JSON document on stdout, errors included;
+/// The `ancla-cli` command, for scripts and automation. `--json` prints one JSON document on stdout, errors included;
 /// without it, results go to stdout as text and errors to stderr. Exit codes: 0 ok, 1 failed, 2 usage. A failed write
 /// to either stream ends the command with exit code 1 and nothing more written.
 public enum CLI {
     public static let version = "0.1.0"
+    /// The command's name in its own output.
+    public static let name = "ancla-cli"
 
     public enum ExitCode: Int32 {
         case ok = 0
@@ -57,28 +59,28 @@ public enum CLI {
     }
 
     static let help = """
-    ancla \(version): reads a folder of markdown notes.
+    \(name) \(version): reads a folder of markdown notes.
 
     usage:
-      ancla scan <folder> [--json]          notes, links and broken links of a folder
-      ancla parse <file> [--json | --tree]  what one note contains, or its syntax tree
-      ancla help [scan | parse]
-      ancla --help | -h
-      ancla --version
+      \(name) scan <folder> [--json]          notes, links and broken links of a folder
+      \(name) parse <file> [--json | --tree]  what one note contains, or its syntax tree
+      \(name) help [scan | parse]
+      \(name) --help | -h
+      \(name) --version
 
     `--` ends the options: every argument after it is a folder or a file.
     exit codes: 0 ok, 1 failed, 2 usage
     """
 
     static let scanHelp = """
-    usage: ancla scan <folder> [--json]
+    usage: \(name) scan <folder> [--json]
 
     Reads every markdown file under <folder> and reports notes, links, broken links, files that could not be read
     and files with syntax errors. --json prints one JSON document.
     """
 
     static let parseHelp = """
-    usage: ancla parse <file> [--json | --tree]
+    usage: \(name) parse <file> [--json | --tree]
 
     Reads one markdown file and reports its headings, links, tasks and code blocks. --json prints one JSON document;
     --tree prints the syntax tree as an s-expression.
@@ -118,7 +120,7 @@ public enum CLI {
                 switch operands.first {
                 case nil:
                     if options == ["--version"] {
-                        try emit("ancla \(version)", console.out)
+                        try emit("\(name) \(version)", console.out)
                     } else {
                         try check(options, allowed: ["--help"])
                         try emit(help, console.out)
@@ -186,7 +188,7 @@ public enum CLI {
         if json {
             try emit(try encode(["error": ["kind": failure.kind, "message": failure.message]]), console.out)
         } else {
-            try emit("ancla: \(printable(failure.message))", console.err)
+            try emit("\(name): \(printable(failure.message))", console.err)
             if case .usage = failure { try emit(help, console.err) }
         }
     }

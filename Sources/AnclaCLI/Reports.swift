@@ -7,7 +7,7 @@ extension Duration {
     }
 }
 
-/// `ancla scan`: field names are a contract for scripts.
+/// `ancla-cli scan`: field names are a contract for scripts.
 struct ScanReport: Encodable {
     struct Counts: Encodable {
         var notes = 0, files = 0, unreadable = 0, syntaxErrors = 0
@@ -145,7 +145,7 @@ struct ScanReport: Encodable {
     }
 }
 
-/// `ancla parse`: field names are a contract for scripts.
+/// `ancla-cli parse`: field names are a contract for scripts.
 struct ParseReport: Encodable {
     struct HeadingItem: Encodable { let level: Int; let title: String; let slug: String; let line: Int }
     struct LinkItem: Encodable { let kind: String; let destination: String; let line: Int }
