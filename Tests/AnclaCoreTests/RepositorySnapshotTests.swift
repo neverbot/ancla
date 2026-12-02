@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import Darwin
 @testable import AnclaCore
 
 @Suite struct RepositorySnapshotTests {
@@ -10,10 +11,10 @@ import Testing
     }
 
     @Test func exactLookups() {
-        #expect(snapshot.lookup("notes/Ideas.md") == .exact(.init(name: "Ideas.md", isDirectory: false)))
-        #expect(snapshot.lookup("notes/img") == .exact(.init(name: "img", isDirectory: true)))
-        #expect(snapshot.lookup("empty") == .exact(.init(name: "empty", isDirectory: true)))
-        #expect(snapshot.lookup("") == .exact(.init(name: "", isDirectory: true)))
+        #expect(snapshot.lookup("notes/Ideas.md") == .exact(path: "notes/Ideas.md", .init(name: "Ideas.md", isDirectory: false)))
+        #expect(snapshot.lookup("notes/img") == .exact(path: "notes/img", .init(name: "img", isDirectory: true)))
+        #expect(snapshot.lookup("empty") == .exact(path: "empty", .init(name: "empty", isDirectory: true)))
+        #expect(snapshot.lookup("") == .exact(path: "", .init(name: "", isDirectory: true)))
     }
 
     @Test func caseMismatchesReportTheRealPath() {
@@ -28,7 +29,7 @@ import Testing
 
     @Test func decomposedNamesMatchComposedOnes() {
         let decomposed = RepositorySnapshot(files: ["cafe\u{301}.md"], directories: [])
-        #expect(decomposed.lookup("caf\u{E9}.md") == .exact(.init(name: "cafe\u{301}.md", isDirectory: false)))
+        #expect(decomposed.lookup("caf\u{E9}.md") == .exact(path: "cafe\u{301}.md", .init(name: "cafe\u{301}.md", isDirectory: false)))
     }
 
     @Test func decomposedNamesOnDiskMatchComposedLookups() throws {
@@ -36,12 +37,17 @@ import Testing
         defer { folder.remove() }
         let scanned = try RepositorySnapshot.scan(folder.url)
         let result = scanned.lookup("caf\u{E9}/\u{F1}io.md")
-        guard case .exact(let entry) = result else {
+        guard case .exact(let path, let entry) = result else {
             Issue.record("expected an exact match, got \(result)")
             return
         }
+        let storedScalars = Array(entry.name.unicodeScalars)
+        let expectedScalars = Array("n\u{303}io.md".unicodeScalars)
+        let storedPathScalars = Array(path.unicodeScalars)
+        let expectedPathScalars = Array("cafe\u{301}/n\u{303}io.md".unicodeScalars)
         #expect(entry.isDirectory == false)
-        #expect(entry.name == "\u{F1}io.md")
+        #expect(storedScalars == expectedScalars)
+        #expect(storedPathScalars == expectedPathScalars)
     }
 
     @Test func scanSkipsHiddenEntriesAndSymbolicLinks() throws {
@@ -51,5 +57,68 @@ import Testing
                                                    withDestinationURL: folder.url.appendingPathComponent("a.md"))
         let scanned = try RepositorySnapshot.scan(folder.url)
         #expect(scanned.files == ["a.md", "sub/b.md"])
+    }
+
+    @Test func scanSkipsUnreadableFolders() throws {
+        let folder = try TemporaryFolder(files: ["a.md": "", "locked/x.md": "", "open/y.md": ""])
+        let locked = folder.url.appendingPathComponent("locked").path
+        chmod(locked, 0o000)
+        defer {
+            chmod(locked, 0o700)
+            folder.remove()
+        }
+        let scanned = try RepositorySnapshot.scan(folder.url)
+        #expect(scanned.files == ["a.md", "open/y.md"])
+    }
+
+    @Test func scanKeepsOnlyRegularFilesAndFolders() throws {
+        let folder = try TemporaryFolder(files: ["a.md": ""])
+        defer { folder.remove() }
+        let result = mkfifo(folder.url.appendingPathComponent("pipe").path, 0o600)
+        #expect(result == 0)
+        let scanned = try RepositorySnapshot.scan(folder.url)
+        #expect(scanned.files == ["a.md"])
+        #expect(scanned.lookup("pipe") == .missing)
+    }
+
+    @Test func scanDoesNotFollowLinksOutsideTheRoot() throws {
+        let folder = try TemporaryFolder(files: ["sub/b.md": ""])
+        defer { folder.remove() }
+        try FileManager.default.createSymbolicLink(at: folder.url.appendingPathComponent("sub/escape"),
+                                                   withDestinationURL: folder.url.deletingLastPathComponent())
+        let scanned = try RepositorySnapshot.scan(folder.url)
+        #expect(scanned.files == ["sub/b.md"])
+        #expect(scanned.lookup("sub/escape") == .missing)
+    }
+
+    @Test func scanFindsEmptyFolders() throws {
+        let folder = try TemporaryFolder(files: ["a.md": ""])
+        defer { folder.remove() }
+        try FileManager.default.createDirectory(at: folder.url.appendingPathComponent("empty"), withIntermediateDirectories: true)
+        let scanned = try RepositorySnapshot.scan(folder.url)
+        #expect(scanned.lookup("empty") == .exact(path: "empty", .init(name: "empty", isDirectory: true)))
+    }
+
+    @Test func caseInsensitiveMatchOfPlainNames() {
+        let names = RepositorySnapshot(files: ["readme.md"], directories: [])
+        #expect(names.lookup("README.md") == .caseMismatch(actualPath: "readme.md",
+                                                           .init(name: "readme.md", isDirectory: false)))
+    }
+
+    @Test func caseFoldingMatchesSharpS() {
+        let names = RepositorySnapshot(files: ["Stra\u{DF}e.md"], directories: [])
+        #expect(names.lookup("STRASSE.md") == .caseMismatch(actualPath: "Stra\u{DF}e.md",
+                                                            .init(name: "Stra\u{DF}e.md", isDirectory: false)))
+    }
+
+    @Test func ambiguousCaseMatchIsMissing() {
+        let both = RepositorySnapshot(files: ["Ideas.md", "ideas.md"], directories: [])
+        #expect(both.lookup("IDEAS.md") == .missing)
+        #expect(both.lookup("ideas.md") == .exact(path: "ideas.md", .init(name: "ideas.md", isDirectory: false)))
+    }
+
+    @Test func trailingSlashOnlyAfterFolders() {
+        #expect(snapshot.lookup("readme.md/") == .missing)
+        #expect(snapshot.lookup("notes/") == .exact(path: "notes", .init(name: "notes", isDirectory: true)))
     }
 }
