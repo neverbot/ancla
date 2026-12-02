@@ -1,7 +1,8 @@
 import Foundation
 
 /// The `ancla` command, for scripts and automation. `--json` prints one JSON document on stdout, errors included;
-/// without it, results go to stdout as text and errors to stderr. Exit codes: 0 ok, 1 failed, 2 usage.
+/// without it, results go to stdout as text and errors to stderr. Exit codes: 0 ok, 1 failed, 2 usage. A failed write
+/// to either stream ends the command with exit code 1 and nothing more written.
 public enum CLI {
     public static let version = "0.1.0"
 
@@ -11,19 +12,23 @@ public enum CLI {
         case usage = 2
     }
 
-    /// Where the command writes. Tests capture it; the executable uses the standard streams.
+    /// Where the command writes, one line per call. Tests capture it; the executable uses the standard streams.
     public struct Console: Sendable {
-        public var out: @Sendable (String) -> Void
-        public var err: @Sendable (String) -> Void
+        public var out: @Sendable (String) throws -> Void
+        public var err: @Sendable (String) throws -> Void
 
-        public init(out: @escaping @Sendable (String) -> Void, err: @escaping @Sendable (String) -> Void) {
+        public init(out: @escaping @Sendable (String) throws -> Void, err: @escaping @Sendable (String) throws -> Void) {
             self.out = out
             self.err = err
         }
 
-        public static let standard = Console(
-            out: { FileHandle.standardOutput.write(Data(($0 + "\n").utf8)) },
-            err: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
+        /// Writes each line, newline added, to the given file handles.
+        public static func writing(out: FileHandle, err: FileHandle) -> Console {
+            Console(out: { try out.write(contentsOf: Data(($0 + "\n").utf8)) },
+                    err: { try err.write(contentsOf: Data(($0 + "\n").utf8)) })
+        }
+
+        public static let standard = writing(out: .standardOutput, err: .standardError)
     }
 
     enum Failure: Error {
@@ -57,61 +62,141 @@ public enum CLI {
     usage:
       ancla scan <folder> [--json]          notes, links and broken links of a folder
       ancla parse <file> [--json | --tree]  what one note contains, or its syntax tree
-      ancla help | --help
+      ancla help [scan | parse]
+      ancla --help | -h
       ancla --version
 
+    `--` ends the options: every argument after it is a folder or a file.
     exit codes: 0 ok, 1 failed, 2 usage
     """
 
+    static let scanHelp = """
+    usage: ancla scan <folder> [--json]
+
+    Reads every markdown file under <folder> and reports notes, links, broken links, files that could not be read
+    and files with syntax errors. --json prints one JSON document.
+    """
+
+    static let parseHelp = """
+    usage: ancla parse <file> [--json | --tree]
+
+    Reads one markdown file and reports its headings, links, tasks and code blocks. --json prints one JSON document;
+    --tree prints the syntax tree as an s-expression.
+    """
+
+    /// A command line split into options and operands. Options start with `-` and come before a `--` argument;
+    /// `-h` is read as `--help`.
+    struct Arguments {
+        var options: Set<String> = []
+        var operands: [String] = []
+
+        init(_ arguments: [String]) {
+            var ended = false
+            for argument in arguments {
+                if ended || argument == "-" || !argument.hasPrefix("-") {
+                    operands.append(argument)
+                } else if argument == "--" {
+                    ended = true
+                } else {
+                    options.insert(argument == "-h" ? "--help" : argument)
+                }
+            }
+        }
+    }
+
     /// Runs one command line (without the program name) and returns its exit code.
     public static func run(_ arguments: [String], console: Console = .standard) -> Int32 {
-        let flags = Set(arguments.filter { $0.hasPrefix("--") })
-        let positional = arguments.filter { !$0.hasPrefix("--") }
-        let json = flags.contains("--json")
+        execute(Arguments(arguments), console: console).rawValue
+    }
+
+    static func execute(_ arguments: Arguments, console: Console) -> ExitCode {
+        let options = arguments.options
+        let operands = arguments.operands
+        let json = options.contains("--json")
         do {
-            switch positional.first {
-            case nil where flags.contains("--version"):
-                try check(flags, allowed: ["--version"])
-                console.out("ancla \(version)")
-            case nil, "help":
-                try check(flags, allowed: ["--help", "--json"])
-                console.out(help)
-            case "scan":
-                try check(flags, allowed: ["--json"])
-                guard positional.count == 2 else { throw Failure.usage("scan takes one folder") }
-                let report = try ScanReport(folder: positional[1])
-                console.out(json ? try encode(report) : report.text)
-            case "parse":
-                try check(flags, allowed: ["--json", "--tree"])
-                guard positional.count == 2 else { throw Failure.usage("parse takes one file") }
-                let report = try ParseReport(file: positional[1])
-                console.out(flags.contains("--tree") ? report.tree : json ? try encode(report) : report.text)
-            case let command?:
-                throw Failure.usage("unknown command \(command)")
+            do {
+                switch operands.first {
+                case nil:
+                    if options == ["--version"] {
+                        try emit("ancla \(version)", console.out)
+                    } else {
+                        try check(options, allowed: ["--help"])
+                        try emit(help, console.out)
+                    }
+                case "help":
+                    try check(options, allowed: [])
+                    switch operands.dropFirst().first {
+                    case nil: try emit(help, console.out)
+                    case "scan" where operands.count == 2: try emit(scanHelp, console.out)
+                    case "parse" where operands.count == 2: try emit(parseHelp, console.out)
+                    case "scan", "parse": throw Failure.usage("help takes one command")
+                    case let other?: throw Failure.usage("no help for \(printable(other))")
+                    }
+                case "scan":
+                    try check(options, allowed: ["--json", "--help"])
+                    if options.contains("--help") {
+                        try emit(scanHelp, console.out)
+                        break
+                    }
+                    guard operands.count == 2 else { throw Failure.usage("scan takes one folder") }
+                    let report = try ScanReport(folder: operands[1])
+                    let output = json ? try encode(report) : report.text
+                    try emit(output, console.out)
+                case "parse":
+                    try check(options, allowed: ["--json", "--tree", "--help"])
+                    if options.contains("--help") {
+                        try emit(parseHelp, console.out)
+                        break
+                    }
+                    let tree = options.contains("--tree")
+                    if json && tree { throw Failure.usage("--json and --tree cannot be used together") }
+                    guard operands.count == 2 else { throw Failure.usage("parse takes one file") }
+                    let report = try ParseReport(file: operands[1], tree: tree)
+                    let output = try report.tree ?? (json ? encode(report) : report.text)
+                    try emit(output, console.out)
+                case let command?:
+                    throw Failure.usage("unknown command \(printable(command))")
+                }
+                return .ok
+            } catch let failure as Failure {
+                try report(failure, json: json, console: console)
+                return failure.code
+            } catch let failure as WriteFailure {
+                throw failure
+            } catch {
+                let failure = Failure.failed(error.localizedDescription)
+                try report(failure, json: json, console: console)
+                return failure.code
             }
-            return ExitCode.ok.rawValue
-        } catch let failure as Failure {
-            report(failure, json: json, console: console)
-            return failure.code.rawValue
         } catch {
-            let failure = Failure.failed(error.localizedDescription)
-            report(failure, json: json, console: console)
-            return failure.code.rawValue
+            return .failure
         }
     }
 
-    private static func check(_ flags: Set<String>, allowed: Set<String>) throws {
-        if let unknown = flags.subtracting(allowed).sorted().first {
-            throw Failure.usage("unknown option \(unknown)")
+    /// A write to the console failed; nothing more is written.
+    struct WriteFailure: Error {}
+
+    private static func check(_ options: Set<String>, allowed: Set<String>) throws {
+        if let unknown = options.subtracting(allowed).sorted().first {
+            throw Failure.usage("unknown option \(printable(unknown))")
         }
     }
 
-    private static func report(_ failure: Failure, json: Bool, console: Console) {
-        if json, let text = try? encode(["error": ["kind": failure.kind, "message": failure.message]]) {
-            console.out(text)
+    private static func report(_ failure: Failure, json: Bool, console: Console) throws {
+        if json {
+            try emit(try encode(["error": ["kind": failure.kind, "message": failure.message]]), console.out)
         } else {
-            console.err("ancla: \(failure.message)")
-            if case .usage = failure { console.err(help) }
+            try emit("ancla: \(printable(failure.message))", console.err)
+            if case .usage = failure { try emit(help, console.err) }
+        }
+    }
+
+    /// Writes one line, turning any write error into `WriteFailure`.
+    private static func emit(_ line: String, _ write: @Sendable (String) throws -> Void) throws {
+        do {
+            try write(line)
+        } catch {
+            throw WriteFailure()
         }
     }
 
@@ -119,5 +204,23 @@ public enum CLI {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return String(decoding: try encoder.encode(value), as: UTF8.self)
+    }
+
+    /// `text` safe to print on one terminal line: backslash, C0 and C1 controls and DEL are written as escapes
+    /// (`\\`, `\n`, `\t`, `\r`, otherwise `\u{1b}`).
+    static func printable(_ text: String) -> String {
+        var result = ""
+        result.unicodeScalars.reserveCapacity(text.unicodeScalars.count)
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x5C: result += "\\\\"
+            case 0x0A: result += "\\n"
+            case 0x09: result += "\\t"
+            case 0x0D: result += "\\r"
+            case 0x00...0x1F, 0x7F...0x9F: result += "\\u{" + String(scalar.value, radix: 16) + "}"
+            default: result.unicodeScalars.append(scalar)
+            }
+        }
+        return result
     }
 }

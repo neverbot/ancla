@@ -40,8 +40,6 @@ let package = Package(
             dependencies: ["CTreeSitter", "CTreeSitterMarkdown", "CTreeSitterMarkdownInline"]
         ),
         .target(name: "AnclaCLI", dependencies: ["AnclaCore"]),
-        // Installed as `ancla`; the product cannot be called that here because an `Ancla` executable would share the
-        // build directory on a case-insensitive file system.
         .executableTarget(name: "ancla-cli", dependencies: ["AnclaCLI"]),
         .testTarget(name: "AnclaCoreTests", dependencies: ["AnclaCore", "AnclaCLI"]),
     ],

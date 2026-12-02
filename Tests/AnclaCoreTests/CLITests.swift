@@ -119,4 +119,155 @@ final class Capture: @unchecked Sendable {
         #expect(capture.stdout.isEmpty)
         #expect(capture.stderr.hasPrefix("ancla: "))
     }
+
+    // MARK: - JSON contract
+
+    @Test func optionalFieldsAreExplicitNulls() throws {
+        let folder = try TemporaryFolder(files: ["n.md": "# N\n\n[x](x.md)\n\n```\ncode\n```\n"])
+        defer { folder.remove() }
+        let scan = Capture()
+        let scanStatus = CLI.run(["scan", folder.url.path, "--json"], console: scan.console)
+        #expect(scanStatus == 0)
+        let scanJSON = try JSONSerialization.jsonObject(with: Data(scan.stdout.utf8)) as! [String: Any]
+        let broken = scanJSON["broken"] as! [[String: Any]]
+        let first = try #require(broken.first)
+        let actualIsNull = first["actual"] is NSNull
+        #expect(actualIsNull)
+
+        let parse = Capture()
+        let parseStatus = CLI.run(["parse", folder.url.appendingPathComponent("n.md").path, "--json"],
+                                  console: parse.console)
+        #expect(parseStatus == 0)
+        let parseJSON = try JSONSerialization.jsonObject(with: Data(parse.stdout.utf8)) as! [String: Any]
+        let frontMatterIsNull = parseJSON["frontMatter"] is NSNull
+        #expect(frontMatterIsNull)
+        let codeBlocks = parseJSON["codeBlocks"] as! [[String: Any]]
+        let block = try #require(codeBlocks.first)
+        let languageIsNull = block["language"] is NSNull
+        #expect(languageIsNull)
+    }
+
+    @Test func slowestIsSortedByTimeThenPath() {
+        let items = [
+            ScanReport.Slow(path: "b.md", bytes: 1, milliseconds: 1),
+            ScanReport.Slow(path: "c.md", bytes: 1, milliseconds: 2),
+            ScanReport.Slow(path: "a.md", bytes: 1, milliseconds: 1),
+        ]
+        let paths = ScanReport.rank(items).map(\.path)
+        #expect(paths == ["c.md", "a.md", "b.md"])
+    }
+
+    // MARK: - Text output
+
+    @Test func printableEscapesControlsAndBackslash() {
+        let escaped = CLI.printable("a\nb\tc\r\u{1b}d\\e\u{7f}\u{85}\u{0}é")
+        #expect(escaped == #"a\nb\tc\r\u{1b}d\\e\u{7f}\u{85}\u{0}é"#)
+    }
+
+    @Test func textReportsEscapeNamesAndDestinations() throws {
+        let folder = try TemporaryFolder(files: ["ev\nil.md": "# Bad\u{1b}title\n\n[x](mi\u{1b}ss.md)\n\n- [ ] do\u{1b}it\n"])
+        defer { folder.remove() }
+        let scan = Capture()
+        let scanStatus = CLI.run(["scan", folder.url.path], console: scan.console)
+        #expect(scanStatus == 0)
+        let scanLines = scan.stdout.components(separatedBy: "\n")
+        #expect(scanLines.contains(#"ev\nil.md:3  mi\u{1b}ss.md  missing"#))
+        let scanHasEscape = scan.stdout.contains("\u{1b}")
+        #expect(!scanHasEscape)
+
+        let parse = Capture()
+        let parseStatus = CLI.run(["parse", folder.url.appendingPathComponent("ev\nil.md").path], console: parse.console)
+        #expect(parseStatus == 0)
+        let parseLines = parse.stdout.components(separatedBy: "\n")
+        let first = parseLines.first ?? ""
+        #expect(first.contains(#"ev\nil.md: "#))
+        #expect(parseLines.contains(#"# Bad\u{1b}title  (#badtitle, line 1)"#))
+        #expect(parseLines.contains(#"link inline mi\u{1b}ss.md  (line 3)"#))
+        #expect(parseLines.contains(#"task [ ] do\u{1b}it  (line 5)"#))
+        let parseHasEscape = parse.stdout.contains("\u{1b}")
+        #expect(!parseHasEscape)
+    }
+
+    @Test func unreadableAndSyntaxErrorListsUseOneLinePerFile() throws {
+        let folder = try TemporaryFolder(files: [:])
+        defer { folder.remove() }
+        try Data([0xFF, 0x0A]).write(to: folder.url.appendingPathComponent("a, b.md"))
+        try Data([0xFF, 0x0A]).write(to: folder.url.appendingPathComponent("c.md"))
+        let capture = Capture()
+        let status = CLI.run(["scan", folder.url.path], console: capture.console)
+        #expect(status == 0)
+        let lines = capture.stdout.components(separatedBy: "\n")
+        #expect(lines.contains("unreadable: a, b.md (not UTF-8)"))
+        #expect(lines.contains("unreadable: c.md (not UTF-8)"))
+    }
+
+    // MARK: - Writing
+
+    @Test func aFailedWriteExitsOneSilently() throws {
+        let readOnly = try FileHandle(forReadingFrom: URL(fileURLWithPath: "/dev/null"))
+        defer { try? readOnly.close() }
+        let status = CLI.run(["--version"], console: .writing(out: readOnly, err: readOnly))
+        #expect(status == 1)
+
+        let errors = Capture()
+        let failing = CLI.Console(out: { _ in throw CocoaError(.fileWriteUnknown) }, err: errors.console.err)
+        let failingStatus = CLI.run(["--version"], console: failing)
+        #expect(failingStatus == 1)
+        #expect(errors.stderr.isEmpty)
+    }
+
+    @Test func parseBuildsTheTreeOnlyWhenAsked() throws {
+        let folder = try TemporaryFolder(files: ["n.md": "# Hi\n"])
+        defer { folder.remove() }
+        let path = folder.url.appendingPathComponent("n.md").path
+        let without = try ParseReport(file: path, tree: false)
+        let with = try ParseReport(file: path, tree: true)
+        #expect(without.tree == nil)
+        #expect(with.tree == "(document (section (atx_heading (atx_h1_marker) (inline))))")
+    }
+
+    // MARK: - Arguments
+
+    @Test func doubleDashEndsOptions() {
+        let capture = Capture()
+        let status = CLI.run(["scan", "--", "--json"], console: capture.console)
+        #expect(status == 1)
+        #expect(capture.stdout.isEmpty)
+        #expect(capture.stderr == "ancla: not a folder: --json")
+    }
+
+    @Test func shortHelpPrintsHelp() {
+        let capture = Capture()
+        let status = CLI.run(["-h"], console: capture.console)
+        #expect(status == 0)
+        #expect(capture.stdout == CLI.help)
+    }
+
+    @Test func commandHelp() {
+        let scan = Capture()
+        let scanStatus = CLI.run(["scan", "/x", "--help"], console: scan.console)
+        #expect(scanStatus == 0)
+        #expect(scan.stdout == CLI.scanHelp)
+
+        let parse = Capture()
+        let parseStatus = CLI.run(["help", "parse"], console: parse.console)
+        #expect(parseStatus == 0)
+        #expect(parse.stdout == CLI.parseHelp)
+    }
+
+    @Test func moreUsageErrors() {
+        let capture = Capture()
+        let helpTwoWords = CLI.run(["help", "scan", "foo"], console: capture.console)
+        let helpUnknown = CLI.run(["help", "frobnicate"], console: capture.console)
+        let jsonAndTree = CLI.run(["parse", "/x.md", "--json", "--tree"], console: capture.console)
+        let jsonAlone = CLI.run(["--json"], console: capture.console)
+        let helpJSON = CLI.run(["help", "--json"], console: capture.console)
+        let versionAndHelp = CLI.run(["--version", "--help"], console: capture.console)
+        #expect(helpTwoWords == 2)
+        #expect(helpUnknown == 2)
+        #expect(jsonAndTree == 2)
+        #expect(jsonAlone == 2)
+        #expect(helpJSON == 2)
+        #expect(versionAndHelp == 2)
+    }
 }

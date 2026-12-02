@@ -20,8 +20,19 @@ struct ScanReport: Encodable {
         let line: Int
         let destination: String
         let problem: String
-        /// For `caseMismatch`: the path as it is on disk.
+        /// For `caseMismatch`: the path as it is on disk; null otherwise.
         let actual: String?
+
+        enum CodingKeys: String, CodingKey { case source, line, destination, problem, actual }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(source, forKey: .source)
+            try container.encode(line, forKey: .line)
+            try container.encode(destination, forKey: .destination)
+            try container.encode(problem, forKey: .problem)
+            try container.encode(actual, forKey: .actual)
+        }
     }
 
     /// A markdown file left out of the scan; `reason` is `readFailed`, `notUTF8` or `tooLarge`.
@@ -90,9 +101,9 @@ struct ScanReport: Encodable {
             }
         }
         let parse = index.notes.values.reduce(Duration.zero) { $0 + $1.parseTime }
-        let slowest = index.notes.values.sorted { $0.parseTime > $1.parseTime }.prefix(10).map {
+        let slowest = Self.rank(index.notes.values.map {
             Slow(path: $0.path, bytes: $0.document.text.bytes.count, milliseconds: $0.parseTime.milliseconds)
-        }
+        }).prefix(10)
         self.folder = folder
         self.counts = counts
         self.broken = broken
@@ -100,6 +111,11 @@ struct ScanReport: Encodable {
         self.unreadable = index.unreadable.map { Unreadable(path: $0.path, reason: $0.reason.rawValue) }
         self.timing = Timing(totalMilliseconds: total.milliseconds, parseMilliseconds: parse.milliseconds,
                              slowest: Array(slowest))
+    }
+
+    /// Slowest first; equal times by path.
+    static func rank(_ items: [Slow]) -> [Slow] {
+        items.sorted { $0.milliseconds != $1.milliseconds ? $0.milliseconds > $1.milliseconds : $0.path < $1.path }
     }
 
     /// How a reason reads in the text report.
@@ -118,14 +134,12 @@ struct ScanReport: Encodable {
                 + "\(counts.brokenLinks) broken",
             String(format: "parsed in %.1f ms, %.1f ms in total", timing.parseMilliseconds, timing.totalMilliseconds),
         ]
-        if !unreadable.isEmpty {
-            lines.append("unreadable: " + unreadable.map { "\($0.path) (\(Self.describe($0.reason)))" }
-                .joined(separator: ", "))
-        }
-        if !syntaxErrors.isEmpty { lines.append("syntax errors: " + syntaxErrors.joined(separator: ", ")) }
+        lines += unreadable.map { "unreadable: \(CLI.printable($0.path)) (\(Self.describe($0.reason)))" }
+        lines += syntaxErrors.map { "syntax error: \(CLI.printable($0))" }
         for item in broken {
-            let actual = item.actual.map { " (on disk: \($0))" } ?? ""
-            lines.append("\(item.source):\(item.line)  \(item.destination)  \(item.problem)\(actual)")
+            let actual = item.actual.map { " (on disk: \(CLI.printable($0)))" } ?? ""
+            lines.append("\(CLI.printable(item.source)):\(item.line)  \(CLI.printable(item.destination))  "
+                + "\(item.problem)\(actual)")
         }
         return lines.joined(separator: "\n")
     }
@@ -136,7 +150,18 @@ struct ParseReport: Encodable {
     struct HeadingItem: Encodable { let level: Int; let title: String; let slug: String; let line: Int }
     struct LinkItem: Encodable { let kind: String; let destination: String; let line: Int }
     struct TaskEntry: Encodable { let done: Bool; let title: String; let line: Int }
-    struct CodeItem: Encodable { let language: String?; let line: Int }
+    struct CodeItem: Encodable {
+        let language: String?
+        let line: Int
+
+        enum CodingKeys: String, CodingKey { case language, line }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(language, forKey: .language)
+            try container.encode(line, forKey: .line)
+        }
+    }
 
     let file: String
     let bytes: Int
@@ -148,9 +173,11 @@ struct ParseReport: Encodable {
     let tasks: [TaskEntry]
     let codeBlocks: [CodeItem]
     let math: Int
-    private let treeText: String
+    /// The syntax tree as an s-expression, built only when asked for.
+    let tree: String?
 
-    init(file: String) throws {
+    /// Reads and parses `file`; `tree` also renders its syntax tree.
+    init(file: String, tree: Bool = false) throws {
         guard let data = FileManager.default.contents(atPath: file) else { throw CLI.Failure.failed("cannot read \(file)") }
         // Decoding repairs invalid sequences, so the bytes differ from the file's exactly when it is not UTF-8.
         let string = String(decoding: data, as: UTF8.self)
@@ -174,21 +201,37 @@ struct ParseReport: Encodable {
         self.tasks = parsed.tasks.map { TaskEntry(done: $0.isDone, title: $0.title, line: text.line(ofByte: $0.range.start)) }
         self.codeBlocks = parsed.codeBlocks.map { CodeItem(language: $0.language, line: text.line(ofByte: $0.range.start)) }
         self.math = parsed.math.count
-        self.treeText = parser.parse(text).root.sExpression
+        self.tree = tree ? parser.parse(text).root.sExpression : nil
     }
 
     enum CodingKeys: String, CodingKey {
         case file, bytes, milliseconds, syntaxErrors, frontMatter, headings, links, tasks, codeBlocks, math
     }
 
-    var tree: String { treeText }
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(file, forKey: .file)
+        try container.encode(bytes, forKey: .bytes)
+        try container.encode(milliseconds, forKey: .milliseconds)
+        try container.encode(syntaxErrors, forKey: .syntaxErrors)
+        try container.encode(frontMatter, forKey: .frontMatter)
+        try container.encode(headings, forKey: .headings)
+        try container.encode(links, forKey: .links)
+        try container.encode(tasks, forKey: .tasks)
+        try container.encode(codeBlocks, forKey: .codeBlocks)
+        try container.encode(math, forKey: .math)
+    }
 
     var text: String {
         let timing = String(format: "%.2f", milliseconds)
-        var lines = ["\(file): \(bytes) bytes, parsed in \(timing) ms" + (syntaxErrors ? ", with syntax errors" : "")]
-        lines += headings.map { "\(String(repeating: "#", count: $0.level)) \($0.title)  (#\($0.slug), line \($0.line))" }
-        lines += links.map { "link \($0.kind) \($0.destination)  (line \($0.line))" }
-        lines += tasks.map { "task [\($0.done ? "x" : " ")] \($0.title)  (line \($0.line))" }
+        var lines = ["\(CLI.printable(file)): \(bytes) bytes, parsed in \(timing) ms"
+            + (syntaxErrors ? ", with syntax errors" : "")]
+        lines += headings.map {
+            "\(String(repeating: "#", count: $0.level)) \(CLI.printable($0.title))  "
+                + "(#\(CLI.printable($0.slug)), line \($0.line))"
+        }
+        lines += links.map { "link \($0.kind) \(CLI.printable($0.destination))  (line \($0.line))" }
+        lines += tasks.map { "task [\($0.done ? "x" : " ")] \(CLI.printable($0.title))  (line \($0.line))" }
         return lines.joined(separator: "\n")
     }
 }
