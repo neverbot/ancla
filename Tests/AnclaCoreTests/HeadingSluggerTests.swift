@@ -15,6 +15,12 @@ import Testing
         ("Ⓐ", "ⓐ"),
         ("ΟΔΟΣ", "οδος"),
         ("ΟΣ ΟΔΟΣ", "ος-οδος"),
+        ("ΟΔΟ\u{301}Σ", "οδο\u{301}ς"),
+        ("ΑΣ’Β", "ασβ"),
+        ("ΑΣ’", "ας"),
+        ("Α.Σ", "ας"),
+        ("ⒶΣ", "ⓐς"),
+        ("Σ", "σ"),
         ("İstanbul", "i\u{307}stanbul"),
         ("❤️", "\u{FE0F}"),
         ("👨\u{200D}👩\u{200D}👧", ""),
@@ -50,5 +56,15 @@ import Testing
         let decomposed = slugger.slug("e\u{301}")
         #expect(composed == "\u{e9}")
         #expect(decomposed == "e\u{301}")
+    }
+
+    @Test func removedScalarTable() {
+        #expect(slugRemovedScalars.count == 736)
+        #expect(isRemovedFromSlug("!"))
+        #expect(!isRemovedFromSlug("-"))
+        #expect(!isRemovedFromSlug("_"))
+        #expect(!isRemovedFromSlug(" "))
+        #expect(isRemovedFromSlug("²"))
+        #expect(!isRemovedFromSlug("‿"))
     }
 }

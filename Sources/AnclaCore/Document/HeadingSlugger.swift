@@ -45,9 +45,7 @@ public struct HeadingSlugger: Sendable {
         result.reserveCapacity(scalars.count)
         for (index, scalar) in scalars.enumerated() {
             if scalar == "\u{3A3}" {
-                let afterLetter = index > 0 && isLetter(scalars[index - 1])
-                let beforeLetter = index + 1 < scalars.count && isLetter(scalars[index + 1])
-                result.append(afterLetter && !beforeLetter ? "\u{3C2}" : "\u{3C3}")
+                result.append(isFinalSigma(at: index, in: scalars) ? "\u{3C2}" : "\u{3C3}")
             } else {
                 result.append(contentsOf: scalar.properties.lowercaseMapping.unicodeScalars)
             }
@@ -55,10 +53,13 @@ public struct HeadingSlugger: Sendable {
         return result
     }
 
-    private static func isLetter(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.properties.generalCategory {
-        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: true
-        default: false
-        }
+    /// The Final_Sigma condition: a cased letter before (ignoring case-ignorable scalars), no cased letter after.
+    private static func isFinalSigma(at index: Int, in scalars: [Unicode.Scalar]) -> Bool {
+        var before = index - 1
+        while before >= 0, scalars[before].properties.isCaseIgnorable { before -= 1 }
+        guard before >= 0, scalars[before].properties.isCased else { return false }
+        var after = index + 1
+        while after < scalars.count, scalars[after].properties.isCaseIgnorable { after += 1 }
+        return after >= scalars.count || !scalars[after].properties.isCased
     }
 }
