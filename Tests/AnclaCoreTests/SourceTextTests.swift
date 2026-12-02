@@ -66,6 +66,12 @@ import Testing
         #expect(text.line(ofByte: 2) == 2)
     }
 
+    @Test func bareCarriageReturnEndsALine() {
+        let text = SourceText("a\rb\r\nc\n\rd\r")
+        let lines = (0...text.bytes.count).map { text.line(ofByte: $0) }
+        #expect(lines == [1, 1, 2, 2, 2, 3, 3, 4, 5, 5, 6])
+    }
+
     @Test func fullRangeRoundTripsTheString() {
         let string = "aé😀b\r\n€"
         let text = SourceText(string)

@@ -38,7 +38,7 @@ public struct SourceText: Sendable {
     /// UTF-16 offset of every byte offset, plus one entry for the end. Bytes inside a multi-byte scalar share the
     /// offset of the scalar's start.
     private let utf16Offsets: [Int]
-    /// Byte offset where each line starts.
+    /// Byte offset where each line starts, after "\n", "\r\n" or a bare "\r".
     private let lineStarts: [Int]
 
     public init(_ string: String) {
@@ -52,8 +52,12 @@ public struct SourceText: Sendable {
         }
         offsets.append(utf16)
         var starts = [0]
-        for (index, byte) in bytes.enumerated() where byte == UInt8(ascii: "\n") {
-            starts.append(index + 1)
+        for (index, byte) in bytes.enumerated() {
+            if byte == UInt8(ascii: "\n") {
+                starts.append(index + 1)
+            } else if byte == UInt8(ascii: "\r"), index + 1 == bytes.count || bytes[index + 1] != UInt8(ascii: "\n") {
+                starts.append(index + 1)
+            }
         }
         self.string = string
         self.bytes = bytes
@@ -74,8 +78,9 @@ public struct SourceText: Sendable {
         return NSRange(location: start, length: utf16Offsets[range.end] - start)
     }
 
-    /// The 1-based number of the line containing `offset`. Only "\n" ends a line, and the newline byte belongs to the
-    /// line it ends. For a range that ends right after a "\n", pass `end - 1` to get the last line the range covers.
+    /// The 1-based number of the line containing `offset`. "\n", "\r\n" and a bare "\r" each end a line, and the line
+    /// break belongs to the line it ends. For a range that ends right after a line break, pass `end - 1` to get the
+    /// last line the range covers.
     public func line(ofByte offset: Int) -> Int {
         var low = 0
         var high = lineStarts.count - 1
