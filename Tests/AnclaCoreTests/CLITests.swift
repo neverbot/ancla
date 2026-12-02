@@ -270,4 +270,24 @@ final class Capture: @unchecked Sendable {
         #expect(helpJSON == 2)
         #expect(versionAndHelp == 2)
     }
+
+    @Test func printableEscapesFormatCharactersAndSeparators() {
+        let escaped = CLI.printable("a\u{202e}b\u{2066}c\u{200b}d\u{feff}e\u{2028}f\u{2029}g")
+        #expect(escaped == #"a\u{202e}b\u{2066}c\u{200b}d\u{feff}e\u{2028}f\u{2029}g"#)
+    }
+
+    @Test func usageMessagesAreEscapedOnceInTextAndRawInJSON() throws {
+        let text = Capture()
+        let textStatus = CLI.run(["a\nb"], console: text.console)
+        #expect(textStatus == 2)
+        let first = text.stderr.components(separatedBy: "\n").first
+        #expect(first == #"ancla: unknown command a\nb"#)
+
+        let json = Capture()
+        let jsonStatus = CLI.run(["a\nb", "--json"], console: json.console)
+        #expect(jsonStatus == 2)
+        let object = try JSONSerialization.jsonObject(with: Data(json.stdout.utf8)) as! [String: Any]
+        let error = object["error"] as! [String: String]
+        #expect(error["message"] == "unknown command a\nb")
+    }
 }

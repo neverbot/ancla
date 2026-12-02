@@ -130,7 +130,7 @@ public enum CLI {
                     case "scan" where operands.count == 2: try emit(scanHelp, console.out)
                     case "parse" where operands.count == 2: try emit(parseHelp, console.out)
                     case "scan", "parse": throw Failure.usage("help takes one command")
-                    case let other?: throw Failure.usage("no help for \(printable(other))")
+                    case let other?: throw Failure.usage("no help for \(other)")
                     }
                 case "scan":
                     try check(options, allowed: ["--json", "--help"])
@@ -155,7 +155,7 @@ public enum CLI {
                     let output = try report.tree ?? (json ? encode(report) : report.text)
                     try emit(output, console.out)
                 case let command?:
-                    throw Failure.usage("unknown command \(printable(command))")
+                    throw Failure.usage("unknown command \(command)")
                 }
                 return .ok
             } catch let failure as Failure {
@@ -178,7 +178,7 @@ public enum CLI {
 
     private static func check(_ options: Set<String>, allowed: Set<String>) throws {
         if let unknown = options.subtracting(allowed).sorted().first {
-            throw Failure.usage("unknown option \(printable(unknown))")
+            throw Failure.usage("unknown option \(unknown)")
         }
     }
 
@@ -206,8 +206,9 @@ public enum CLI {
         return String(decoding: try encoder.encode(value), as: UTF8.self)
     }
 
-    /// `text` safe to print on one terminal line: backslash, C0 and C1 controls and DEL are written as escapes
-    /// (`\\`, `\n`, `\t`, `\r`, otherwise `\u{1b}`).
+    /// `text` safe to print on one terminal line: backslash, C0 and C1 controls, DEL, format characters (bidi
+    /// controls, zero-width characters, byte order mark) and the line and paragraph separators are written as
+    /// escapes (`\\`, `\n`, `\t`, `\r`, otherwise `\u{1b}`).
     static func printable(_ text: String) -> String {
         var result = ""
         result.unicodeScalars.reserveCapacity(text.unicodeScalars.count)
@@ -217,10 +218,19 @@ public enum CLI {
             case 0x0A: result += "\\n"
             case 0x09: result += "\\t"
             case 0x0D: result += "\\r"
-            case 0x00...0x1F, 0x7F...0x9F: result += "\\u{" + String(scalar.value, radix: 16) + "}"
-            default: result.unicodeScalars.append(scalar)
+            case 0x00...0x1F, 0x7F...0x9F, 0x2028, 0x2029: result += escape(scalar)
+            default:
+                if scalar.properties.generalCategory == .format {
+                    result += escape(scalar)
+                } else {
+                    result.unicodeScalars.append(scalar)
+                }
             }
         }
         return result
+    }
+
+    private static func escape(_ scalar: Unicode.Scalar) -> String {
+        "\\u{" + String(scalar.value, radix: 16) + "}"
     }
 }
