@@ -21,33 +21,91 @@ public struct RepositoryIndex: Sendable {
         public let problem: LinkProblem?
     }
 
+    public enum UnreadableReason: String, Sendable, Codable {
+        case readFailed, notUTF8, tooLarge
+    }
+
+    /// A markdown file left out of the index.
+    public struct UnreadableFile: Sendable, Equatable {
+        public let path: String
+        public let reason: UnreadableReason
+
+        public init(path: String, reason: UnreadableReason) {
+            self.path = path
+            self.reason = reason
+        }
+    }
+
+    /// Thrown by a reader for a file larger than the size cap, before reading it.
+    public struct FileTooLarge: Error {
+        public init() {}
+    }
+
+    /// Markdown files larger than this many bytes are not read: 8 MiB.
+    public static let defaultMaxFileSize = 8 << 20
+
     public let snapshot: RepositorySnapshot
     /// Markdown files read and parsed, by path.
     public let notes: [String: Note]
-    /// Markdown files that could not be read or are not valid UTF-8, sorted. They are left out of `notes`.
-    public let unreadable: [String]
+    /// Markdown files that were not indexed, sorted by path.
+    public let unreadable: [UnreadableFile]
     /// Every link, by source path, then in document order.
     public let links: [ResolvedLink]
+    /// Note path → positions in `links` of the links that open it.
+    private let linksByTarget: [String: [Int]]
+
+    private init(snapshot: RepositorySnapshot, notes: [String: Note], unreadable: [UnreadableFile], links: [ResolvedLink]) {
+        self.snapshot = snapshot
+        self.notes = notes
+        self.unreadable = unreadable
+        self.links = links
+        var byTarget: [String: [Int]] = [:]
+        for (position, link) in links.enumerated() {
+            if case .note(let target, _) = link.resolution { byTarget[target, default: []].append(position) }
+        }
+        linksByTarget = byTarget
+    }
 
     /// Scans `root` and reads every markdown file in it. Throws only when the root folder cannot be listed.
-    public static func build(root: URL) throws -> RepositoryIndex {
-        let snapshot = try RepositorySnapshot.scan(root)
-        return build(snapshot: snapshot) { path in
-            try Data(contentsOf: root.appendingPathComponent(path), options: .mappedIfSafe)
+    public static func build(root: URL, maxFileSize: Int = defaultMaxFileSize) throws -> RepositoryIndex {
+        build(snapshot: try RepositorySnapshot.scan(root), root: root, maxFileSize: maxFileSize)
+    }
+
+    /// Reads the markdown files of `snapshot` from `root`, which the snapshot was scanned from.
+    public static func build(snapshot: RepositorySnapshot, root: URL, maxFileSize: Int = defaultMaxFileSize) -> RepositoryIndex {
+        build(snapshot: snapshot, maxFileSize: maxFileSize) { path in
+            try readFile(root.appendingPathComponent(path), maxSize: maxFileSize)
         }
     }
 
     /// Reads every markdown file of `snapshot` through `read`, which gets a repository-relative path. A file whose
-    /// read throws or whose bytes are not UTF-8 is recorded in `unreadable`; the others are indexed. The bytes are
-    /// kept as they are, byte order mark included.
-    public static func build(snapshot: RepositorySnapshot, read: (String) throws -> Data) -> RepositoryIndex {
+    /// read throws, whose bytes are not UTF-8 or that is larger than `maxFileSize` bytes is recorded in `unreadable`;
+    /// the others are indexed. A reader throws `FileTooLarge` to report the size before reading. The bytes are kept
+    /// as they are, byte order mark included.
+    public static func build(
+        snapshot: RepositorySnapshot, maxFileSize: Int = defaultMaxFileSize, read: (String) throws -> Data
+    ) -> RepositoryIndex {
         let parser = MarkdownParser()
         let clock = ContinuousClock()
         var notes: [String: Note] = [:]
-        var unreadable: [String] = []
+        var unreadable: [UnreadableFile] = []
         for path in snapshot.files where LinkResolver.isMarkdown(path) {
-            guard let data = try? read(path), let string = decodeUTF8(data) else {
-                unreadable.append(path)
+            let data: Data
+            do {
+                data = try read(path)
+            } catch is FileTooLarge {
+                unreadable.append(UnreadableFile(path: path, reason: .tooLarge))
+                continue
+            } catch {
+                unreadable.append(UnreadableFile(path: path, reason: .readFailed))
+                continue
+            }
+            if data.count > maxFileSize {
+                unreadable.append(UnreadableFile(path: path, reason: .tooLarge))
+                continue
+            }
+            guard let string = decodeUTF8(data) else {
+                unreadable.append(UnreadableFile(path: path, reason: .notUTF8))
                 continue
             }
             let start = clock.now
@@ -65,7 +123,32 @@ public struct RepositoryIndex: Sendable {
                     resolution: resolution, problem: problem(resolution, link: link, notes: notes)))
             }
         }
-        return RepositoryIndex(snapshot: snapshot, notes: notes, unreadable: unreadable.sorted(), links: links)
+        unreadable.sort { $0.path < $1.path }
+        return RepositoryIndex(snapshot: snapshot, notes: notes, unreadable: unreadable, links: links)
+    }
+
+    /// Reads a regular file without following a symbolic link in its last component, so a file replaced by a link
+    /// after the scan is refused. Throws `FileTooLarge` when the file holds more than `maxSize` bytes.
+    static func readFile(_ url: URL, maxSize: Int) throws -> Data {
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(descriptor) }
+        var status = stat()
+        guard fstat(descriptor, &status) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard status.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EFTYPE) }
+        guard status.st_size <= maxSize else { throw FileTooLarge() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
+            if count < 0 {
+                if errno == EINTR { continue }
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            if count == 0 { return data }
+            data.append(contentsOf: buffer[..<count])
+            if data.count > maxSize { throw FileTooLarge() }
+        }
     }
 
     /// The text of `data`, or nil when it is not valid UTF-8. Decoding repairs invalid sequences, so the bytes of
@@ -77,14 +160,12 @@ public struct RepositoryIndex: Sendable {
 
     /// The links that open the note at `path`, a path as the snapshot spells it, in the order of `links`.
     public func backlinks(to path: String) -> [ResolvedLink] {
-        links.filter {
-            if case .note(let target, _) = $0.resolution { return target == path }
-            return false
-        }
+        (linksByTarget[path] ?? []).map { links[$0] }
     }
 
     /// What is wrong with a link, if anything. A fragment of a markdown link is compared, lowercased, with the
-    /// target's heading anchors; a wiki fragment is a heading title and is turned into its anchor first. Block
+    /// target's heading anchors; a wiki fragment is a heading title, or a path of titles (`Parent#Child`) whose last
+    /// title is checked, and is turned into its anchor first. Block
     /// references (`#^id`) and fragments of notes that could not be read are not checked.
     static func problem(_ resolution: LinkResolution, link: Link, notes: [String: Note]) -> LinkProblem? {
         switch resolution {
@@ -101,8 +182,15 @@ public struct RepositoryIndex: Sendable {
         case .note(let path, let fragment):
             guard let note = notes[path], let fragment, !fragment.isEmpty, !fragment.hasPrefix("^") else { return nil }
             let isWiki = link.kind == .wiki || link.kind == .wikiEmbed
-            let anchor = isWiki ? HeadingSlugger.baseSlug(fragment) : fragment.lowercased()
+            let anchor = isWiki ? HeadingSlugger.baseSlug(lastHeading(fragment)) : fragment.lowercased()
             return note.document.headings.contains { $0.slug == anchor } ? nil : .missingAnchor
         }
+    }
+
+    /// The title after the last `#` of a wiki fragment.
+    static func lastHeading(_ fragment: String) -> String {
+        let scalars = fragment.unicodeScalars
+        guard let hash = scalars.lastIndex(of: "#") else { return fragment }
+        return String(scalars[scalars.index(after: hash)...])
     }
 }

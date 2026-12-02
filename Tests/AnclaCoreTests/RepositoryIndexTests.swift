@@ -26,7 +26,10 @@ import Testing
         let index = index()
         let notes = index.notes.keys.sorted()
         #expect(notes == ["guides/setup.md", "readme.md"])
-        #expect(index.unreadable == ["latin1.md", "locked.md"])
+        let unreadable = index.unreadable.map(\.path)
+        let reasons = index.unreadable.map(\.reason)
+        #expect(unreadable == ["latin1.md", "locked.md"])
+        #expect(reasons == [.notUTF8, .readFailed])
     }
 
     @Test func brokenLinksAndMissingAnchors() {
@@ -60,5 +63,101 @@ import Testing
         let problem = index.links.first?.problem
         #expect(count == 1)
         #expect(problem == nil)
+    }
+
+    static let problemFiles = [
+        "readme.md": """
+            [a](Guides/setup.md)
+            [b](../up.md)
+            [[list]]
+            [c](empty/)
+            [d](guides#install)
+            [e](guides#nope)
+            [f](notes.md#a-1)
+            [g](notes.md#a-2)
+            [[notes#^block]]
+            [h](notes.md#^block)
+            [[guides/readme#Install#Child]]
+            [[guides/readme#Install#Nope]]
+            [i](broken.md#anything)
+
+            """,
+        "guides/readme.md": "# Guides\n\n## Install\n\n### Child\n",
+        "guides/setup.md": "# Setup\n",
+        "notes.md": "## A\n\n## A\n",
+        "one/list.md": "",
+        "two/list.md": "",
+        "broken.md": "",
+    ]
+
+    func problemIndex() -> RepositoryIndex {
+        let snapshot = RepositorySnapshot(files: Array(Self.problemFiles.keys), directories: ["empty"])
+        return RepositoryIndex.build(snapshot: snapshot) { path in
+            path == "broken.md" ? Data([0xFF, 0xFE]) : Data(Self.problemFiles[path]!.utf8)
+        }
+    }
+
+    @Test func everyProblemKind() {
+        let links = problemIndex().links.filter { $0.source == "readme.md" }
+        let problems = links.map(\.problem)
+        let expected: [LinkProblem?] = [
+            .caseMismatch, .outsideRepository, .ambiguous, nil, nil, .missingAnchor, nil, .missingAnchor,
+            nil, nil, nil, .missingAnchor, nil,
+        ]
+        #expect(problems == expected)
+        let lines = links.map(\.line)
+        #expect(lines == Array(1...13))
+    }
+
+    @Test func folderLinkWithFragmentOpensItsReadme() {
+        let link = problemIndex().links.first { $0.link.destination == "guides#install" }
+        let resolution = link?.resolution
+        #expect(resolution == .note(path: "guides/readme.md", fragment: "install"))
+    }
+
+    @Test func folderWithoutReadmeIsADirectory() {
+        let link = problemIndex().links.first { $0.link.destination == "empty/" }
+        let resolution = link?.resolution
+        #expect(resolution == .directory(path: "empty"))
+    }
+
+    /// The anchors of a note that could not be read are unknown, so a fragment pointing at it is not reported.
+    @Test func fragmentOfAnUnreadableNoteIsNotChecked() {
+        let link = problemIndex().links.first { $0.link.destination == "broken.md#anything" }
+        let resolution = link?.resolution
+        let problem = link?.problem
+        #expect(resolution == .note(path: "broken.md", fragment: "anything"))
+        #expect(problem == nil)
+    }
+
+    @Test func filesOverTheSizeCapAreNotRead() throws {
+        let folder = try TemporaryFolder(files: ["big.md": "# Big note of some length\n", "small.md": "# S\n"])
+        defer { folder.remove() }
+        let index = try RepositoryIndex.build(root: folder.url, maxFileSize: 10)
+        let notes = index.notes.keys.sorted()
+        let unreadable = index.unreadable
+        #expect(notes == ["small.md"])
+        #expect(unreadable == [RepositoryIndex.UnreadableFile(path: "big.md", reason: .tooLarge)])
+    }
+
+    @Test func readerDataOverTheSizeCapIsTooLarge() {
+        let snapshot = RepositorySnapshot(files: ["a.md"], directories: [])
+        let index = RepositoryIndex.build(snapshot: snapshot, maxFileSize: 3) { _ in Data("# A\n".utf8) }
+        let unreadable = index.unreadable
+        #expect(unreadable == [RepositoryIndex.UnreadableFile(path: "a.md", reason: .tooLarge)])
+    }
+
+    @Test func fileSwappedForASymlinkAfterTheScanIsRefused() throws {
+        let folder = try TemporaryFolder(files: ["a.md": "# A\n", "b.md": "# B\n"])
+        defer { folder.remove() }
+        let snapshot = try RepositorySnapshot.scan(folder.url)
+        let swapped = folder.url.appendingPathComponent("b.md")
+        try FileManager.default.removeItem(at: swapped)
+        try FileManager.default.createSymbolicLink(at: swapped, withDestinationURL: folder.url.appendingPathComponent("a.md"))
+        let index = RepositoryIndex.build(snapshot: snapshot, root: folder.url)
+        let notes = index.notes.keys.sorted()
+        let unreadable = index.unreadable
+        #expect(notes == ["a.md"])
+        #expect(unreadable == [RepositoryIndex.UnreadableFile(path: "b.md", reason: .readFailed)])
     }
 }
