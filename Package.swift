@@ -9,6 +9,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "AnclaCore", targets: ["AnclaCore"]),
+        .executable(name: "ancla-cli", targets: ["ancla-cli"]),
     ],
     targets: [
         // `lib.c` includes every other runtime source file.
@@ -38,7 +39,11 @@ let package = Package(
             name: "AnclaCore",
             dependencies: ["CTreeSitter", "CTreeSitterMarkdown", "CTreeSitterMarkdownInline"]
         ),
-        .testTarget(name: "AnclaCoreTests", dependencies: ["AnclaCore"]),
+        .target(name: "AnclaCLI", dependencies: ["AnclaCore"]),
+        // Installed as `ancla`; the product cannot be called that here because an `Ancla` executable would share the
+        // build directory on a case-insensitive file system.
+        .executableTarget(name: "ancla-cli", dependencies: ["AnclaCLI"]),
+        .testTarget(name: "AnclaCoreTests", dependencies: ["AnclaCore", "AnclaCLI"]),
     ],
     cLanguageStandard: .c11
 )
