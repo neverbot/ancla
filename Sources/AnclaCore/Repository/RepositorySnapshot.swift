@@ -23,6 +23,11 @@ public struct RepositorySnapshot: Sendable, Equatable {
 
     /// Children of each folder, sorted by name.
     public let entries: [String: [Entry]]
+    /// Folder → name → the first child of that name in `entries`. String keys compare by canonical equivalence,
+    /// as `==` does.
+    private let childrenByName: [String: [String: Entry]]
+    /// Folder → case-folded name → the children with that folded name, in `entries` order.
+    private let childrenByFoldedName: [String: [String: [Entry]]]
 
     public init(files: [String], directories: [String]) {
         var children: [String: Set<Entry>] = ["": []]
@@ -39,7 +44,18 @@ public struct RepositorySnapshot: Sendable, Equatable {
         }
         files.forEach { add($0, isDirectory: false) }
         directories.forEach { add($0, isDirectory: true) }
-        entries = children.mapValues { $0.sorted { $0.name < $1.name } }
+        let sorted = children.mapValues { $0.sorted { $0.name < $1.name } }
+        entries = sorted
+        childrenByName = sorted.mapValues { children in
+            var byName: [String: Entry] = [:]
+            for child in children where byName[child.name] == nil { byName[child.name] = child }
+            return byName
+        }
+        childrenByFoldedName = sorted.mapValues { children in
+            var byFoldedName: [String: [Entry]] = [:]
+            for child in children { byFoldedName[RepositoryPath.fold(child.name), default: []].append(child) }
+            return byFoldedName
+        }
     }
 
     /// Every file path, sorted.
@@ -61,13 +77,12 @@ public struct RepositorySnapshot: Sendable, Equatable {
         var exact = true
         var found = Entry(name: "", isDirectory: true)
         for component in RepositoryPath.components(path) {
-            guard found.isDirectory, let children = entries[folder] else { return .missing }
+            guard found.isDirectory, let byName = childrenByName[folder] else { return .missing }
             let match: Entry
-            if let same = children.first(where: { $0.name == component }) {
+            if let same = byName[component] {
                 match = same
             } else {
-                let folded = RepositoryPath.fold(component)
-                let candidates = children.filter { RepositoryPath.fold($0.name) == folded }
+                let candidates = childrenByFoldedName[folder]?[RepositoryPath.fold(component)] ?? []
                 guard candidates.count == 1 else { return .missing }
                 match = candidates[0]
                 exact = false
