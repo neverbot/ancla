@@ -129,10 +129,12 @@ import Testing
         let deep = String(repeating: "*a ", count: 5000) + "x" + String(repeating: " b*", count: 5000)
         let heading = MarkdownDocument("# " + deep)
         #expect(heading.headings.count == 1)
-        #expect(!(heading.headings.first?.title ?? "").isEmpty)
+        let headingTitle = heading.headings.first?.title ?? ""
+        #expect(headingTitle.count > 0)
         let task = MarkdownDocument("- [ ] " + deep)
         #expect(task.tasks.count == 1)
-        #expect(!(task.tasks.first?.title ?? "").isEmpty)
+        let taskTitle = task.tasks.first?.title ?? ""
+        #expect(taskTitle.count > 0)
     }
 
     @Test func labelsCollapseCRLF() {
