@@ -27,6 +27,16 @@ import Darwin
         #expect(snapshot.lookup("readme.md/inside") == .missing)
     }
 
+    @Test func aSlashBeforeACombiningMarkSeparatesComponents() {
+        let marked = RepositorySnapshot(files: ["a/\u{301}b.md"], directories: [])
+        let rootNames = (marked.entries[""] ?? []).map(\.name)
+        let folderNames = (marked.entries["a"] ?? []).map(\.name)
+        #expect(rootNames == ["a"])
+        #expect(folderNames == ["\u{301}b.md"])
+        #expect(marked.lookup("a/\u{301}b.md") == .exact(path: "a/\u{301}b.md", .init(name: "\u{301}b.md", isDirectory: false)))
+        #expect(marked.lookup("a/") == .exact(path: "a", .init(name: "a", isDirectory: true)))
+    }
+
     @Test func decomposedNamesMatchComposedOnes() {
         let decomposed = RepositorySnapshot(files: ["cafe\u{301}.md"], directories: [])
         #expect(decomposed.lookup("caf\u{E9}.md") == .exact(path: "cafe\u{301}.md", .init(name: "cafe\u{301}.md", isDirectory: false)))

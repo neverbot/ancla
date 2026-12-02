@@ -66,6 +66,66 @@ import Testing
         #expect(resolvedScalars == expectedScalars)
     }
 
+    @Test func aSlashBeforeACombiningMarkStillSeparates() {
+        #expect(resolve("../\u{301}evil.md", from: "readme.md") == .outsideRepository)
+        #expect(resolve("..%2F%CC%81evil.md", from: "readme.md") == .outsideRepository)
+        #expect(resolve("../../\u{301}evil.md") == .outsideRepository)
+        #expect(resolve("/\u{301}etc") == .missing(path: "\u{301}etc"))
+        #expect(resolve("%2F%CC%81etc") == .missing(path: "\u{301}etc"))
+    }
+
+    @Test func noResolvedPathClimbsOrStartsAtTheFilesystemRoot() {
+        let destinations = ["../\u{301}x.md", "/\u{301}x.md", "./\u{301}x/../y.md", "..%2F%CC%81x", "a/./\u{301}/b.md",
+                            "/\u{301}/../x.md", "x/..\u{301}/y.md", "IMG/../../\u{301}x.md"]
+        var offending: [String] = []
+        for destination in destinations {
+            for kind in [Link.Kind.inline, .wiki] {
+                for note in ["readme.md", "guides/setup.md"] {
+                    for path in Self.paths(in: resolve(destination, from: note, kind: kind)) where !Self.isSafe(path) {
+                        offending.append(path)
+                    }
+                }
+            }
+        }
+        #expect(offending == [])
+    }
+
+    static func paths(in resolution: LinkResolution) -> [String] {
+        switch resolution {
+        case .external, .outsideRepository: return []
+        case .note(let path, _), .file(let path), .directory(let path), .missing(let path): return [path]
+        case .caseMismatch(let written, let actual): return [written, actual]
+        case .ambiguous(let paths): return paths
+        }
+    }
+
+    static func isSafe(_ path: String) -> Bool {
+        let scalars = Array(path.unicodeScalars)
+        if scalars.first == "/" { return false }
+        let components = scalars.split(separator: "/", omittingEmptySubsequences: false)
+        return !components.contains { $0.elementsEqual([".", "."]) || $0.elementsEqual(["."]) }
+    }
+
+    @Test func nulIsFoundEvenInsideACombinedCharacter() {
+        let resolver = LinkResolver(snapshot: RepositorySnapshot(files: ["guides/a\u{0}\u{301}.md"], directories: []))
+        let link = Link(kind: .inline, destination: "a%00%CC%81.md", range: ByteRange(0, 0))
+        #expect(resolver.resolve(link, from: "guides/setup.md") == .missing(path: "guides/a\u{0}\u{301}.md"))
+        let wiki = Link(kind: .wiki, destination: "a\u{0}\u{301}", range: ByteRange(0, 0))
+        #expect(resolver.resolve(wiki, from: "guides/setup.md") == .missing(path: "a\u{0}\u{301}"))
+    }
+
+    @Test func wikiTargetsStayInsideTheRepository() {
+        #expect(resolve("../../x", kind: .wiki) == .outsideRepository)
+        #expect(resolve("../../../etc/passwd", kind: .wiki) == .outsideRepository)
+        #expect(resolve("..", from: "readme.md", kind: .wiki) == .outsideRepository)
+        #expect(resolve("../\u{301}notes", from: "readme.md", kind: .wiki) == .outsideRepository)
+    }
+
+    @Test func wikiPathsAreNotLookedUpByName() {
+        #expect(resolve("nonexistent/notes", kind: .wiki) == .missing(path: "guides/nonexistent/notes"))
+        #expect(resolve("Tools/Notes", kind: .wiki) == .caseMismatch(written: "Tools/Notes.md", actual: "tools/notes.md"))
+    }
+
     @Test func externalLinksStayExternal() {
         #expect(resolve("https://example.com") == .external("https://example.com"))
     }

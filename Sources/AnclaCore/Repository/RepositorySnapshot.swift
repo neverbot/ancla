@@ -27,7 +27,7 @@ public struct RepositorySnapshot: Sendable, Equatable {
     public init(files: [String], directories: [String]) {
         var children: [String: Set<Entry>] = ["": []]
         func add(_ path: String, isDirectory: Bool) {
-            let parts = path.split(separator: "/").map(String.init)
+            let parts = RepositoryPath.components(path)
             var folder = ""
             for (index, part) in parts.enumerated() {
                 let partIsDirectory = isDirectory || index < parts.count - 1
@@ -60,14 +60,14 @@ public struct RepositorySnapshot: Sendable, Equatable {
         var folder = ""
         var exact = true
         var found = Entry(name: "", isDirectory: true)
-        for component in path.split(separator: "/").map(String.init) {
+        for component in RepositoryPath.components(path) {
             guard found.isDirectory, let children = entries[folder] else { return .missing }
             let match: Entry
             if let same = children.first(where: { $0.name == component }) {
                 match = same
             } else {
-                let folded = Self.fold(component)
-                let candidates = children.filter { Self.fold($0.name) == folded }
+                let folded = RepositoryPath.fold(component)
+                let candidates = children.filter { RepositoryPath.fold($0.name) == folded }
                 guard candidates.count == 1 else { return .missing }
                 match = candidates[0]
                 exact = false
@@ -75,12 +75,8 @@ public struct RepositorySnapshot: Sendable, Equatable {
             found = match
             folder = folder.isEmpty ? match.name : folder + "/" + match.name
         }
-        if path.hasSuffix("/") && !found.isDirectory { return .missing }
+        if RepositoryPath.hasTrailingSeparator(path) && !found.isDirectory { return .missing }
         return exact ? .exact(path: folder, found) : .caseMismatch(actualPath: folder, found)
-    }
-
-    private static func fold(_ name: String) -> String {
-        name.folding(options: [.caseInsensitive], locale: nil)
     }
 
     /// Lists a folder on disk. Only regular files and folders are kept: names starting with `.` (`.git`,

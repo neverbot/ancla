@@ -15,11 +15,13 @@ public enum LinkResolution: Equatable, Sendable {
     case outsideRepository
 }
 
-/// Resolves links of one repository against its snapshot, with no file access. Every path it returns is
-/// repository-relative and spelled as stored on disk; no path ever leaves the repository root.
+/// Resolves links of one repository against its snapshot, with no file access. Every path in a resolution is
+/// repository-relative, never starts with `/` and has no `.` or `..` component. Paths found in the snapshot are
+/// spelled as stored on disk; a path that is not found is the link's path joined onto the note's folder, or, for a
+/// wiki link by name, the name as written.
 public struct LinkResolver: Sendable {
     public let snapshot: RepositorySnapshot
-    /// Lowercased file name without extension → note paths, for wiki links by name.
+    /// Case-folded file name without extension → note paths, for wiki links by name.
     private let notesByName: [String: [String]]
 
     public init(snapshot: RepositorySnapshot) {
@@ -36,7 +38,9 @@ public struct LinkResolver: Sendable {
         return fileExtension == "md" || fileExtension == "markdown"
     }
 
+    /// Resolves a link written in the note at `notePath`, a file path taken from the snapshot.
     public func resolve(_ link: Link, from notePath: String) -> LinkResolution {
+        assert(Self.isSnapshotPath(notePath), "the note path must be a normalised repository path")
         switch link.kind {
         case .wiki, .wikiEmbed:
             return resolveWiki(link.destination, from: notePath)
@@ -45,7 +49,9 @@ public struct LinkResolver: Sendable {
         }
     }
 
+    /// Resolves a reference read from the note at `notePath`, a file path taken from the snapshot.
     public func resolve(_ reference: LinkReference, from notePath: String) -> LinkResolution {
+        assert(Self.isSnapshotPath(notePath), "the note path must be a normalised repository path")
         switch reference {
         case .external(let url):
             return .external(url)
@@ -53,14 +59,14 @@ public struct LinkResolver: Sendable {
             let fragment = Self.nonEmpty(fragment)
             if path.isEmpty { return .note(path: notePath, fragment: fragment) }
             guard let target = Self.normalize(path, from: Self.folder(of: notePath)) else { return .outsideRepository }
-            return locate(target, fragment: fragment)
+            if RepositoryPath.containsNul(target) { return .missing(path: target) }
+            return locate(target, snapshot.lookup(target), fragment: fragment)
         }
     }
 
-    /// Looks a normalised path up in the snapshot. A folder opens its readme when it has one.
-    private func locate(_ target: String, fragment: String?) -> LinkResolution {
-        if target.contains("\u{0}") { return .missing(path: target) }
-        switch snapshot.lookup(target) {
+    /// Turns the lookup of a normalised path into a resolution. A folder opens its readme when it has one.
+    private func locate(_ target: String, _ lookup: RepositorySnapshot.Lookup, fragment: String?) -> LinkResolution {
+        switch lookup {
         case .missing:
             return .missing(path: target)
         case .caseMismatch(let actual, _):
@@ -76,24 +82,46 @@ public struct LinkResolver: Sendable {
         }
     }
 
-    /// `[[target]]`: a path relative to the note, then to the root, with or without `.md`; else a unique note name
-    /// anywhere in the repository, ignoring case.
+    /// `[[target]]`: a path relative to the note, then to the root, with or without `.md`. A target without `/`
+    /// that matches no path is a note name looked up anywhere in the repository, ignoring case. A target that
+    /// climbs above the root from the note's folder is outside the repository.
     private func resolveWiki(_ destination: String, from notePath: String) -> LinkResolution {
         var target = destination
         var fragment: String?
-        if let hash = target.firstIndex(of: "#") {
-            fragment = Self.nonEmpty(String(target[target.index(after: hash)...]))
-            target = String(target[..<hash])
+        if let hash = destination.unicodeScalars.firstIndex(of: "#") {
+            let scalars = destination.unicodeScalars
+            fragment = Self.nonEmpty(String(scalars[scalars.index(after: hash)...]))
+            target = String(scalars[..<hash])
         }
         if target.isEmpty { return .note(path: notePath, fragment: fragment) }
-        if target.contains("\u{0}") { return .missing(path: target) }
+        let folder = Self.folder(of: notePath)
+        guard let written = Self.normalize(target, from: folder) else { return .outsideRepository }
+        let isPath = RepositoryPath.containsSeparator(target)
+        if RepositoryPath.containsNul(target) { return .missing(path: isPath ? written : target) }
+
+        var candidates: [String] = []
         for candidate in [target + ".md", target] {
-            for base in [Self.folder(of: notePath), ""] {
-                if let path = Self.normalize(candidate, from: base), case .exact = snapshot.lookup(path) {
-                    return locate(path, fragment: fragment)
+            for base in [folder, ""] {
+                if let path = Self.normalize(candidate, from: base), !candidates.contains(path) {
+                    candidates.append(path)
                 }
             }
         }
+        var mismatch: LinkResolution?
+        for path in candidates {
+            let lookup = snapshot.lookup(path)
+            switch lookup {
+            case .exact:
+                return locate(path, lookup, fragment: fragment)
+            case .caseMismatch:
+                if mismatch == nil { mismatch = locate(path, lookup, fragment: fragment) }
+            case .missing:
+                continue
+            }
+        }
+        if let mismatch { return mismatch }
+        if isPath { return .missing(path: written) }
+
         let matches = notesByName[Self.noteName(target)] ?? []
         switch matches.count {
         case 0: return .missing(path: target)
@@ -102,10 +130,11 @@ public struct LinkResolver: Sendable {
         }
     }
 
-    /// The last path component, lowercased, without a markdown extension.
+    /// The last path component, case-folded, without a markdown extension.
     private static func noteName(_ path: String) -> String {
-        let name = (path.split(separator: "/").last.map(String.init) ?? "").lowercased()
-        return isMarkdown(name) ? (name as NSString).deletingPathExtension : name
+        let name = RepositoryPath.components(path).last ?? ""
+        let stem = isMarkdown(name) ? (name as NSString).deletingPathExtension : name
+        return RepositoryPath.fold(stem)
     }
 
     private static func nonEmpty(_ fragment: String?) -> String? {
@@ -113,27 +142,32 @@ public struct LinkResolver: Sendable {
         return fragment
     }
 
-    static func folder(of path: String) -> String {
-        path.split(separator: "/").dropLast().joined(separator: "/")
+    /// True for a path as the snapshot spells it: not rooted, with no `.` or `..` component.
+    static func isSnapshotPath(_ path: String) -> Bool {
+        let components = RepositoryPath.components(path)
+        let hasDots = components.contains { RepositoryPath.isCurrent($0) || RepositoryPath.isParent($0) }
+        return !RepositoryPath.isRooted(path) && !hasDots
     }
 
-    /// Joins `relative` onto `folder` (or onto the repository root when it starts with `/`), folding `.` and `..`
-    /// and empty components. Only `/` separates components. A trailing `/` is kept, so a file followed by `/` is
-    /// not found. Nil when the path climbs above the root.
+    static func folder(of path: String) -> String {
+        RepositoryPath.components(path).dropLast().joined(separator: "/")
+    }
+
+    /// Joins `relative` onto `folder` (or onto the repository root when it starts with `/`), folding `.`, `..` and
+    /// empty components. Components are separated by the `/` scalar only. A trailing `/` is kept, so a file
+    /// followed by `/` is not found. Nil when the path climbs above the root.
     static func normalize(_ relative: String, from folder: String) -> String? {
-        var parts: [Substring] = relative.hasPrefix("/") ? [] : folder.split(separator: "/")
-        for component in relative.split(separator: "/") {
-            switch component {
-            case ".":
-                continue
-            case "..":
+        var parts = RepositoryPath.isRooted(relative) ? [] : RepositoryPath.components(folder)
+        for component in RepositoryPath.components(relative) {
+            if RepositoryPath.isCurrent(component) { continue }
+            if RepositoryPath.isParent(component) {
                 guard !parts.isEmpty else { return nil }
                 parts.removeLast()
-            default:
+            } else {
                 parts.append(component)
             }
         }
         let joined = parts.joined(separator: "/")
-        return relative.hasSuffix("/") && !joined.isEmpty ? joined + "/" : joined
+        return RepositoryPath.hasTrailingSeparator(relative) && !joined.isEmpty ? joined + "/" : joined
     }
 }
