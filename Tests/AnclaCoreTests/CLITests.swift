@@ -91,6 +91,20 @@ final class Capture: @unchecked Sendable {
         #expect(line == 5)
     }
 
+    @Test func parseReportsOnlyRealMathAndTheLinksBetweenPrices() throws {
+        let folder = try TemporaryFolder(files: ["n.md": "It costs $5 [a](a.md) and $10\n\nValid $x$.\n"])
+        defer { folder.remove() }
+        let capture = Capture()
+        let status = CLI.run(["parse", folder.url.appendingPathComponent("n.md").path, "--json"], console: capture.console)
+        #expect(status == 0)
+        let json = try JSONSerialization.jsonObject(with: Data(capture.stdout.utf8)) as! [String: Any]
+        let math = json["math"] as? Int
+        #expect(math == 1)
+        let links = json["links"] as! [[String: Any]]
+        let destinations = links.compactMap { $0["destination"] as? String }
+        #expect(destinations == ["a.md"])
+    }
+
     @Test func usageErrors() {
         let capture = Capture()
         let missingFolder = CLI.run(["scan"], console: capture.console)
