@@ -9,12 +9,15 @@ import CTreeSitterMarkdownInline
 /// continuations such as a quote's `> ` on later lines) are cut out of the ranges handed to the inline parse. The
 /// result is one tree of named nodes where each inline region holds the inline grammar's nodes.
 ///
-/// The inline grammar pairs any two `$` runs of the same length as math (`latex_block`). The pairs that count are
-/// decided in document order (see `rejectedDollarRuns`): an opening run pairs with the next run of its length when
-/// the two follow the dollar rules (see `isMath`), and is rejected otherwise. Rejected runs are replaced, in a private
-/// copy of the text, by a byte the grammar gives no meaning to, and the region is parsed again until no run is
-/// rejected, so the links, emphasis and code a false pair covered come back, and the later runs pair again. Node
-/// ranges are byte offsets, which the replacement keeps.
+/// The inline grammar pairs any two `$` runs of the same length as math (`latex_block`). A region that holds a `$`
+/// is parsed from a private copy of the text, at most three times:
+///
+/// 1. With every `$` replaced by a byte the grammar gives no meaning to, which shows the `$` that are literal: in
+///    code spans, autolinks, raw HTML, link destinations and titles, or backslash-escaped.
+/// 2. With the `$` of the pairs that follow the dollar rules (see `dollarMathPairs`) put back.
+/// 3. Only when the grammar pairs those `$` differently, with the pairs it disagrees on replaced as well.
+///
+/// The replacement keeps byte offsets, so node ranges are the text's.
 ///
 /// Not Sendable: keep each parser within one isolation domain.
 public final class MarkdownParser {
@@ -23,20 +26,42 @@ public final class MarkdownParser {
     /// cannot overflow the stack.
     public static let maximumDepth = 256
 
-    /// What a rejected opening `$` becomes for the next inline parse: ASCII punctuation with no inline meaning,
-    /// so the flanking of nearby delimiters and backslash escapes read the same as with the `$`.
+    /// What a `$` that is not a math delimiter becomes for the inline parse: ASCII punctuation with no inline
+    /// meaning, so the flanking of nearby delimiters and backslash escapes read the same as with the `$`.
     private static let neutralByte = CChar(UInt8(ascii: "%"))
+    private static let dollarByte = CChar(UInt8(ascii: "$"))
 
     private let parser: OpaquePointer
-    private let mathSymbol: TSSymbol
-    private let mathDelimiterSymbol: TSSymbol
+    private let mathSymbols: Set<TSSymbol>
+    private let mathDelimiterSymbols: Set<TSSymbol>
+    private let escapeSymbols: Set<TSSymbol>
+    /// Inline nodes in which a `$` is literal text.
+    private let literalSymbols: Set<TSSymbol>
+
+    /// The most times one inline region was parsed during the last `parse`.
+    private(set) var mostInlineParses = 0
 
     public init() {
         guard let parser = ts_parser_new() else { fatalError("tree-sitter could not allocate a parser") }
         self.parser = parser
         let inline = tree_sitter_markdown_inline()
-        mathSymbol = ts_language_symbol_for_name(inline, "latex_block", 11, true)
-        mathDelimiterSymbol = ts_language_symbol_for_name(inline, "latex_span_delimiter", 20, true)
+        mathSymbols = Self.symbols(["latex_block"], in: inline)
+        mathDelimiterSymbols = Self.symbols(["latex_span_delimiter"], in: inline)
+        escapeSymbols = Self.symbols(["backslash_escape"], in: inline)
+        literalSymbols = Self.symbols(["code_span", "uri_autolink", "email_autolink", "html_tag", "link_destination",
+                                       "link_title"], in: inline)
+    }
+
+    /// Every named symbol of `language` called by one of `names`, aliases included.
+    private static func symbols(_ names: Set<String>, in language: OpaquePointer?) -> Set<TSSymbol> {
+        var found: Set<TSSymbol> = []
+        for raw in 0..<ts_language_symbol_count(language) {
+            let symbol = TSSymbol(raw)
+            guard ts_language_symbol_type(language, symbol) == TSSymbolTypeRegular,
+                  let name = ts_language_symbol_name(language, symbol) else { continue }
+            if names.contains(String(cString: name)) { found.insert(symbol) }
+        }
+        return found
     }
 
     deinit {
@@ -48,6 +73,7 @@ public final class MarkdownParser {
             let root = SyntaxNode(kind: "document", range: ByteRange(0, 0), children: [])
             return SyntaxTree(root: root, hasError: false, isTruncated: false)
         }
+        mostInlineParses = 0
         precondition(text.bytes.count <= Int(UInt32.max), "tree-sitter reads at most 4 GiB")
         guard text.bytes.contains(UInt8(ascii: "$")) else {
             return text.bytes.withUnsafeBufferPointer { buffer in
@@ -82,7 +108,7 @@ public final class MarkdownParser {
     }
 
     /// The text being parsed. `writable` is a private copy of the document, present when the text holds a `$`,
-    /// whose rejected `$` delimiters the inline pass overwrites.
+    /// whose `$` the inline parse overwrites.
     private struct Source {
         let text: UnsafePointer<CChar>?
         let writable: UnsafeMutablePointer<CChar>?
@@ -141,28 +167,64 @@ public final class MarkdownParser {
             flags.hasError = true
             return []
         }
-        let regionStart = Int(ranges[0].start_byte)
-        guard var tree = ts_parser_parse_string(parser, nil, source.text, source.length) else {
-            flags.hasError = true
-            return []
-        }
-        while let writable = source.writable {
-            let rejected = rejectedMathRuns(ts_tree_root_node(tree), regionStart: regionStart, source: source)
-            var changed = false
-            for run in rejected {
-                for offset in run where writable[offset] == CChar(UInt8(ascii: "$")) {
-                    writable[offset] = Self.neutralByte
-                    changed = true
+        var dollars: [Int] = []
+        if source.writable != nil {
+            let dollar = UInt8(ascii: "$")
+            for range in ranges {
+                for offset in Int(range.start_byte)..<Int(range.end_byte) where source.byte(offset) == dollar {
+                    dollars.append(offset)
                 }
             }
-            if !changed { break }
-            ts_tree_delete(tree)
-            guard let next = ts_parser_parse_string(parser, nil, source.text, source.length) else {
+        }
+        var parses = 0
+        func parseRegion() -> OpaquePointer? {
+            parses += 1
+            return ts_parser_parse_string(parser, nil, source.text, source.length)
+        }
+        defer { mostInlineParses = max(mostInlineParses, parses) }
+
+        guard let writable = source.writable, !dollars.isEmpty else {
+            guard let tree = parseRegion() else {
                 flags.hasError = true
                 return []
             }
-            tree = next
+            return convertRegion(tree, depth: depth, flags: &flags)
         }
+        for offset in dollars { writable[offset] = Self.neutralByte }
+        guard let plain = parseRegion() else {
+            flags.hasError = true
+            return []
+        }
+        let runs = dollarRuns(dollars, plainRoot: ts_tree_root_node(plain))
+        ts_tree_delete(plain)
+        let pairs = Self.dollarMathPairs(runs, length: Int(source.length)) { source.byte($0) }
+        for pair in pairs {
+            for offset in pair.opening { writable[offset] = Self.dollarByte }
+            for offset in pair.closing { writable[offset] = Self.dollarByte }
+        }
+        guard var tree = parseRegion() else {
+            flags.hasError = true
+            return []
+        }
+        let disputed = Set(pairs).symmetricDifference(mathPairs(ts_tree_root_node(tree)))
+        if !disputed.isEmpty {
+            for pair in disputed {
+                for offset in Array(pair.opening) + Array(pair.closing) where writable[offset] == Self.dollarByte {
+                    writable[offset] = Self.neutralByte
+                }
+            }
+            ts_tree_delete(tree)
+            guard let settled = parseRegion() else {
+                flags.hasError = true
+                return []
+            }
+            tree = settled
+        }
+        return convertRegion(tree, depth: depth, flags: &flags)
+    }
+
+    /// Converts and deletes an inline tree.
+    private func convertRegion(_ tree: OpaquePointer, depth: Int, flags: inout Flags) -> [SyntaxNode] {
         defer { ts_tree_delete(tree) }
         let root = ts_tree_root_node(tree)
         if ts_node_has_error(root) { flags.hasError = true }
@@ -182,81 +244,104 @@ public final class MarkdownParser {
         return SyntaxNode(kind: Self.kind(of: node), range: Self.range(of: node), children: children)
     }
 
-    /// The `$` runs of the math pairs under `root` that do not pair under the dollar rules. Walks with an explicit
-    /// stack.
-    private func rejectedMathRuns(_ root: TSNode, regionStart: Int, source: Source) -> [Range<Int>] {
+    /// Groups `dollars` (sorted offsets) into runs of adjacent `$`, leaving out those the region's tree without math
+    /// shows as literal: inside code spans, autolinks, raw HTML, link destinations and titles, or escaped.
+    private func dollarRuns(_ dollars: [Int], plainRoot: TSNode) -> [Range<Int>] {
+        var literal: [Range<Int>] = []
+        var escaped: Set<Int> = []
+        var stack = [plainRoot]
+        while let node = stack.popLast() {
+            let symbol = ts_node_symbol(node)
+            if literalSymbols.contains(symbol) {
+                literal.append(Self.byteRange(node))
+                continue
+            }
+            if escapeSymbols.contains(symbol) {
+                escaped.insert(Int(ts_node_end_byte(node)) - 1)
+                continue
+            }
+            for index in 0..<ts_node_named_child_count(node) {
+                stack.append(ts_node_named_child(node, index))
+            }
+        }
+        literal.sort { $0.lowerBound < $1.lowerBound }
         var runs: [Range<Int>] = []
-        var unclosed: [Range<Int>] = []
+        var next = 0
+        for offset in dollars {
+            while next < literal.count, literal[next].upperBound <= offset { next += 1 }
+            if next < literal.count, literal[next].contains(offset) { continue }
+            if escaped.contains(offset) { continue }
+            if let last = runs.last, last.upperBound == offset {
+                runs[runs.count - 1] = last.lowerBound..<(offset + 1)
+            } else {
+                runs.append(offset..<(offset + 1))
+            }
+        }
+        return runs
+    }
+
+    /// The math the grammar found under `root`, as delimiter pairs. A missing closing delimiter is an empty range.
+    private func mathPairs(_ root: TSNode) -> Set<DollarPair> {
+        var pairs: Set<DollarPair> = []
         var stack = [root]
         while let node = stack.popLast() {
             let count = ts_node_named_child_count(node)
-            if ts_node_symbol(node) == mathSymbol {
+            if mathSymbols.contains(ts_node_symbol(node)) {
                 var delimiters: [Range<Int>] = []
                 for index in 0..<count {
                     let child = ts_node_named_child(node, index)
-                    if ts_node_symbol(child) == mathDelimiterSymbol, !ts_node_is_missing(child) {
+                    if mathDelimiterSymbols.contains(ts_node_symbol(child)), !ts_node_is_missing(child) {
                         delimiters.append(Self.byteRange(child))
                     }
                 }
-                guard let opening = delimiters.first, opening.lowerBound == Int(ts_node_start_byte(node)) else {
-                    continue
-                }
-                if let closing = delimiters.dropFirst().last {
-                    runs.append(opening)
-                    runs.append(closing)
-                } else {
-                    unclosed.append(opening)
-                }
+                let end = Int(ts_node_end_byte(node))
+                let opening = delimiters.first ?? Int(ts_node_start_byte(node))..<Int(ts_node_start_byte(node))
+                let closing = delimiters.count >= 2 ? delimiters[delimiters.count - 1] : end..<end
+                pairs.insert(DollarPair(opening: opening, closing: closing))
                 continue
             }
             for index in 0..<count {
                 stack.append(ts_node_named_child(node, index))
             }
         }
-        return Self.rejectedDollarRuns(runs, unclosed: unclosed, regionStart: regionStart,
-                                       length: Int(source.length)) { source.byte($0) }
+        return pairs
     }
 
-    /// Pairs `$` runs in document order: each run that is not yet paired opens, and pairs with the next run of the
-    /// same length when the two follow the dollar rules. Returns the runs that open without pairing, with every
-    /// run of `unclosed` (openings the grammar found no closing for). Empty runs are ignored.
-    static func rejectedDollarRuns(_ runs: [Range<Int>], unclosed: [Range<Int>], regionStart: Int, length: Int,
-                                   byte: (Int) -> UInt8) -> [Range<Int>] {
-        var rejected = unclosed.filter { !$0.isEmpty }
-        let skipped = Set(rejected.map(\.lowerBound))
-        var sorted = runs.filter { !$0.isEmpty && !skipped.contains($0.lowerBound) }
-        sorted.sort { $0.lowerBound < $1.lowerBound }
-        var nextOfSameLength = [Int?](repeating: nil, count: sorted.count)
+    struct DollarPair: Hashable {
+        let opening: Range<Int>
+        let closing: Range<Int>
+    }
+
+    /// Pairs `$` runs (sorted, non-overlapping) in document order. A run of one or two `$` opens, and pairs with the
+    /// next run of its length when the two follow the dollar rules; otherwise it is skipped and the next run opens.
+    /// Runs between a pair's delimiters are part of its content.
+    static func dollarMathPairs(_ runs: [Range<Int>], length: Int, byte: (Int) -> UInt8) -> [DollarPair] {
+        let runs = runs.filter { !$0.isEmpty }
+        var nextOfSameLength = [Int?](repeating: nil, count: runs.count)
         var latest: [Int: Int] = [:]
-        for index in sorted.indices.reversed() {
-            nextOfSameLength[index] = latest[sorted[index].count]
-            latest[sorted[index].count] = index
+        for index in runs.indices.reversed() {
+            nextOfSameLength[index] = latest[runs[index].count]
+            latest[runs[index].count] = index
         }
+        var pairs: [DollarPair] = []
         var index = 0
-        while index < sorted.count {
-            guard let partner = nextOfSameLength[index] else {
-                index += 1
-                continue
-            }
-            if isMath(opening: sorted[index], closing: sorted[partner], regionStart: regionStart, length: length,
-                      byte: byte) {
+        while index < runs.count {
+            if runs[index].count <= 2, let partner = nextOfSameLength[index],
+               isMath(opening: runs[index], closing: runs[partner], length: length, byte: byte) {
+                pairs.append(DollarPair(opening: runs[index], closing: runs[partner]))
                 index = partner + 1
             } else {
-                rejected.append(sorted[index])
                 index += 1
             }
         }
-        return rejected.sorted { $0.lowerBound < $1.lowerBound }
+        return pairs
     }
 
-    /// The dollar rules. Both delimiters are unescaped and enclose some text. For single `$`, the opening one is
+    /// The dollar rules for unescaped delimiters. They enclose some text. For single `$`, the opening one is
     /// followed by a non-whitespace byte, the closing one is preceded by a non-whitespace byte and not followed by an
     /// ASCII digit. `$$` may enclose line breaks and spaces.
-    private static func isMath(opening: Range<Int>, closing: Range<Int>, regionStart: Int, length: Int,
-                               byte: (Int) -> UInt8) -> Bool {
+    private static func isMath(opening: Range<Int>, closing: Range<Int>, length: Int, byte: (Int) -> UInt8) -> Bool {
         guard opening.upperBound < closing.lowerBound else { return false }
-        if isEscaped(opening.lowerBound, after: regionStart, byte: byte) { return false }
-        if isEscaped(closing.lowerBound, after: opening.upperBound, byte: byte) { return false }
         guard opening.count == 1 else { return true }
         if isWhitespace(byte(opening.upperBound)) { return false }
         if isWhitespace(byte(closing.lowerBound - 1)) { return false }
@@ -265,15 +350,6 @@ public final class MarkdownParser {
             if next >= UInt8(ascii: "0") && next <= UInt8(ascii: "9") { return false }
         }
         return true
-    }
-
-    /// Whether an odd run of backslashes, starting no earlier than `lowerBound`, ends right before `offset`.
-    private static func isEscaped(_ offset: Int, after lowerBound: Int, byte: (Int) -> UInt8) -> Bool {
-        var backslashes = 0
-        while offset - backslashes - 1 >= lowerBound, byte(offset - backslashes - 1) == UInt8(ascii: "\\") {
-            backslashes += 1
-        }
-        return backslashes % 2 == 1
     }
 
     private static func isWhitespace(_ byte: UInt8) -> Bool {

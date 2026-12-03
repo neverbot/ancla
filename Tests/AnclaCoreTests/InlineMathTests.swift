@@ -70,11 +70,41 @@ import Testing
         #expect(document.links == [Link(kind: .inline, destination: "a.md", range: ByteRange(27, 36))])
     }
 
-    @Test func emptyDelimiterRunsAreNeverRejected() {
-        let bytes = Array("$ a $".utf8)
-        let rejected = MarkdownParser.rejectedDollarRuns(
-            [0..<0, 0..<1, 4..<4, 4..<5], unclosed: [2..<2], regionStart: 0, length: bytes.count) { bytes[$0] }
-        #expect(rejected == [0..<1])
+    @Test func anEscapedDollarAfterValidMathDoesNotDropIt() {
+        #expect(mathRanges("$5 $x$ \\$") == [ByteRange(3, 6)])
+        #expect(mathRanges("From $5 to $a+b$, write \\$ for dollars") == [ByteRange(11, 16)])
+        #expect(mathRanges("Pay $5 for $x$ (not \\$6)") == [ByteRange(11, 14)])
+    }
+
+    @Test func dollarsInsideCodeAndLinkDestinationsDoNotPair() {
+        #expect(mathRanges("`$a` b$ and $c$").count == 1)
+        #expect(mathRanges("[l](a$b.md) c$ and $d$").count == 1)
+    }
+
+    @Test func dollarPairsSkipAnOpeningWithoutAValidClosing() {
+        let bytes = Array("$ a $b$ $$c$$".utf8)
+        let pairs = MarkdownParser.dollarMathPairs([0..<1, 4..<5, 6..<7, 8..<10, 11..<13, 13..<13],
+                                                   length: bytes.count) { bytes[$0] }
+        let openings = pairs.map(\.opening)
+        let closings = pairs.map(\.closing)
+        #expect(openings == [4..<5, 8..<10])
+        #expect(closings == [6..<7, 11..<13])
+    }
+
+    @Test func aRegionIsParsedAtMostThreeTimes() {
+        let parser = MarkdownParser()
+        let tree = parser.parse(SourceText(String(repeating: "$a$ $", count: 4000)))
+        let parses = parser.mostInlineParses
+        let math = tree.root.descendants(ofKind: "latex_block").count
+        #expect(parses <= 3)
+        #expect(math > 0)
+    }
+
+    @Test func aRegionWithoutDollarsIsParsedOnce() {
+        let parser = MarkdownParser()
+        _ = parser.parse(SourceText("plain [a](a.md) text\n\nmore *text*\n"))
+        let parses = parser.mostInlineParses
+        #expect(parses == 1)
     }
 
     @Test func emphasisAndCodeInsideARejectedSpanComeBack() {
