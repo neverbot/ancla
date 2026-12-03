@@ -58,6 +58,25 @@ import Testing
         #expect(mathRanges("$5 and $10 and $x$") == [ByteRange(15, 18)])
     }
 
+    @Test func validMathAfterARejectedPairIsKept() {
+        #expect(mathRanges("Pay $5 then $a$, $b$, $c$.") == [ByteRange(12, 15), ByteRange(17, 20), ByteRange(22, 25)])
+        #expect(mathRanges("Price $5, formula $x$ and $y$.") == [ByteRange(18, 21), ByteRange(26, 29)])
+        #expect(mathRanges("$5 $x$ $y$") == [ByteRange(3, 6), ByteRange(7, 10)])
+    }
+
+    @Test func validMathAndLinksAfterARejectedPairAreKept() {
+        let document = MarkdownDocument("From $5 to $x$ and $y$ via [a](a.md)")
+        #expect(document.math.map(\.range) == [ByteRange(11, 14), ByteRange(19, 22)])
+        #expect(document.links == [Link(kind: .inline, destination: "a.md", range: ByteRange(27, 36))])
+    }
+
+    @Test func emptyDelimiterRunsAreNeverRejected() {
+        let bytes = Array("$ a $".utf8)
+        let rejected = MarkdownParser.rejectedDollarRuns(
+            [0..<0, 0..<1, 4..<4, 4..<5], unclosed: [2..<2], regionStart: 0, length: bytes.count) { bytes[$0] }
+        #expect(rejected == [0..<1])
+    }
+
     @Test func emphasisAndCodeInsideARejectedSpanComeBack() {
         let parser = MarkdownParser()
         let text = SourceText("$a *b* c `d` $")
