@@ -143,6 +143,47 @@ extension NoteFileTests {
         #expect(converted.lineEnding == .crlf)
     }
 
+    @Test func refusesToConvertAFileChangedOnDisk() throws {
+        let folder = try TemporaryFolder(files: [:])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        try files.write(Self.macRoman, to: "a.md")
+        let note = try NoteFile.load("a.md", from: files)
+        try files.write(Data([0x62, 0xE9]), to: "a.md")
+        #expect(throws: NoteFile.ChangedOnDisk(bytes: Data([0x62, 0xE9]))) {
+            try note.convertedToUTF8(at: "a.md", in: files)
+        }
+        #expect(try files.read("a.md") == Data([0x62, 0xE9]))
+    }
+
+    @Test func refusesToConvertARemovedFile() throws {
+        let folder = try TemporaryFolder(files: [:])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        try files.write(Self.macRoman, to: "a.md")
+        let note = try NoteFile.load("a.md", from: files)
+        try FileManager.default.removeItem(at: folder.url.appendingPathComponent("a.md"))
+        #expect(throws: NoteFile.ChangedOnDisk(bytes: nil)) {
+            try note.convertedToUTF8(at: "a.md", in: files)
+        }
+        let back = FileManager.default.fileExists(atPath: folder.url.appendingPathComponent("a.md").path)
+        #expect(!back)
+    }
+
+    @Test func bytesThatAreNotTextAreNeitherShownNorSaved() throws {
+        let folder = try TemporaryFolder(files: [:])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        let bytes = Data([0x61, 0x00, 0x00, 0xE9, 0xFF, 0x62])
+        try files.write(bytes, to: "a.md")
+        var note = try NoteFile.load("a.md", from: files)
+        let written = try note.save(text: "x", to: "a.md", in: files)
+        #expect(note.problem == .notText)
+        #expect(note.text == "")
+        #expect(written == nil)
+        #expect(try files.read("a.md") == bytes)
+    }
+
     @Test func convertingDropsTheByteOrderMarkOfUTF16() throws {
         let folder = try TemporaryFolder(files: [:])
         defer { folder.remove() }

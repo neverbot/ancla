@@ -9,6 +9,8 @@ public struct NoteFile: Sendable {
         case tooLarge
         /// The bytes are not valid UTF-8: the text is the best reading of them and is never saved as it is.
         case otherEncoding(NoteEncoding)
+        /// The bytes are not text (NUL bytes outside UTF-8 and UTF-16): nothing is shown.
+        case notText
     }
 
     /// Thrown by `save` when the file holds bytes other than `onDisk`: someone else wrote it. `bytes` is nil when they
@@ -32,10 +34,15 @@ public struct NoteFile: Sendable {
     private let otherText: String?
 
     /// Decodes `onDisk`: UTF-8 byte for byte (byte order mark included in the text), or the best guess at another
-    /// encoding, with `problem == .otherEncoding`.
+    /// encoding, with `problem == .otherEncoding`; bytes that are not text give an empty text and `.notText`.
     public init(onDisk: Data) {
         self.onDisk = onDisk
-        let decoded = EncodingGuess.decode(onDisk)
+        guard let decoded = EncodingGuess.decode(onDisk) else {
+            lineEnding = .lf
+            problem = .notText
+            otherText = ""
+            return
+        }
         lineEnding = .dominant(in: decoded.text)
         if decoded.encoding == .utf8 {
             problem = nil
@@ -89,11 +96,13 @@ public struct NoteFile: Sendable {
         return bytes
     }
 
-    private func checkDisk(at path: String, in files: RepositoryFiles, maxSize: Int) throws {
+    /// Throws `ChangedOnDisk` when the file holds bytes other than `onDisk`; a missing file passes unless
+    /// `requireFile`, which rethrows the error reading it.
+    private func checkDisk(at path: String, in files: RepositoryFiles, maxSize: Int, requireFile: Bool = false) throws {
         let current: Data
         do {
             current = try files.read(path, maxSize: maxSize)
-        } catch RepositoryFileError.system(let code) where code == ENOENT || code == ENOTDIR {
+        } catch RepositoryFileError.system(let code) where !requireFile && (code == ENOENT || code == ENOTDIR) {
             return
         } catch RepositoryFileError.tooLarge {
             throw ChangedOnDisk(bytes: nil)
@@ -107,8 +116,16 @@ public struct NoteFile: Sendable {
     }
 
     /// Writes the text as UTF-8 to `path` and returns the note as now on disk. The text is the one shown, so a UTF-16
-    /// byte order mark is dropped and line endings stay as they were.
-    public func convertedToUTF8(at path: String, in files: RepositoryFiles) throws -> NoteFile {
+    /// byte order mark is dropped and line endings stay as they were. Throws `ChangedOnDisk`, writing nothing, when
+    /// the file no longer holds `onDisk` or is gone.
+    public func convertedToUTF8(
+        at path: String, in files: RepositoryFiles, maxSize: Int = RepositoryFiles.defaultMaxSize
+    ) throws -> NoteFile {
+        do {
+            try checkDisk(at: path, in: files, maxSize: maxSize, requireFile: true)
+        } catch RepositoryFileError.system(let code) where code == ENOENT || code == ENOTDIR {
+            throw ChangedOnDisk(bytes: nil)
+        }
         let bytes = Data(text.utf8)
         try files.write(bytes, to: path)
         return NoteFile(onDisk: bytes)

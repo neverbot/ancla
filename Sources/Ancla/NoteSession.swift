@@ -112,6 +112,7 @@ final class NoteSession {
         switch loaded.problem {
         case .tooLarge: notice = .tooLarge
         case .otherEncoding(let encoding): notice = .otherEncoding(encoding)
+        case .notText: notice = .unreadable(String(localized: "It holds bytes that are not text."))
         case nil: notice = nil
         }
         isEdited = false

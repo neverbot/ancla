@@ -127,6 +127,11 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         let previous = session.notice
         do {
             try session.convertToUTF8()
+        } catch is NoteFile.ChangedOnDisk {
+            // Someone else wrote or removed the file since it was read: show what is there now instead.
+            NSSound.beep()
+            fileChangedOnDisk(settled: true)
+            return
         } catch {
             showError(String(localized: "The note could not be converted."), error)
             return
