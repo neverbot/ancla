@@ -1,7 +1,7 @@
 import AppKit
 
-/// Development aid: with `ANCLA_PERF=1` in snapshot mode, types into a long note and writes how long each part of a
-/// keystroke takes to `<snapshot dir>/perf.txt`.
+/// Development aid: with `ANCLA_PERF=1` in snapshot mode, types into the middle of a long note, a long table and a
+/// long code block, and writes how long each part of a keystroke takes to `<snapshot dir>/perf-<note>.txt`.
 @MainActor
 final class PerfProbe {
     static var isRequested: Bool { ProcessInfo.processInfo.environment["ANCLA_PERF"] == "1" }
@@ -21,24 +21,36 @@ final class PerfProbe {
         applies.append(duration)
     }
 
-    /// Types `count` characters in the middle of `editor`'s note, one every `interval`.
-    func run(on editor: EditorViewController, count: Int, interval: Duration, output: URL) async {
+    /// Types `count` characters in the middle of `editor`'s note, or right after the first `after` in it, one every
+    /// `interval`. With `erasing`, every other keystroke deletes the character typed before it.
+    func run(
+        on editor: EditorViewController, count: Int, interval: Duration, output: URL, name: String,
+        after: String? = nil, erasing: Bool = false
+    ) async {
         let textView = editor.textView
         editor.onApply = { [weak self, weak editor] version in
             guard let self, let start = self.typedAt.removeValue(forKey: version) else { return }
             self.latencies.append(self.clock.now - start)
             if let duration = editor?.applier.rendering?.duration { self.parses.append(duration) }
         }
-        let middle = (textView.string as NSString).length / 2
-        let point = (textView.string as NSString).paragraphRange(for: NSRange(location: middle, length: 0)).location
-        textView.setSelectedRange(NSRange(location: point + 1, length: 0))
+        let text = textView.string as NSString
+        if let after, case let found = text.range(of: after), found.location != NSNotFound {
+            textView.setSelectedRange(NSRange(location: NSMaxRange(found), length: 0))
+        } else {
+            let point = text.paragraphRange(for: NSRange(location: text.length / 2, length: 0)).location
+            textView.setSelectedRange(NSRange(location: point + 1, length: 0))
+        }
         textView.scrollRangeToVisible(textView.selectedRange())
         try? await Task.sleep(for: .milliseconds(500))
         applies.removeAll()
-        for _ in 0..<count {
+        for key in 0..<count {
             try? await Task.sleep(for: interval)
             let start = clock.now
-            textView.insertText("a", replacementRange: textView.selectedRange())
+            if erasing, key % 2 == 1 {
+                textView.deleteBackward(nil)
+            } else {
+                textView.insertText("a", replacementRange: textView.selectedRange())
+            }
             let typed = clock.now
             typedAt[editor.version] = start
             keystrokes.append(typed - start)
@@ -48,7 +60,7 @@ final class PerfProbe {
         try? await Task.sleep(for: .milliseconds(500))
         editor.onApply = nil
         let report = [
-            "keystrokes: \(count), interval \(interval), note \((textView.string as NSString).length) UTF-16 units",
+            "\(name): keystrokes: \(count), interval \(interval), note \((textView.string as NSString).length) UTF-16 units",
             line("(a) insertText on the main thread", keystrokes),
             line("(a') insertText + display", displays),
             line("(b) StyleApplier.apply", applies),
@@ -56,7 +68,7 @@ final class PerfProbe {
             line("    background parse + plan", parses),
         ].joined(separator: "\n") + "\n"
         print(report)
-        try? Data(report.utf8).write(to: output.appendingPathComponent("perf.txt"))
+        try? Data(report.utf8).write(to: output.appendingPathComponent("perf-\(name).txt"))
     }
 
     private func line(_ name: String, _ samples: [Duration]) -> String {

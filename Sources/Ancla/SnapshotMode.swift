@@ -99,13 +99,22 @@ enum SnapshotMode {
         },
         Step(name: "perf", snaps: false) {
             guard PerfProbe.isRequested, let output, let workspace else { return }
-            workspace.openNote(path: "long.md")
-            guard let editor = workspace.windows["long.md"]?.editor else { return }
-            await settle(editor)
-            let probe = PerfProbe()
-            PerfProbe.shared = probe
-            await probe.run(on: editor, count: 200, interval: .milliseconds(80), output: output)
-            PerfProbe.shared = nil
+            // The table runs twice: typing that widens a column every key, and typing in a cell that stays
+            // narrower than its column.
+            let runs: [(name: String, note: String, after: String?, erasing: Bool)] = [
+                ("long", "long", nil, false), ("table", "table", nil, false),
+                ("table-cell", "table", "| 10", true), ("code", "code", nil, false),
+            ]
+            for run in runs {
+                workspace.openNote(path: "\(run.note).md")
+                guard let editor = workspace.windows["\(run.note).md"]?.editor else { continue }
+                await settle(editor)
+                let probe = PerfProbe()
+                PerfProbe.shared = probe
+                await probe.run(on: editor, count: 200, interval: .milliseconds(80), output: output, name: run.name,
+                                after: run.after, erasing: run.erasing)
+                PerfProbe.shared = nil
+            }
         },
     ]
 

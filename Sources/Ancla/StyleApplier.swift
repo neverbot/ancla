@@ -6,7 +6,11 @@ import AppKit
 @MainActor
 final class StyleApplier {
     var theme: ThemeAttributes {
-        didSet { codeBlockParagraph = Self.codeBlockParagraph(theme) }
+        didSet {
+            codeBlockParagraph = Self.codeBlockParagraph(theme)
+            rowMeasures.removeAll()
+            tableLayouts = [:]
+        }
     }
     private var codeBlockParagraph: NSParagraphStyle
     /// The rendering whose attributes are on the text, for the parts applied so far.
@@ -29,6 +33,7 @@ final class StyleApplier {
     /// Forgets the applied rendering, so the next one is applied to the whole text.
     func reset() {
         rendering = nil
+        tableLayouts = [:]
     }
 
     /// Styles the paragraphs touched by `ranges` from `rendering`, in one editing pass, and keeps `rendering` as the
@@ -39,12 +44,9 @@ final class StyleApplier {
         self.rendering = rendering
         let text = storage.string as NSString
         guard text.length > 0, text.length == rendering.utf16Length else { return }
-        // A table's columns depend on every row, and a code block's first and last drawn lines depend on its
-        // fences, so a change in one line restyles the whole block.
+        // A code block's first and last drawn lines depend on its fences, so a change in one line restyles the
+        // whole block. A table restyles only the changed rows, and lines up the others again when its columns move.
         var covered = ranges
-        for table in rendering.plan.tables where ranges.contains(where: { $0.intersects(table.range) }) {
-            covered.append(table.range)
-        }
         for run in rendering.plan.runs {
             guard case .codeBlock = run.role, ranges.contains(where: { $0.intersects(run.range) }) else { continue }
             covered.append(run.range)
@@ -188,8 +190,13 @@ final class StyleApplier {
             decorateCodeBlock(block.run, language: block.language, rendering: rendering, revealed: revealed,
                               within: range, text: text, storage: storage)
         }
+        // The delimiter row has no run of its own: a range holding only it still lines its table up.
+        for (index, table) in plan.tables.enumerated() where Self.clip(table.range, to: range) != nil {
+            tables.insert(index)
+        }
         for table in tables.sorted() where table < plan.tables.count {
-            layOutTable(plan.tables[table], within: range, text: text, storage: storage)
+            layOutTable(plan.tables[table], index: table, within: range, revealed: revealed, text: text,
+                        storage: storage)
         }
         for (marker, part) in replaced {
             switch marker.kind {
@@ -295,79 +302,172 @@ final class StyleApplier {
 
     static let codeBlockPadding: CGFloat = 12
 
-    /// Lines up the columns of `table` with kerning, measured in the styled text, and marks its rows. Skipped unless
-    /// the whole table is inside `range`.
-    private func layOutTable(_ table: PlannedTable, within range: NSRange, text: NSString, storage: NSTextStorage) {
-        guard table.range.location >= range.location, table.range.end <= NSMaxRange(range),
-              table.cells.count == table.pipes.count
-        else { return }
+    /// How a table was last lined up, by its index in the plan. While a change leaves it as it was, only the
+    /// restyled rows are kerned; otherwise every row is.
+    private struct TableLayoutState: Equatable {
+        let header: String
+        let rows: Int
+        let alignments: [ColumnAlignment]
+        let columns: [Double]
+        let tableWidth: CGFloat
+    }
+
+    private var tableLayouts: [Int: TableLayoutState] = [:]
+
+    /// Lines up the columns of `table` with kerning, measured in the styled text, and marks its rows. Rows inside
+    /// `range` were just restyled; the others keep their attributes and are kerned again only when the columns or
+    /// the table's width changed.
+    private func layOutTable(
+        _ table: PlannedTable, index: Int, within range: NSRange, revealed: RevealedLines, text: NSString,
+        storage: NSTextStorage
+    ) {
+        guard table.cells.count == table.pipes.count, table.range.end <= text.length else { return }
         // Each cell's segment runs from the pipe before it to the pipe after it, blanks included.
-        var segments: [[(range: NSRange, pipeBefore: Int?)]] = []
+        var rows: [(line: NSRange, segments: [(range: NSRange, pipeBefore: Int?)], isDelimiter: Bool)] = []
         for (cells, pipes) in zip(table.cells, table.pipes) {
-            segments.append(cells.map { cell in
+            guard let firstCell = cells.first else { continue }
+            let line = text.paragraphRange(for: NSRange(location: firstCell.location, length: 0))
+            rows.append((line, cells.map { cell in
                 let before = pipes.last { $0.end <= cell.location }
                 let after = pipes.first { $0.location >= cell.end }
                 let start = before?.end ?? cell.location
                 let end = after?.location ?? cell.end
                 return (NSRange(location: start, length: max(end - start, 0)), before?.location)
-            })
+            }, false))
         }
+        guard rows.count == table.cells.count else { return }
         // The delimiter row is lined up with the others, so it matches them while the caret reveals it. Hidden, its
         // characters are next to nothing wide and do not widen a column.
-        var delimiterRow: Int?
         if let header = table.cells.first?.first,
            let delimiter = Self.delimiterSegments(after: header.location, columns: table.cells[0].count, in: table,
                                                   text: text),
            let first = delimiter.first {
-            delimiterRow = min(1, segments.count)
-            segments.insert(delimiter, at: min(1, segments.count))
-            // Revealed, it is set in the table's font; hidden characters keep the hidden font.
             let line = text.paragraphRange(for: NSRange(location: first.range.location, length: 0))
-            storage.enumerateAttribute(.font, in: line) { value, part, _ in
-                guard (value as? NSFont)?.pointSize ?? 0 >= 1 else { return }
-                storage.addAttribute(.font, value: theme.codeFont, range: part)
+            rows.insert((line, delimiter, true), at: 1)
+            if Self.contains(range, line) {
+                // Revealed, it is set in the table's font; hidden characters keep the hidden font.
+                storage.enumerateAttribute(.font, in: line) { value, part, _ in
+                    guard (value as? NSFont)?.pointSize ?? 0 >= 1 else { return }
+                    storage.addAttribute(.font, value: theme.codeFont, range: part)
+                }
             }
         }
-        let widths = segments.map { row in
-            row.map { Double(storage.attributedSubstring(from: $0.range).size().width) }
+        let measures = rows.map { row in
+            measure(row.line, segments: row.segments.map(\.range), revealed: revealed, table: table.range, text: text,
+                    storage: storage)
         }
+        let widths = measures.map { $0.segments.map(Double.init) }
         let padding = TableLayout.padding(widths: widths, alignments: table.alignments)
-        var kerning: [Int: Double] = [:]
-        for (row, cells) in segments.enumerated() {
-            for (column, segment) in cells.enumerated() {
-                var pad = padding[row][column]
+        var kerning: [[(location: Int, kern: Double)]] = []
+        var tableWidth: CGFloat = 0
+        for (rowIndex, row) in rows.enumerated() {
+            var kerns: [Int: Double] = [:]
+            for (column, segment) in row.segments.enumerated() {
+                var pad = padding[rowIndex][column]
                 // Dashes fill their cell from the left, whatever the column's alignment.
-                if row == delimiterRow { pad = CellPadding(before: 0, after: pad.before + pad.after) }
+                if row.isDelimiter { pad = CellPadding(before: 0, after: pad.before + pad.after) }
                 var after = pad.after
                 if let pipe = segment.pipeBefore {
-                    kerning[pipe, default: 0] += pad.before
+                    kerns[pipe, default: 0] += pad.before
                 } else {
                     after += pad.before
                 }
                 let last = segment.range.length > 0 ? NSMaxRange(segment.range) - 1 : segment.pipeBefore
-                if let last { kerning[last, default: 0] += after }
+                if let last { kerns[last, default: 0] += after }
+            }
+            let positive = kerns.filter { $0.value > 0 && $0.key < text.length }
+            kerning.append(positive.map { ($0.key, $0.value) })
+            if !row.isDelimiter {
+                tableWidth = max(tableWidth, measures[rowIndex].natural + CGFloat(positive.values.reduce(0, +)))
             }
         }
-        for (location, kern) in kerning where kern > 0 && location < text.length {
-            storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
-        }
-        var rows: [NSRange] = []
-        var tableWidth: CGFloat = 0
-        for cells in table.cells {
-            guard let firstCell = cells.first else { continue }
-            let line = text.paragraphRange(for: NSRange(location: firstCell.location, length: 0))
-            var content = line
-            while content.length > 0, [10, 13].contains(text.character(at: NSMaxRange(content) - 1)) {
-                content.length -= 1
+        var columns: [Double] = []
+        for row in widths {
+            for (column, width) in row.enumerated() {
+                if column < columns.count { columns[column] = max(columns[column], width) } else { columns.append(width) }
             }
-            tableWidth = max(tableWidth, storage.attributedSubstring(from: content).size().width)
-            rows.append(line)
         }
-        for (row, line) in rows.enumerated() {
+        let state = TableLayoutState(
+            header: text.substring(with: rows[0].line), rows: rows.count, alignments: table.alignments,
+            columns: columns,
+            tableWidth: tableWidth.rounded(.up))
+        let previous = tableLayouts[index]
+        tableLayouts[index] = state
+        let everyRow = previous != state
+        let widthChanged = previous?.tableWidth != state.tableWidth
+        var bodyRow = 0
+        for (rowIndex, row) in rows.enumerated() {
+            let restyled = Self.contains(range, row.line)
+            defer { if !row.isDelimiter { bodyRow += 1 } }
+            guard everyRow || restyled else { continue }
+            if restyled {
+                for (location, kern) in kerning[rowIndex] {
+                    storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
+                }
+            } else {
+                // Only the kerning that differs is written: a wider column changes one value per row.
+                var wanted = Dictionary(uniqueKeysWithValues: kerning[rowIndex].map { ($0.location, $0.kern) })
+                storage.enumerateAttribute(.kern, in: row.line) { value, part, _ in
+                    for location in part.location..<NSMaxRange(part) {
+                        let current = (value as? NSNumber)?.doubleValue
+                        if let kern = wanted.removeValue(forKey: location) {
+                            if current != kern {
+                                storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
+                            }
+                        } else if current != nil {
+                            storage.removeAttribute(.kern, range: NSRange(location: location, length: 1))
+                        }
+                    }
+                }
+                for (location, kern) in wanted {
+                    storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
+                }
+            }
+            guard !row.isDelimiter, restyled || widthChanged else { continue }
             let decoration = TableRowDecoration(
-                isHeader: row == 0, tableWidth: tableWidth.rounded(.up), fill: theme.code, rule: theme.rule)
-            storage.addAttribute(.anclaBlock, value: decoration, range: line)
+                isHeader: bodyRow == 0, tableWidth: state.tableWidth, fill: theme.code, rule: theme.rule)
+            storage.addAttribute(.anclaBlock, value: decoration, range: row.line)
         }
+    }
+
+    private static func contains(_ range: NSRange, _ line: NSRange) -> Bool {
+        line.location >= range.location && NSMaxRange(line) <= NSMaxRange(range)
+    }
+
+    /// Widths of a table row's segments and of the whole row, before kerning.
+    private struct RowMeasure {
+        let segments: [CGFloat]
+        let natural: CGFloat
+    }
+
+    /// Rows measured in their styled text, by their characters and whether the selection reveals the row's own
+    /// markup and the table's (pipes, delimiter row): what their styling depends on. Typing in one cell measures
+    /// that row only.
+    private var rowMeasures: [String: RowMeasure] = [:]
+    private static let rowMeasureLimit = 20_000
+
+    private func measure(
+        _ line: NSRange, segments: [NSRange], revealed: RevealedLines, table: UTF16Range, text: NSString,
+        storage: NSTextStorage
+    ) -> RowMeasure {
+        var content = line
+        while content.length > 0, [10, 13].contains(text.character(at: NSMaxRange(content) - 1)) {
+            content.length -= 1
+        }
+        let key = (revealed.intersects(UTF16Range(line)) ? "1" : "0") + (revealed.intersects(table) ? "1" : "0")
+            + text.substring(with: content)
+        if let known = rowMeasures[key] { return known }
+        if rowMeasures.count >= Self.rowMeasureLimit { rowMeasures.removeAll(keepingCapacity: true) }
+        func width(_ range: NSRange) -> CGFloat {
+            guard range.length > 0 else { return 0 }
+            // Kerning from an earlier layout is not part of the row's own width.
+            let part = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range))
+            part.removeAttribute(.kern, range: NSRange(location: 0, length: part.length))
+            return part.size().width
+        }
+        let measured = RowMeasure(segments: segments.map(width), natural: width(content))
+        rowMeasures[key] = measured
+        return measured
     }
 
     /// The cells of a table's delimiter row, the line after the header line, as segments between its pipes with the

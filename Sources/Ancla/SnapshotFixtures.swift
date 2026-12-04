@@ -70,6 +70,8 @@ enum SnapshotFixtures {
 
                 """,
             "long.md": longNote(kilobytes: 50),
+            "table.md": longTable(rows: 300),
+            "code.md": longCodeBlock(lines: 500),
             "images.md": """
                 # Images
 
@@ -157,6 +159,24 @@ enum SnapshotFixtures {
             section += 1
         }
         return text
+    }
+
+    /// A note holding one table of `rows` body rows and three columns.
+    static func longTable(rows: Int) -> String {
+        var text = "# Table\n\n| Row | Name | Value |\n|:----|:-----:|------:|\n"
+        for row in 1...rows {
+            text += "| \(row) | bed \(row % 7) | \(row * 3) |\n"
+        }
+        return text + "\nThe end.\n"
+    }
+
+    /// A note holding one fenced code block of `lines` lines.
+    static func longCodeBlock(lines: Int) -> String {
+        var text = "# Code\n\n```swift\n"
+        for line in 1...lines {
+            text += "let value\(line) = water(bed: \(line % 7), litres: \(line % 5))\n"
+        }
+        return text + "```\n\nThe end.\n"
     }
 
     /// Writes a folder with no notes at `<directory>/fixture-empty`, replacing any earlier one, and returns it.
