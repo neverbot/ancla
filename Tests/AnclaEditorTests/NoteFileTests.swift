@@ -152,4 +152,61 @@ extension NoteFileTests {
         _ = try note.convertedToUTF8(at: "a.md", in: files)
         #expect(try files.read("a.md") == Data("hi".utf8))
     }
+
+    @Test func refusesToSaveOverBytesWrittenByOthers() throws {
+        let folder = try TemporaryFolder(files: ["a.md": "one\n"])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        var note = try NoteFile.load("a.md", from: files)
+        try files.write(Data("theirs\n".utf8), to: "a.md")
+        #expect(throws: NoteFile.ChangedOnDisk(bytes: Data("theirs\n".utf8))) {
+            try note.save(text: "mine\n", to: "a.md", in: files)
+        }
+        #expect(try files.read("a.md") == Data("theirs\n".utf8))
+    }
+
+    @Test func refusesToSaveOverAFileTooLargeToCompare() throws {
+        let folder = try TemporaryFolder(files: ["a.md": "one\n"])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        var note = try NoteFile.load("a.md", from: files, maxSize: 10)
+        try files.write(Data(String(repeating: "x", count: 20).utf8), to: "a.md")
+        #expect(throws: NoteFile.ChangedOnDisk(bytes: nil)) {
+            try note.save(text: "mine\n", to: "a.md", in: files, maxSize: 10)
+        }
+    }
+
+    @Test func savesOverOtherBytesOnceTheUserKeepsTheText() throws {
+        let folder = try TemporaryFolder(files: ["a.md": "one\n"])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        var note = try NoteFile.load("a.md", from: files)
+        try files.write(Data(String(repeating: "x", count: 20).utf8), to: "a.md")
+        note.allowOverwrite()
+        let written = try note.save(text: "mine\n", to: "a.md", in: files, maxSize: 10)
+        #expect(written == Data("mine\n".utf8))
+        #expect(try files.read("a.md") == Data("mine\n".utf8))
+    }
+
+    @Test func refusesToSaveOverARemovedFileThatCameBackDifferent() throws {
+        let folder = try TemporaryFolder(files: ["a.md": "one\n"])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        var note = try NoteFile.load("a.md", from: files)
+        note.fileChanged(to: nil)
+        try files.write(Data("theirs\n".utf8), to: "a.md")
+        #expect(throws: NoteFile.ChangedOnDisk(bytes: Data("theirs\n".utf8))) {
+            try note.save(text: "one\n", to: "a.md", in: files)
+        }
+    }
+
+    @Test func savesANoteWhoseFileWasRemovedUnnoticed() throws {
+        let folder = try TemporaryFolder(files: ["a.md": "one\n"])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        var note = try NoteFile.load("a.md", from: files)
+        try FileManager.default.removeItem(at: folder.url.appendingPathComponent("a.md"))
+        let written = try note.save(text: "two\n", to: "a.md", in: files)
+        #expect(written == Data("two\n".utf8))
+    }
 }

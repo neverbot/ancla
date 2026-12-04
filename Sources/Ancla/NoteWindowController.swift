@@ -110,6 +110,11 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
                 workspace.rebuildIndex()
             }
             return true
+        } catch is NoteFile.ChangedOnDisk {
+            // The notice about the change shows; the user chooses which text stays.
+            window?.makeKeyAndOrderFront(nil)
+            NSSound.beep()
+            return false
         } catch {
             showSaveError(error)
             return false
@@ -154,47 +159,89 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: - Changes on disk
 
+    /// How long a change on disk must stay before the note acts on it: a file written in several steps (emptied,
+    /// removed and created again) is read once it is whole.
+    static let settleDelay: Duration = .milliseconds(300)
+    /// A second look at the file is scheduled; events meanwhile wait for it.
+    private var recheckScheduled = false
+
     /// The note's file, or a folder on its way, changed on disk. Reads it again and reloads the note when it has no
-    /// unsaved edits; otherwise keeps the text and says what happened. Returns true when the bytes on disk are the
-    /// ones last read or written (the app's own save, or a change that was undone).
+    /// unsaved edits; otherwise keeps the text and says what happened. Anything but the bytes last seen is read again
+    /// `settleDelay` later before the note acts on it. Returns true when the bytes on disk are the ones last read or
+    /// written (the app's own save, or a change that was undone).
     @discardableResult
-    func fileChangedOnDisk() -> Bool {
-        guard session.diskNotice != .folderUnavailable else { return false }
-        let path = session.path
-        let disk: Data?
+    func fileChangedOnDisk(settled: Bool = false) -> Bool {
+        guard session.diskNotice != .folderUnavailable, settled || !recheckScheduled else { return false }
+        enum Disk {
+            case bytes(Data)
+            case missing
+            case unreadable(any Error)
+        }
+        let disk: Disk
         do {
-            disk = try session.files.read(path)
-        } catch RepositoryFileError.tooLarge {
-            if !session.isEdited { reload() }
-            return false
+            disk = .bytes(try session.files.read(session.path))
         } catch RepositoryFileError.notARegularFile {
-            disk = nil
+            disk = .missing
         } catch RepositoryFileError.system(let code) where code == ENOENT || code == ENOTDIR {
-            disk = nil
+            disk = .missing
         } catch {
-            Self.log.error("The changed note could not be read: \(NoteSession.describe(error), privacy: .public)")
-            return false
+            disk = .unreadable(error)
         }
-        guard let known = session.onDisk else {
-            // The note could not be read before; show it now that it can.
-            if disk != nil, !session.isEdited { reload() }
-            return false
-        }
-        switch ExternalChange.classify(disk: disk, known: known, hasUnsavedEdits: session.isEdited) {
-        case .none:
-            session.fileChanged(to: disk)
+        let known = session.onDisk
+        if case .bytes(let bytes) = disk, bytes == known {
+            session.fileChanged(to: bytes)
             if session.diskNotice != nil { session.diskNotice = nil }
             return true
-        case .reload:
-            reload()
-        case .changedWhileEditing(let bytes):
-            session.diskNotice = .changedOnDisk(bytes)
-        case .removed:
-            session.fileChanged(to: nil)
-            session.diskNotice = .removed
+        }
+        guard settled else {
+            recheckScheduled = true
+            Task { [weak self] in
+                try? await Task.sleep(for: Self.settleDelay)
+                guard let self else { return }
+                self.recheckScheduled = false
+                self.fileChangedOnDisk(settled: true)
+            }
+            return false
+        }
+        switch disk {
+        case .unreadable(let error):
+            Self.log.error("The changed note could not be read: \(NoteSession.describe(error), privacy: .public)")
+            // Unsaved text stays, and the next save does not replace a file nobody could compare.
+            if session.isEdited { session.diskNotice = .changedOnDisk(nil) } else { reload() }
+        case .missing, .bytes:
+            guard let known else {
+                // The note could not be read before; show it now that it can.
+                if case .bytes = disk, !session.isEdited { reload() }
+                return false
+            }
+            let bytes: Data? = if case .bytes(let data) = disk { data } else { nil }
+            switch ExternalChange.classify(disk: bytes, known: known, hasUnsavedEdits: session.isEdited) {
+            case .none:
+                break
+            case .reload:
+                reload()
+            case .changedWhileEditing(let changed):
+                session.diskNotice = .changedOnDisk(changed)
+            case .removed:
+                session.fileChanged(to: nil)
+                session.diskNotice = .removed
+            }
         }
         return false
     }
+
+    /// The note's file was renamed on disk with only its letter case changed: the window follows the new name.
+    func noteRenamed(to path: String) {
+        let previous = session.path
+        guard path != previous else { return }
+        session.renamed(to: path)
+        window?.title = (path as NSString).lastPathComponent
+        workspace?.noteWindow(self, movedFrom: previous)
+        panels.model.setCurrent(path)
+    }
+
+    /// False while the folder is unavailable: the window keeps its note, whose text cannot be saved.
+    var canLeaveNote: Bool { session.diskNotice != .folderUnavailable }
 
     /// Reads the note again and shows it where the page was.
     private func reload() {
@@ -242,6 +289,10 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
 
     /// Shows the note at `path`, scrolled to `target` when given, by the rules of `navigate(to:fragment:newWindow:)`.
     func open(_ path: String, scrollingTo target: EditorViewController.ScrollTarget?, newWindow: Bool) {
+        if path != session.path, !canLeaveNote {
+            NSSound.beep()
+            return
+        }
         if path == session.path {
             guard let target else { return }
             session.history.leave(editor.currentLocation())
@@ -261,6 +312,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc func goBack() {
+        guard canLeaveNote else { return NSSound.beep() }
         let current = editor.currentLocation()
         guard let target = session.history.back(from: current) else { return }
         if !go(to: target) { _ = session.history.forward(from: target) }
@@ -268,6 +320,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc func goForward() {
+        guard canLeaveNote else { return NSSound.beep() }
         let current = editor.currentLocation()
         guard let target = session.history.forward(from: current) else { return }
         if !go(to: target) { _ = session.history.back(from: target) }
@@ -314,6 +367,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
 
     /// Shows quick open over this window's page, or focuses its field when it already shows.
     func showQuickOpen() {
+        guard canLeaveNote else { return NSSound.beep() }
         quickOpen.show(in: panels.view)
     }
 

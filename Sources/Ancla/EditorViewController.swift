@@ -208,7 +208,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             noticeLabel.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             noticeLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
             noticeLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
-            noticeBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            noticeBar.topAnchor.constraint(equalTo: view.topAnchor),
+            noticeBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: NoticeBar.height),
             noticeBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             noticeBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
@@ -260,8 +261,9 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
                 actions.append(NoticeBar.Action(title: String(localized: "Keep My Text")) { [weak self] in
                     self?.session.keepText()
                 })
-                // Bytes that are not UTF-8 would be shown read-only, out of reach of Undo.
-                if NoteFile(onDisk: bytes).problem == nil {
+                // Bytes that are not UTF-8 would be shown read-only, out of reach of Undo; bytes that could not be
+                // read cannot be shown at all.
+                if let bytes, NoteFile(onDisk: bytes).problem == nil {
                     actions.append(NoticeBar.Action(title: String(localized: "Use the File on Disk")) { [weak self] in
                         self?.useFileOnDisk(bytes)
                     })

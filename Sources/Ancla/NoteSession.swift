@@ -30,8 +30,9 @@ final class NoteSession {
 
     /// What happened to the file on disk outside the editor, shown in a bar under the title bar.
     enum DiskNotice: Equatable {
-        /// The file changed while the note had unsaved edits; it now holds these bytes.
-        case changedOnDisk(Data)
+        /// The file changed while the note had unsaved edits; it now holds these bytes, nil when they could not be
+        /// read (too large, unreadable).
+        case changedOnDisk(Data?)
         /// The file is gone; the text stays and saving writes it again.
         case removed
         /// The folder was moved or removed; the note is read-only.
@@ -130,20 +131,33 @@ final class NoteSession {
 
     /// Dismisses the notice about a change on disk. The next save replaces the file with the text.
     func keepText() {
-        if case .changedOnDisk(let bytes) = diskNotice { file?.fileChanged(to: bytes) }
+        if case .changedOnDisk(let bytes) = diskNotice {
+            if let bytes { file?.fileChanged(to: bytes) } else { file?.allowOverwrite() }
+        }
         diskNotice = nil
     }
 
-    /// Writes `text` when it differs from the file on disk, or when the file was removed or changed on disk since it
-    /// was read. Returns true when the file was written.
+    /// Writes `text` when it differs from the file on disk, or when the file was removed since it was read. Returns
+    /// true when the file was written. When someone else wrote the file since, nothing is written: the notice about
+    /// the change shows and `NoteFile.ChangedOnDisk` is thrown.
     func save(text: String) throws -> Bool {
         guard !isReadOnly, var file else { return false }
-        if case .changedOnDisk(let bytes) = diskNotice { file.fileChanged(to: bytes) }
-        let written = try file.save(text: text, to: path, in: files)
+        let written: Data?
+        do {
+            written = try file.save(text: text, to: path, in: files)
+        } catch let changed as NoteFile.ChangedOnDisk {
+            diskNotice = .changedOnDisk(changed.bytes)
+            throw changed
+        }
         self.file = file
         isEdited = false
         diskNotice = nil
         return written != nil
+    }
+
+    /// The window shows the same file under the name now on disk, after a rename that changed only letter case.
+    func renamed(to path: String) {
+        self.path = path
     }
 
     static func describe(_ error: any Error) -> String {

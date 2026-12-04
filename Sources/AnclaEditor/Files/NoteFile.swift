@@ -11,10 +11,19 @@ public struct NoteFile: Sendable {
         case otherEncoding(NoteEncoding)
     }
 
+    /// Thrown by `save` when the file holds bytes other than `onDisk`: someone else wrote it. `bytes` is nil when they
+    /// could not be read (too large, unreadable).
+    public struct ChangedOnDisk: Error, Equatable {
+        public let bytes: Data?
+        public init(bytes: Data?) { self.bytes = bytes }
+    }
+
     /// The bytes last read or written, or last seen on disk after a change made outside the editor.
     public private(set) var onDisk: Data
     /// False after the file was removed outside the editor: the next save writes the text whatever it holds.
     public private(set) var isOnDisk = true
+    /// The user chose to replace whatever the file holds: the next save writes without comparing.
+    public private(set) var overwritesDisk = false
     public let lineEnding: LineEnding
     public let problem: Problem?
     /// The text of the bytes last read or written. For a UTF-8 note it is decoded on each call; for a note in
@@ -57,8 +66,12 @@ public struct NoteFile: Sendable {
     }
 
     /// Writes `text` to `path` when its bytes differ from `onDisk` or the file was removed, and returns what was
-    /// written; nil when nothing needed writing. A note with a problem is never written.
-    public mutating func save(text: String, to path: String, in files: RepositoryFiles) throws -> Data? {
+    /// written; nil when nothing needed writing. A note with a problem is never written. Before writing, the file is
+    /// read again: when it holds bytes other than `onDisk` (or, after it was removed, any file is back) it throws
+    /// `ChangedOnDisk` and writes nothing, unless `allowOverwrite()` was called. A missing file is written.
+    public mutating func save(
+        text: String, to path: String, in files: RepositoryFiles, maxSize: Int = RepositoryFiles.defaultMaxSize
+    ) throws -> Data? {
         guard problem == nil else { return nil }
         let bytes: Data
         if let changed = NoteBytes.toWrite(text: text, onDisk: onDisk) {
@@ -68,10 +81,29 @@ public struct NoteFile: Sendable {
         } else {
             return nil
         }
+        if !overwritesDisk { try checkDisk(at: path, in: files, maxSize: maxSize) }
         try files.write(bytes, to: path)
         onDisk = bytes
         isOnDisk = true
+        overwritesDisk = false
         return bytes
+    }
+
+    private func checkDisk(at path: String, in files: RepositoryFiles, maxSize: Int) throws {
+        let current: Data
+        do {
+            current = try files.read(path, maxSize: maxSize)
+        } catch RepositoryFileError.system(let code) where code == ENOENT || code == ENOTDIR {
+            return
+        } catch RepositoryFileError.tooLarge {
+            throw ChangedOnDisk(bytes: nil)
+        }
+        if current != onDisk { throw ChangedOnDisk(bytes: current) }
+    }
+
+    /// Lets the next save replace the file whatever it holds, after the user chose to keep the text.
+    public mutating func allowOverwrite() {
+        overwritesDisk = true
     }
 
     /// Writes the text as UTF-8 to `path` and returns the note as now on disk. The text is the one shown, so a UTF-16
