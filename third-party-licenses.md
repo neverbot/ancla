@@ -6,7 +6,13 @@
 | ICU Unicode tables, part of the tree-sitter runtime | as shipped with tree-sitter v0.27.2 | Unicode / ICU | [`packaging/licenses/icu.txt`](packaging/licenses/icu.txt) |
 | [tree-sitter-markdown](https://github.com/tree-sitter-grammars/tree-sitter-markdown) | v0.5.4 (`41ff24a6c775492c543b09228aeb98d1cd2b3a0f`) | MIT | [`packaging/licenses/tree-sitter-markdown.txt`](packaging/licenses/tree-sitter-markdown.txt) |
 | [github-slugger](https://github.com/Flet/github-slugger) | v2.0.0 (`3461c4350868329c8530904d170358bca1d31448`) | ISC | [`packaging/licenses/github-slugger.txt`](packaging/licenses/github-slugger.txt) |
+| [IBM Plex Mono](https://github.com/IBM/plex) | 2.5.0 | SIL Open Font License 1.1 | [`packaging/licenses/ibm-plex.txt`](packaging/licenses/ibm-plex.txt) |
+| [IBM Plex Sans](https://github.com/IBM/plex) | 1.3.6 | SIL Open Font License 1.1 | [`packaging/licenses/ibm-plex.txt`](packaging/licenses/ibm-plex.txt) |
+| [Source Serif 4](https://github.com/adobe-fonts/source-serif) | 4.005 | SIL Open Font License 1.1 | [`packaging/licenses/source-serif-4.txt`](packaging/licenses/source-serif-4.txt) |
+| [iA Writer Duo](https://github.com/iaolo/iA-Fonts) | `c6588670c71e9ac628acc27b72cde4bf12726b7f` | SIL Open Font License 1.1 | [`packaging/licenses/writer-duo.txt`](packaging/licenses/writer-duo.txt) |
 
 The sources live unmodified in `Sources/CTreeSitter`, `Sources/CTreeSitterMarkdown` and `Sources/CTreeSitterMarkdownInline`. `scripts/vendor-tree-sitter.sh` replaces them from release tags.
 
 The heading anchor table in `Sources/AnclaCore/Document/SlugRemovedScalars.swift` is derived from the `regex.js` of github-slugger; `scripts/generate-slug-table.mjs` regenerates it.
+
+The fonts ship unmodified in `packaging/fonts`. `scripts/fetch-fonts.sh` replaces them from the pinned releases and checks the SHA-256 of each download.

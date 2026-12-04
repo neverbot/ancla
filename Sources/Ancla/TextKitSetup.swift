@@ -1,12 +1,13 @@
+import AnclaEditor
 import AppKit
 
-/// Colours and font of the plain page: the default theme by day, body font in the system monospaced face.
+/// Colours and font of the plain page: the default theme by day, body font in IBM Plex Mono.
 @MainActor
 enum PlainLook {
     static let paper = NSColor(srgbRed: 0xf9 / 255, green: 0xf9 / 255, blue: 0xf7 / 255, alpha: 1)
     static let ink = NSColor(srgbRed: 0x1c / 255, green: 0x1b / 255, blue: 0x19 / 255, alpha: 1)
     static let muted = NSColor(srgbRed: 0x6f / 255, green: 0x6c / 255, blue: 0x66 / 255, alpha: 1)
-    static let bodyFont = NSFont.monospacedSystemFont(ofSize: 16, weight: .regular)
+    static let bodyFont = FontRegistry.font(.mono, weight: .regular, italic: false, size: 16)
 }
 
 /// Builds the editor's text view on TextKit 2. The view must never fall back to TextKit 1: reading
