@@ -1,0 +1,66 @@
+import AnclaCore
+import AnclaEditor
+import Testing
+
+@Suite struct FolderTreeTests {
+    @Test func foldersFirstNotesOnlyNaturalOrder() {
+        let snapshot = RepositorySnapshot(
+            files: ["readme.md", "b/note 10.md", "b/note 2.md", "img/a.png", "tools/x.js", "a.markdown"],
+            directories: ["b", "img", "tools"])
+        let tree = FolderTree.build(snapshot)
+        let top = tree.map(\.name)
+        let inB = tree[0].children.map(\.name)
+        let paths = tree[0].children.map(\.path)
+        // Folders without notes are left out.
+        #expect(top == ["b", "a", "readme"])
+        #expect(inB == ["note 2", "note 10"])
+        #expect(paths == ["b/note 2.md", "b/note 10.md"])
+    }
+
+    @Test func folderPathsAndKinds() {
+        let snapshot = RepositorySnapshot(files: ["a/b/c.md", "a/d.md"], directories: [])
+        let tree = FolderTree.build(snapshot)
+        let a = tree[0]
+        let b = a.children[0]
+        let names = a.children.map(\.name)
+        #expect(a.path == "a")
+        #expect(a.isFolder)
+        #expect(names == ["b", "d"])
+        #expect(b.path == "a/b")
+        #expect(b.isFolder)
+        let c = b.children[0]
+        #expect(c.path == "a/b/c.md")
+        #expect(!c.isFolder)
+        #expect(c.children.isEmpty)
+    }
+
+    @Test func folderHoldingNotesOnlyDeeperIsKept() {
+        let snapshot = RepositorySnapshot(files: ["a/b/c.md", "a/x.png"], directories: [])
+        let tree = FolderTree.build(snapshot)
+        let names = tree.map(\.name)
+        let inA = tree[0].children.map(\.name)
+        #expect(names == ["a"])
+        #expect(inA == ["b"])
+    }
+
+    @Test func caseInsensitiveOrder() {
+        let snapshot = RepositorySnapshot(files: ["Zeta.md", "alpha.md", "Beta.md"], directories: [])
+        let names = FolderTree.build(snapshot).map(\.name)
+        #expect(names == ["alpha", "Beta", "Zeta"])
+    }
+
+    @Test func emptyFolder() {
+        let tree = FolderTree.build(RepositorySnapshot(files: [], directories: ["a"]))
+        #expect(tree.isEmpty)
+    }
+
+    @Test func ancestorsOfANote() {
+        let ancestors = FolderTree.ancestors(of: "a/b/c.md")
+        #expect(ancestors == ["a", "a/b"])
+    }
+
+    @Test func noAncestorsAtTheRoot() {
+        let ancestors = FolderTree.ancestors(of: "c.md")
+        #expect(ancestors.isEmpty)
+    }
+}
