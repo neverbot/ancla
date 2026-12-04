@@ -387,6 +387,9 @@ final class Workspace {
         welcome.window.makeKeyAndOrderFront(nil)
     }
 
+    /// The welcome page's window, once it was shown.
+    var welcomeWindow: NSWindow? { welcome?.window }
+
     /// Shows the welcome page again, with the message that fits the open folder, when no window is visible. A folder
     /// that could not be read keeps saying so.
     func showWelcomeIfNoWindow() {

@@ -6,44 +6,80 @@ enum SnapshotFixtures {
     static func makeFolder(in directory: URL) throws -> URL {
         _ = try make(at: directory.appendingPathComponent("fixture", isDirectory: true), notes: [
             "readme.md": """
+                ---
+                title: Garden diary
+                season: spring
+                ---
+
                 # Garden diary
 
-                The roses came back after the *frost*, and the **tulips** never left. See [the setup guide](guides/setup.md)
-                before planting, the [watering notes](guides/water.md) that are not written, and `soil.ph` readings.
-                Seeds came from <https://example.com/seeds>. Old ~~mistakes~~ stay here, \\*escaped\\* too.
+                The roses came back after the *frost*, and the **tulips** never left. Old ~~mistakes~~ stay \
+                here, \\*escaped\\* too, next to the `soil.ph` readings. Read \
+                [the setup guide](guides/setup.md#install) before planting, and the \
+                [watering notes](guides/water.md) that nobody wrote. Seeds come from \
+                <https://example.org/seeds> or the [seed shop](https://example.org). The [[compost]] page and \
+                the [harvest log][log] sit with the rest. Each row holds about $x$ plants.
 
                 ## Tasks
 
                 - [x] Dig the north bed
                 - [ ] Plant the bulbs
-                1. Water twice a week
-                2. Mulch in *autumn*
+                - Water the beds
+                  - North twice a week
+                  - South once a week
+
+                1. Mulch in *autumn*
+                2. Rake the leaves
 
                 > A garden is never finished.
+                > It only rests in winter.
 
                 ```sh
                 water --bed north --litres 4
                 ```
 
+                    rake --bed south
+                    sweep --path
+
                 | Bed | Plants | Litres |
                 |:----|:------:|-------:|
-                | North | Roses | 4 |
-                | South | Tulips | 2 |
+                | North | Roses and a long row of lavender by the wall | 4 |
+                | South | Tulips | 12 |
 
                 ---
 
+                ### Soil
+
+                #### Compost
+
+                ##### Leaves
+
+                ###### Worms
+
+                ![Beds seen from above](img/shapes.png)
+
                 Back to [Tasks](#tasks).
 
+                [log]: journal/2026/day.md
+
                 """,
+            "compost.md": """
+                # Compost
+
+                Green and brown layers, turned every month. Back to the [diary](readme.md).
+
+                """,
+            "journal/2026/day.md": "# A day in the garden\r\n\r\nRain in the morning, sun after lunch. Back to the "
+                + "[diary](../../readme.md).\r\n\r\n- [ ] Tie up the peas\r\n",
             "guides/setup.md": """
                 # Setup
 
-                Pick a spot with morning sun and shelter from the wind. Clear the weeds and stones, then loosen the
+                Pick a spot with morning sun and shelter from the wind. Clear the weeds and stones, then loosen the \
                 soil to the depth of a spade.
 
                 ## Soil
 
-                Mix in a bucket of compost for every square metre. Sandy soil wants more; heavy clay wants grit as
+                Mix in a bucket of compost for every square metre. Sandy soil wants more; heavy clay wants grit as \
                 well, so the roots do not sit in water through the winter.
 
                 Test the soil a week later. Most beds do well between 6 and 7.
@@ -62,8 +98,8 @@ enum SnapshotFixtures {
             "links.md": """
                 # Links
 
-                Before planting read [how to install](guides/setup.md#install) and keep the
-                [watering notes](guides/water.md) close. The [seed shop](https://example.com/seeds) opens at nine,
+                Before planting read [how to install](guides/setup.md#install) and keep the \
+                [watering notes](guides/water.md) close. The [seed shop](https://example.com/seeds) opens at nine, \
                 and [this one](javascript:alert(1)) never opens. The [sowing script](tools/sow.command) stays shut.
 
                 """,
@@ -125,7 +161,7 @@ enum SnapshotFixtures {
         ])
         let folder = directory.appendingPathComponent("fixture", isDirectory: true)
         try shapesPNG().write(to: folder.appendingPathComponent("img/shapes.png"))
-        try legacyNote().write(to: folder.appendingPathComponent("legacy.md"))
+        try latinNote().write(to: folder.appendingPathComponent("latin.md"))
         // A symbolic link is never read, even to a file inside the folder.
         try FileManager.default.createSymbolicLink(
             atPath: folder.appendingPathComponent("img/linked.png").path, withDestinationPath: "shapes.png")
@@ -133,7 +169,7 @@ enum SnapshotFixtures {
     }
 
     /// An invented note saved in Windows Latin 1 by an older editor, with CRLF line endings.
-    static func legacyNote() throws -> Data {
+    static func latinNote() throws -> Data {
         let text = """
             # Café garden\r
             \r
@@ -183,8 +219,8 @@ enum SnapshotFixtures {
             text += """
                 ## Section \(section)
 
-                Paragraph \(section) has *emphasis*, **strong words**, a `code span`, a link to the
-                [readme](readme.md) and one to [setup](guides/setup.md#install) in the middle of a sentence that
+                Paragraph \(section) has *emphasis*, **strong words**, a `code span`, a link to the \
+                [readme](readme.md) and one to [setup](guides/setup.md#install) in the middle of a sentence that \
                 goes on for a while so that it wraps across more than one line of the column.
 
                 - First point of section \(section)

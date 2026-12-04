@@ -1,493 +1,444 @@
 import AnclaEditor
 import AppKit
 
-/// Development aid: with `ANCLA_SNAPSHOT=<dir>` set, the app runs each step in `steps`, waits for the window to
-/// settle, writes `<dir>/<NN>-<name>.png` of the key window, and quits. Lets the interface be checked without
-/// screen-recording permission. The run never reads the saved preferences: it opens fixture folders written under
-/// `<dir>`.
+/// Development aid: with `ANCLA_SNAPSHOT=<dir>` set, the app runs each step in `steps`, writes
+/// `<dir>/<NN>-<name>.png` of the window the step names, rendered at twice the point size, and quits. Lets the
+/// interface be checked without screen-recording permission. The run never reads the saved preferences.
+///
+/// Steps are independent: before each one every window closes, the look goes back to Typewriter by day at
+/// normal size with no pinned panels, and the step gets its own fresh copy of the fixture notes. `NN` is the
+/// step's place in the full list, so a file keeps its name when `ANCLA_SNAPSHOT_ONLY=<name>,<name>…` runs only the
+/// steps whose names contain one of the given words.
 @MainActor
 enum SnapshotMode {
+    /// What a step starts from.
+    enum Folder {
+        /// No folder opened for the step.
+        case none
+        /// A folder with no notes.
+        case empty
+        /// A fresh copy of the fixture notes, with one note open.
+        case notes(String)
+    }
+
     /// A named change to the interface, photographed after it settles.
     struct Step {
         let name: String
-        /// False for a step that only changes state, photographed by the steps after it.
+        let folder: Folder
+        /// False for a step that only checks state and prints what it found.
         var snaps = true
-        /// The window to photograph; the key window when nil.
-        var window: (@MainActor () -> NSWindow?)? = nil
-        let setup: @MainActor () async -> Void
+        /// The window to photograph; the step's note window, or the key window, when nil.
+        var window: (@MainActor (NoteWindowController?) -> NSWindow?)? = nil
+        let setup: @MainActor (NoteWindowController?) async -> Void
+        /// Runs after the photograph.
+        let cleanup: @MainActor (NoteWindowController?) async -> Void
     }
 
-    static var steps: [Step] = [
-        Step(name: "welcome", setup: {}),
-        Step(name: "welcome-no-notes") {
-            await open { try SnapshotFixtures.makeEmptyFolder(in: $0) }
+    /// A step that opens `path` in a fresh copy of the fixture and photographs its window.
+    private static func note(
+        _ name: String, _ path: String = "readme.md", snaps: Bool = true,
+        window: (@MainActor (NoteWindowController) -> NSWindow?)? = nil,
+        cleanup: @escaping @MainActor (NoteWindowController) async -> Void = { _ in },
+        _ setup: @escaping @MainActor (NoteWindowController) async -> Void
+    ) -> Step {
+        Step(
+            name: name, folder: .notes(path), snaps: snaps,
+            window: { controller in controller.flatMap { window?($0) ?? $0.window } },
+            setup: { controller in if let controller { await setup(controller) } },
+            cleanup: { controller in if let controller { await cleanup(controller) } })
+    }
+
+    /// A step with no note window of its own.
+    private static func app(
+        _ name: String, folder: Folder = .none, window: @escaping @MainActor () -> NSWindow?,
+        _ setup: @escaping @MainActor () async -> Void
+    ) -> Step {
+        Step(name: name, folder: folder, window: { _ in window() }, setup: { _ in await setup() }, cleanup: { _ in })
+    }
+
+    static var steps: [Step] {
+        start + editing + blocks + links + panels + quickOpen + watching + encodings + looks
+            + (PerfProbe.isRequested ? [perf] : [])
+    }
+
+    private static var start: [Step] { [
+        app("welcome", window: { workspace?.welcomeWindow }) {
+            workspace?.showWelcome(.start)
         },
-        Step(name: "open-fixture", snaps: false) {
-            await open { try SnapshotFixtures.makeFolder(in: $0) }
+        app("welcome-no-notes", folder: .empty, window: { workspace?.welcomeWindow }) {},
+    ] }
+
+    private static var editing: [Step] { [
+        note("note-as-opened") { controller in
+            controller.editor.textView.setSelectedRange(NSRange(location: 0, length: 0))
+            await settle(controller.editor)
         },
-        Step(name: "note-plain", setup: {}),
-        Step(name: "note-edited") {
-            guard let editor = workspace?.windows.values.first?.editor else { return }
-            let end = NSRange(location: (editor.textView.string as NSString).length, length: 0)
-            editor.textView.insertText("Typed.", replacementRange: end)
+        note("note-styled") { _ in },
+        note("note-edited") { controller in
+            type("Typed.", in: controller)
+            await settle(controller.editor)
+            print("snapshot: note-edited: edited \(controller.session.isEdited)")
         },
-        Step(name: "styled-typewriter-day") {
-            guard let editor = readmeEditor else { return }
-            let end = (editor.textView.string as NSString).length
-            editor.textView.setSelectedRange(NSRange(location: end, length: 0))
-            await settle(editor)
+        note("note-undone-to-saved") { controller in
+            let saved = controller.editor.textView.string
+            type("Typed.", in: controller)
+            await passEvent()
+            controller.editor.textView.undoManager?.undo()
+            await settle(controller.editor)
+            let same = controller.editor.textView.string == saved
+            print("snapshot: note-undone-to-saved: text as saved \(same), edited \(controller.session.isEdited)")
         },
-        Step(name: "styled-caret-on-link") {
-            guard let editor = readmeEditor else { return }
-            let link = (editor.textView.string as NSString).range(of: "the setup guide")
-            editor.textView.setSelectedRange(NSRange(location: link.location + 4, length: 0))
-            await settle(editor)
+        note("note-caret-on-link") { controller in
+            caret(in: controller, after: "the setup guide", offset: 4)
+            await settle(controller.editor)
         },
-        Step(name: "styled-caret-in-code") {
-            guard let editor = readmeEditor else { return }
-            let code = (editor.textView.string as NSString).range(of: "water --bed")
-            editor.textView.setSelectedRange(NSRange(location: code.location + 2, length: 0))
-            await settle(editor)
+        note("note-middle") { controller in
+            await show(controller, from: "> A garden", caret: nil)
         },
-        Step(name: "blocks-day", window: { blocksEditor?.view.window }) {
-            guard let workspace else { return }
-            workspace.openNote(path: "blocks.md")
-            guard let editor = blocksEditor else { return }
-            await settle(editor)
-            caretAtEnd(editor)
+        note("note-caret-in-code") { controller in
+            await show(controller, from: "> A garden", caret: "water --bed")
         },
-        Step(name: "blocks-night", window: { blocksEditor?.view.window }) {
-            guard let editor = blocksEditor else { return }
-            editor.setTheme(themed(.night))
-            await settle(editor)
-        },
-        Step(name: "blocks-caret-in-code", window: { blocksEditor?.view.window }) {
-            guard let editor = blocksEditor else { return }
-            editor.setTheme(themed(.day))
-            await settle(editor)
-            let code = (editor.textView.string as NSString).range(of: "for bed")
-            editor.textView.setSelectedRange(NSRange(location: code.location + 2, length: 0))
-        },
-        Step(name: "blocks-caret-in-table", window: { blocksEditor?.view.window }) {
-            guard let editor = blocksEditor else { return }
-            let cell = (editor.textView.string as NSString).range(of: "Roses and")
-            editor.textView.setSelectedRange(NSRange(location: cell.location + 2, length: 0))
-            await settle(editor)
-        },
-        Step(name: "blocks-task-clicked", window: { blocksEditor?.view.window }) {
-            guard let editor = blocksEditor else { return }
-            caretAtEnd(editor)
-            // Lets the restyled lines be laid out before their positions are read.
+        note("note-end") { controller in
+            controller.editor.textView.scrollToEndOfDocument(nil)
             try? await Task.sleep(for: .milliseconds(300))
-            let box = (editor.textView.string as NSString).range(of: "[ ] Order")
-            click(editor.textView, at: NSRange(location: box.location + 1, length: 1))
-            await settle(editor)
         },
-        Step(name: "blocks-task-undone", snaps: false) {
-            guard let editor = blocksEditor else { return }
-            editor.textView.undoManager?.undo()
-            await settle(editor)
-            let restored = (editor.textView.string as NSString).range(of: "[ ] Order").location != NSNotFound
-            print("snapshot: task click undone \(restored)")
+        note("note-crlf", "journal/2026/day.md") { controller in
+            let before = controller.editor.textView.string.components(separatedBy: "\r\n").count
+            controller.editor.textView.insertNewline(nil)
+            type("Sun again.", in: controller)
+            await settle(controller.editor)
+            let after = controller.editor.textView.string.components(separatedBy: "\r\n").count
+            print("snapshot: note-crlf: a typed newline is CRLF \(after == before + 1)")
         },
-        Step(name: "image", window: { imagesEditor?.view.window }) {
-            guard let workspace else { return }
-            workspace.openNote(path: "images.md")
-            guard let editor = imagesEditor else { return }
-            caretAtEnd(editor)
-            await settle(editor)
+    ] }
+
+    private static var blocks: [Step] { [
+        note("blocks-day", "blocks.md") { _ in },
+        note("blocks-night", "blocks.md") { _ in await look(appearance: .night) },
+        note("blocks-caret-in-code", "blocks.md") { controller in
+            caret(in: controller, after: "for bed", offset: 2)
+            await settle(controller.editor)
+        },
+        note("blocks-caret-in-table", "blocks.md") { controller in
+            caret(in: controller, after: "Roses and", offset: 2)
+            await settle(controller.editor)
+        },
+        note("blocks-task-clicked", "blocks.md", cleanup: { controller in
+            controller.editor.textView.undoManager?.undo()
+            await settle(controller.editor)
+            let restored = controller.editor.textView.string.contains("[ ] Order")
+            print("snapshot: blocks-task-clicked: undo restored the box \(restored)")
+        }) { controller in
+            let box = (controller.editor.textView.string as NSString).range(of: "[ ] Order")
+            click(controller.editor.textView, at: NSRange(location: box.location + 1, length: 1))
+            await settle(controller.editor)
+            print("snapshot: blocks-task-clicked: checked \(controller.editor.textView.string.contains("[x] Order"))")
+        },
+        note("image", "images.md") { _ in
             // The decode finishes after the first rendering; its lines are styled again when it does.
             try? await Task.sleep(for: .milliseconds(500))
         },
-        Step(name: "image-caret-on-line", window: { imagesEditor?.view.window }) {
-            guard let editor = imagesEditor else { return }
-            let image = (editor.textView.string as NSString).range(of: "Beds seen")
-            editor.textView.setSelectedRange(NSRange(location: image.location + 2, length: 0))
+        note("image-caret-on-line", "images.md") { controller in
+            try? await Task.sleep(for: .milliseconds(500))
+            caret(in: controller, after: "Beds seen", offset: 2)
+            await settle(controller.editor)
         },
-        Step(name: "link-hover-broken", window: { linksEditor?.view.window }) {
-            guard let workspace else { return }
-            workspace.openNote(path: "links.md")
-            guard let editor = linksEditor else { return }
-            caretAtEnd(editor)
-            await settle(editor)
-            try? await Task.sleep(for: .milliseconds(300))
-            guard let hit = linkHit(editor, text: "watering notes") else {
-                print("snapshot: no link under the broken link's text")
-                return
-            }
-            editor.showHoverLabel(for: hit)
+    ] }
+
+    private static var links: [Step] { [
+        note("link-hover-broken", "links.md", cleanup: { $0.editor.hideHoverLabel() }) { controller in
+            hover(controller.editor, text: "watering notes")
         },
-        Step(name: "link-hover-file", window: { linksEditor?.view.window }) {
-            guard let editor = linksEditor else { return }
-            editor.hideHoverLabel()
-            guard let hit = linkHit(editor, text: "sowing script") else {
-                print("snapshot: no link under the script link's text")
-                return
-            }
-            editor.showHoverLabel(for: hit)
+        note("link-hover-file", "links.md", cleanup: { $0.editor.hideHoverLabel() }) { controller in
+            hover(controller.editor, text: "sowing script")
         },
-        Step(name: "navigated", window: { setupEditor?.view.window }) {
-            guard let editor = linksEditor else { return }
-            editor.hideHoverLabel()
-            clickLink(editor, text: "how to install")
-            guard let setup = setupEditor else {
-                print("snapshot: the link did not open its note")
-                return
-            }
-            await settle(setup)
+        note("link-hover-web", "links.md", cleanup: { $0.editor.hideHoverLabel() }) { controller in
+            hover(controller.editor, text: "seed shop")
         },
-        Step(name: "titlebar-arrows", window: { setupEditor?.view.window }) {
-            workspace?.windows["guides/setup.md"]?.navigation.showForSnapshot()
+        note("navigated", "links.md") { controller in
+            await follow(controller, link: "how to install")
         },
-        Step(name: "navigated-back", window: { linksEditor?.view.window }) {
-            guard let controller = workspace?.windows["guides/setup.md"] else { return }
-            controller.goBack()
-            guard let editor = linksEditor else { return }
-            await settle(editor)
+        note("navigated-arrows", "links.md") { controller in
+            await follow(controller, link: "how to install")
             controller.navigation.showForSnapshot()
         },
-        Step(name: "panels-floating", window: { setupWindow?.window }) {
-            guard let workspace else { return }
-            workspace.openNote(path: "guides/setup.md")
-            guard let controller = setupWindow else { return }
+        note("navigated-back", "links.md") { controller in
+            await follow(controller, link: "how to install")
+            controller.goBack()
             await settle(controller.editor)
-            caretAtEnd(controller.editor)
-            controller.togglePanel(.left)
-            controller.togglePanel(.right)
+            controller.navigation.showForSnapshot()
+            print("snapshot: navigated-back: shows \(controller.session.path)")
         },
-        Step(name: "panels-floating-night", window: { setupWindow?.window }) {
-            guard let controller = setupWindow else { return }
-            controller.editor.setTheme(themed(.night))
-            await settle(controller.editor)
+    ] }
+
+    private static var panels: [Step] { [
+        note("panels-floating", "guides/setup.md") { controller in
+            openPanels(controller)
         },
-        Step(name: "panels-floating-after-typing", window: { setupWindow?.window }) {
-            guard let controller = setupWindow else { return }
-            let end = NSRange(location: (controller.editor.textView.string as NSString).length, length: 0)
-            controller.editor.textView.insertText(" ", replacementRange: end)
+        note("panels-floating-night", "guides/setup.md") { controller in
+            await look(appearance: .night)
+            openPanels(controller)
+        },
+        note("panels-floating-after-typing", "guides/setup.md") { controller in
+            openPanels(controller)
+            try? await Task.sleep(for: .milliseconds(300))
+            type(" ", in: controller)
             await settle(controller.editor)
             let open = controller.panels.model.leftVisible || controller.panels.model.rightVisible
-            print("snapshot: floating panels open after typing: \(open)")
+            print("snapshot: panels-floating-after-typing: panels open \(open)")
         },
-        Step(name: "panels-pinned-night", window: { setupWindow?.window }) {
-            guard let controller = setupWindow else { return }
-            controller.togglePanel(.left)
-            controller.togglePanel(.right)
-            controller.panels.model.onTogglePin?(.left)
-            controller.panels.model.onTogglePin?(.right)
-            await settle(controller.editor)
+        note("panels-pinned", "guides/setup.md") { controller in
+            await pinPanels(controller)
         },
-        Step(name: "panels-pinned", window: { setupWindow?.window }) {
-            guard let controller = setupWindow else { return }
-            controller.editor.setTheme(themed(.day))
-            await settle(controller.editor)
+        note("panels-pinned-night", "guides/setup.md") { controller in
+            await look(appearance: .night)
+            await pinPanels(controller)
         },
-        Step(name: "panels-pinned-after-typing", window: { setupWindow?.window }) {
-            guard let controller = setupWindow else { return }
-            let end = NSRange(location: (controller.editor.textView.string as NSString).length, length: 0)
-            controller.editor.textView.insertText(" ", replacementRange: end)
+        note("panels-pinned-after-typing", "guides/setup.md") { controller in
+            await pinPanels(controller)
+            type(" ", in: controller)
             await settle(controller.editor)
             let open = controller.panels.model.leftVisible && controller.panels.model.rightVisible
-            print("snapshot: pinned panels open after typing: \(open)")
+            print("snapshot: panels-pinned-after-typing: panels open \(open)")
         },
-        Step(name: "panels-pinned-minimum", window: { setupWindow?.window }) {
-            guard let controller = setupWindow, let window = controller.window else { return }
+        note("panels-pinned-minimum", "guides/setup.md") { controller in
+            await pinPanels(controller)
+            guard let window = controller.window else { return }
             window.setContentSize(NSSize(width: 200, height: 200))
             window.setContentSize(window.contentMinSize)
             await settle(controller.editor)
-            print("snapshot: pinned minimum content size \(window.contentLayoutRect.size)")
+            print("snapshot: panels-pinned-minimum: content size \(window.contentLayoutRect.size)")
         },
-        Step(name: "panels-unpinned-left", window: { setupWindow?.window }) {
-            guard let controller = setupWindow, let window = controller.window else { return }
-            window.setContentSize(NSSize(width: 1100, height: 760))
+        note("panels-unpinned-left", "guides/setup.md") { controller in
+            await pinPanels(controller)
             controller.panels.model.onTogglePin?(.left)
             await settle(controller.editor)
         },
-        Step(name: "quick-open", window: { readmeWindow?.window }) {
-            guard let workspace else { return }
-            workspace.openNote(path: "readme.md")
-            guard let controller = readmeWindow else { return }
-            await settle(controller.editor)
-            controller.showQuickOpen()
-            controller.quickOpen.setQuery("se")
-            print("snapshot: quick open \"se\" lists \(controller.quickOpen.resultPaths)")
-        },
-        Step(name: "quick-open-night", window: { readmeWindow?.window }) {
-            guard let controller = readmeWindow else { return }
-            controller.editor.setTheme(themed(.night))
-            await settle(controller.editor)
-        },
-        Step(name: "quick-open-no-match", window: { readmeWindow?.window }) {
-            guard let controller = readmeWindow else { return }
-            controller.editor.setTheme(themed(.day))
-            await settle(controller.editor)
-            controller.quickOpen.setQuery("zzz")
-        },
-        Step(name: "quick-open-empty-query", window: { readmeWindow?.window }) {
-            guard let controller = readmeWindow else { return }
-            controller.quickOpen.setQuery("")
-            print("snapshot: quick open lists first \(controller.quickOpen.resultPaths.prefix(4))")
-        },
-        Step(name: "quick-open-second-row", window: { readmeWindow?.window }) {
-            readmeWindow?.quickOpen.moveSelection(by: 1)
-        },
-        Step(name: "quick-open-small-window", window: { readmeWindow?.window }) {
-            guard let controller = readmeWindow, let window = controller.window else { return }
-            window.setContentSize(NSSize(width: 200, height: 200))
-            window.setContentSize(window.contentMinSize)
-            await settle(controller.editor)
-            print("snapshot: quick open in \(window.contentLayoutRect.size)")
-        },
-        Step(name: "quick-open-closed", snaps: false) {
-            readmeWindow?.quickOpen.close()
-        },
-        Step(name: "panels-overflow", window: { setupWindow?.window }) {
-            guard let controller = setupWindow, let window = controller.window else { return }
-            controller.panels.model.onTogglePin?(.left)
-            controller.togglePanel(.left)
-            controller.togglePanel(.right)
-            try? await Task.sleep(for: .milliseconds(400))
+        note("panels-overflow", "guides/setup.md", cleanup: { $0.panels.maximumWindowWidth = nil }) { controller in
+            guard let window = controller.window else { return }
+            await pinPanelsClosed(controller)
             window.setContentSize(NSSize(width: 700, height: 760))
             controller.panels.maximumWindowWidth = 700
-            controller.togglePanel(.left)
-            controller.togglePanel(.right)
+            openPanels(controller)
             try? await Task.sleep(for: .milliseconds(300))
             let width = window.contentLayoutRect.width
-            print("snapshot: overflow at width \(width): \(controller.panels.placementSummary)")
+            print("snapshot: panels-overflow: at width \(width): \(controller.panels.placementSummary)")
         },
-        Step(name: "panels-overflow-room", window: { setupWindow?.window }) {
-            guard let controller = setupWindow, let window = controller.window else { return }
+        note("panels-overflow-room", "guides/setup.md", cleanup: { $0.panels.maximumWindowWidth = nil }) {
+            controller in
+            guard let window = controller.window else { return }
+            await pinPanelsClosed(controller)
+            window.setContentSize(NSSize(width: 700, height: 760))
+            controller.panels.maximumWindowWidth = 700
+            openPanels(controller)
+            try? await Task.sleep(for: .milliseconds(300))
             controller.panels.maximumWindowWidth = nil
             window.setContentSize(NSSize(width: 1000, height: 760))
             try? await Task.sleep(for: .milliseconds(300))
             let width = window.contentLayoutRect.width
-            print("snapshot: room at width \(width): \(controller.panels.placementSummary)")
+            print("snapshot: panels-overflow-room: at width \(width): \(controller.panels.placementSummary)")
         },
-        Step(name: "panels-column-keeps-top-line", window: { workspace?.windows["long.md"]?.window }) {
-            guard let workspace else { return }
-            workspace.openNote(path: "long.md")
-            guard let controller = workspace.windows["long.md"] else { return }
-            await settle(controller.editor)
+        note("panels-column-keeps-top-line", "long.md") { controller in
             let text = controller.editor.textView.string as NSString
             let middle = text.range(of: "\n", range: NSRange(location: text.length / 2, length: text.length / 2))
             controller.editor.scroll(to: .location(NoteLocation(
-                path: "long.md", selection: 0, scrollOffset: middle.location + 1)))
+                path: "long.md", selection: text.length, scrollOffset: middle.location + 1)))
             try? await Task.sleep(for: .milliseconds(200))
             let before = controller.editor.currentLocation().scrollOffset
-            controller.togglePanel(.left)
+            await pinPanels(controller, sides: [.left])
             try? await Task.sleep(for: .milliseconds(600))
             let after = controller.editor.currentLocation().scrollOffset
-            print("snapshot: first visible character before the column changed \(before), after \(after)")
+            print("snapshot: panels-column-keeps-top-line: first visible character \(before), then \(after)")
         },
-        Step(name: "watch-reloaded", window: { readmeWindow?.window }) {
-            guard let controller = readmeWindow, let files = workspace?.files else { return }
-            controller.window?.setContentSize(NSSize(width: 900, height: 600))
-            controller.save()
-            try? await Task.sleep(for: .milliseconds(800))
+    ] }
+
+    private static var quickOpen: [Step] { [
+        note("quick-open") { controller in
+            showQuickOpen(controller, query: "se")
+            print("snapshot: quick-open: \"se\" lists \(controller.quickOpen.resultPaths)")
+        },
+        note("quick-open-night") { controller in
+            await look(appearance: .night)
+            showQuickOpen(controller, query: "se")
+        },
+        note("quick-open-no-match") { controller in
+            showQuickOpen(controller, query: "zzz")
+        },
+        note("quick-open-empty-query") { controller in
+            showQuickOpen(controller, query: "")
+            print("snapshot: quick-open-empty-query: lists first \(controller.quickOpen.resultPaths.prefix(4))")
+        },
+        note("quick-open-second-row") { controller in
+            showQuickOpen(controller, query: "")
+            controller.quickOpen.moveSelection(by: 1)
+        },
+        note("quick-open-small-window") { controller in
+            guard let window = controller.window else { return }
+            window.setContentSize(NSSize(width: 200, height: 200))
+            window.setContentSize(window.contentMinSize)
+            await settle(controller.editor)
+            showQuickOpen(controller, query: "se")
+            print("snapshot: quick-open-small-window: in \(window.contentLayoutRect.size)")
+        },
+    ] }
+
+    private static var watching: [Step] { [
+        note("watch-reloaded") { controller in
             let text = controller.editor.textView.string + "\nAdded from outside.\n"
-            do { try files.write(Data(text.utf8), to: "readme.md") } catch { print("snapshot: \(error)") }
+            write(text, to: "readme.md")
             await waitUntil { controller.editor.textView.string == text }
             await settle(controller.editor)
+            controller.editor.textView.scrollToEndOfDocument(nil)
+            try? await Task.sleep(for: .milliseconds(200))
             let shown = controller.editor.textView.string == text
-            let edited = controller.session.isEdited
-            print("snapshot: unedited note reloaded \(shown), edited \(edited), notice \(controller.session.diskNotice == nil ? "none" : "shown")")
+            let notice = controller.session.diskNotice?.text ?? "none"
+            print("snapshot: watch-reloaded: shown \(shown), edited \(controller.session.isEdited), notice \(notice)")
         },
-        Step(name: "notice-changed-on-disk", window: { readmeWindow?.window }) {
-            guard let controller = readmeWindow, let files = workspace?.files else { return }
-            let end = NSRange(location: (controller.editor.textView.string as NSString).length, length: 0)
-            controller.editor.textView.insertText("Typed before the change.", replacementRange: end)
-            do {
-                try files.write(Data("# Garden diary\n\nWritten by another editor.\n".utf8), to: "readme.md")
-            } catch { print("snapshot: \(error)") }
-            await waitUntil { controller.session.diskNotice != nil }
-            await settle(controller.editor)
-            print("snapshot: notice \(controller.session.diskNotice?.text ?? "none") with \(controller.editor.noticeBar.actionTitles)")
+        note("notice-changed-on-disk") { controller in
+            await changeWhileEdited(controller)
+            let notice = controller.session.diskNotice?.text ?? "none"
+            print("snapshot: notice-changed-on-disk: \(notice) with \(controller.editor.noticeBar.actionTitles)")
         },
-        Step(name: "notice-used-file-on-disk", window: { readmeWindow?.window }) {
-            guard let controller = readmeWindow else { return }
+        note("notice-used-file-on-disk") { controller in
+            await changeWhileEdited(controller)
             // Typing and the click are separate events in use; an event lets the typing's undo group close.
             await passEvent()
             controller.editor.noticeBar.press(String(localized: "Use the File on Disk"))
             await settle(controller.editor)
             let text = controller.editor.textView.string
-            let edited = controller.session.isEdited
             let action = controller.editor.textView.undoManager?.undoActionName ?? ""
-            print("snapshot: after using the file: \(text.debugDescription), edited \(edited), undo \"\(action)\"")
+            print("snapshot: notice-used-file-on-disk: \(text.debugDescription), edited \(controller.session.isEdited), undo \"\(action)\"")
         },
-        Step(name: "notice-undone", window: { readmeWindow?.window }) {
-            guard let controller = readmeWindow else { return }
+        note("notice-undone") { controller in
+            await changeWhileEdited(controller)
+            await passEvent()
+            controller.editor.noticeBar.press(String(localized: "Use the File on Disk"))
+            await settle(controller.editor)
             controller.editor.textView.undoManager?.undo()
             await settle(controller.editor)
             let typed = controller.editor.textView.string.contains("Typed before the change.")
-            let edited = controller.session.isEdited
-            print("snapshot: undo brought the typed text back \(typed), edited \(edited)")
+            print("snapshot: notice-undone: typed text back \(typed), edited \(controller.session.isEdited)")
         },
-        Step(name: "own-save", snaps: false) {
-            guard let controller = readmeWindow else { return }
-            controller.save()
-            try? await Task.sleep(for: .milliseconds(1200))
-            let edited = controller.session.isEdited
-            print("snapshot: after saving: notice \(controller.session.diskNotice?.text ?? "none"), edited \(edited)")
-        },
-        Step(name: "notice-kept-my-text", window: { readmeWindow?.window }) {
-            guard let controller = readmeWindow, let files = workspace?.files else { return }
-            let end = NSRange(location: (controller.editor.textView.string as NSString).length, length: 0)
-            controller.editor.textView.insertText(" Mine.", replacementRange: end)
+        note("notice-kept-my-text") { controller in
+            type(" Mine.", in: controller)
             let mine = controller.editor.textView.string
-            do { try files.write(Data("Theirs.\n".utf8), to: "readme.md") } catch { print("snapshot: \(error)") }
+            write("Theirs.\n", to: "readme.md")
             await waitUntil { controller.session.diskNotice != nil }
             controller.editor.noticeBar.press(String(localized: "Keep My Text"))
             controller.save()
-            let onDisk = (try? files.read("readme.md")).map { String(decoding: $0, as: UTF8.self) }
-            print("snapshot: kept my text and saved: file holds it \(onDisk == mine), notice \(controller.session.diskNotice?.text ?? "none")")
+            let notice = controller.session.diskNotice?.text ?? "none"
+            print("snapshot: notice-kept-my-text: file holds it \(read("readme.md") == mine), notice \(notice)")
         },
-        Step(name: "notice-save-refused", window: { readmeWindow?.window }) {
-            guard let controller = readmeWindow, let files = workspace?.files else { return }
-            let end = NSRange(location: (controller.editor.textView.string as NSString).length, length: 0)
-            controller.editor.textView.insertText(" Unsaved.", replacementRange: end)
-            do { try files.write(Data("Written just before the save.\n".utf8), to: "readme.md") } catch {
-                print("snapshot: \(error)")
-            }
+        note("notice-save-refused") { controller in
+            type(" Unsaved.", in: controller)
+            write("Written just before the save.\n", to: "readme.md")
             // Saved before the file event arrives.
             let saved = controller.save()
-            let onDisk = (try? files.read("readme.md")).map { String(decoding: $0, as: UTF8.self) }
-            print("snapshot: save over another write: saved \(saved), file kept theirs \(onDisk == "Written just before the save.\n"), notice \(controller.session.diskNotice?.text ?? "none")")
+            let kept = read("readme.md") == "Written just before the save.\n"
+            let notice = controller.session.diskNotice?.text ?? "none"
+            print("snapshot: notice-save-refused: saved \(saved), file kept theirs \(kept), notice \(notice)")
             try? await Task.sleep(for: .milliseconds(1000))
         },
-        Step(name: "notice-unreadable-change", window: { readmeWindow?.window }) {
-            guard let controller = readmeWindow, let files = workspace?.files else { return }
-            controller.editor.noticeBar.press(String(localized: "Keep My Text"))
-            controller.save()
-            let end = NSRange(location: (controller.editor.textView.string as NSString).length, length: 0)
-            controller.editor.textView.insertText(" Edited again.", replacementRange: end)
-            let large = Data(repeating: UInt8(ascii: "x"), count: RepositoryFiles.defaultMaxSize + 1)
-            do { try files.write(large, to: "readme.md") } catch { print("snapshot: \(error)") }
-            await waitUntil { controller.session.diskNotice != nil }
-            print("snapshot: too large while edited: notice \(controller.session.diskNotice?.text ?? "none") with \(controller.editor.noticeBar.actionTitles), edited \(controller.session.isEdited)")
-        },
-        Step(name: "unreadable-change-kept", snaps: false) {
-            guard let controller = readmeWindow, let files = workspace?.files else { return }
+        note("notice-unreadable-change", cleanup: { controller in
             let mine = controller.editor.textView.string
             controller.editor.noticeBar.press(String(localized: "Keep My Text"))
             let saved = controller.save()
-            let onDisk = (try? files.read("readme.md")).map { String(decoding: $0, as: UTF8.self) }
-            print("snapshot: kept text over a large file: saved \(saved), file holds it \(onDisk == mine)")
-            try? await Task.sleep(for: .milliseconds(1200))
-        },
-        Step(name: "notice-removed", window: { readmeWindow?.window }) {
-            guard let controller = readmeWindow, let root = workspace?.root else { return }
-            do { try FileManager.default.removeItem(at: root.appendingPathComponent("readme.md")) } catch {
-                print("snapshot: \(error)")
-            }
+            print("snapshot: notice-unreadable-change: kept and saved \(saved), file holds it \(read("readme.md") == mine)")
+        }) { controller in
+            type(" Edited again.", in: controller)
+            let large = Data(repeating: UInt8(ascii: "x"), count: RepositoryFiles.defaultMaxSize + 1)
+            do { try workspace?.files?.write(large, to: "readme.md") } catch { print("snapshot: \(error)") }
             await waitUntil { controller.session.diskNotice != nil }
-            print("snapshot: notice \(controller.session.diskNotice?.text ?? "none")")
+            let notice = controller.session.diskNotice?.text ?? "none"
+            print("snapshot: notice-unreadable-change: \(notice) with \(controller.editor.noticeBar.actionTitles), edited \(controller.session.isEdited)")
         },
-        Step(name: "notice-removed-night", window: { readmeWindow?.window }) {
-            guard let controller = readmeWindow else { return }
-            controller.editor.setTheme(themed(.night))
-            await settle(controller.editor)
-        },
-        Step(name: "removed-note-saved", snaps: false) {
-            guard let controller = readmeWindow, let files = workspace?.files else { return }
+        note("notice-removed", cleanup: { controller in
             controller.save()
-            let back = (try? files.read("readme.md")) != nil
-            print("snapshot: saving wrote the removed note again \(back)")
+            print("snapshot: notice-removed: saving wrote the note again \(read("readme.md") != nil)")
+        }) { controller in
+            await remove("readme.md", from: controller)
         },
-        Step(name: "notice-folder-unavailable", window: { readmeWindow?.window }) {
-            guard let controller = readmeWindow, let root = workspace?.root else { return }
-            controller.editor.setTheme(themed(.day))
-            await settle(controller.editor)
-            let moved = root.deletingLastPathComponent().appendingPathComponent("fixture-moved")
-            do { try FileManager.default.moveItem(at: root, to: moved) } catch { print("snapshot: \(error)") }
-            await waitUntil { controller.session.diskNotice != nil }
-            let editable = controller.editor.textView.isEditable
-            print("snapshot: folder moved: notice \(controller.session.diskNotice?.text ?? "none"), editable \(editable)")
-            controller.open("blocks.md", scrollingTo: nil, newWindow: false)
-            controller.goBack()
-            print("snapshot: folder moved: still shows \(controller.session.path), can leave \(controller.canLeaveNote)")
+        note("notice-removed-night") { controller in
+            await look(appearance: .night)
+            await remove("readme.md", from: controller)
         },
-        Step(name: "folder-back", snaps: false) {
-            guard let controller = readmeWindow, let root = workspace?.root else { return }
+        note("notice-folder-unavailable", cleanup: { controller in
+            guard let root = workspace?.root else { return }
             let moved = root.deletingLastPathComponent().appendingPathComponent("fixture-moved")
             do { try FileManager.default.moveItem(at: moved, to: root) } catch { print("snapshot: \(error)") }
             await waitUntil { controller.session.diskNotice == nil }
-            let editable = controller.editor.textView.isEditable
-            print("snapshot: folder back: notice \(controller.session.diskNotice?.text ?? "none"), editable \(editable)")
+            let notice = controller.session.diskNotice?.text ?? "none"
+            print("snapshot: notice-folder-unavailable: back, notice \(notice), editable \(controller.editor.textView.isEditable)")
+        }) { controller in
+            guard let root = workspace?.root else { return }
+            let moved = root.deletingLastPathComponent().appendingPathComponent("fixture-moved")
+            do { try FileManager.default.moveItem(at: root, to: moved) } catch { print("snapshot: \(error)") }
+            await waitUntil { controller.session.diskNotice != nil }
+            let notice = controller.session.diskNotice?.text ?? "none"
+            print("snapshot: notice-folder-unavailable: \(notice), editable \(controller.editor.textView.isEditable)")
+            controller.open("blocks.md", scrollingTo: nil, newWindow: false)
+            controller.goBack()
+            print("snapshot: notice-folder-unavailable: still shows \(controller.session.path), can leave \(controller.canLeaveNote)")
         },
-        Step(name: "renamed-letter-case", window: { workspace?.windows["Readme.md"]?.window }) {
-            guard let controller = readmeWindow, let root = workspace?.root else { return }
+        note("renamed-letter-case") { controller in
+            guard let root = workspace?.root else { return }
             let from = root.appendingPathComponent("readme.md"), to = root.appendingPathComponent("Readme.md")
             do { try FileManager.default.moveItem(at: from, to: to) } catch { print("snapshot: \(error)") }
             await waitUntil { controller.session.path == "Readme.md" }
-            print("snapshot: renamed by case: window shows \(controller.session.path), title \(controller.window?.title ?? "")")
+            print("snapshot: renamed-letter-case: shows \(controller.session.path), title \(controller.window?.title ?? "")")
         },
-        Step(name: "other-encoding", window: { legacyWindow?.window }) {
-            guard let workspace else { return }
-            workspace.openNote(path: "legacy.md")
-            guard let controller = legacyWindow else { return }
-            await settle(controller.editor)
-            let editable = controller.editor.textView.isEditable
+    ] }
+
+    private static var encodings: [Step] { [
+        note("other-encoding", "latin.md") { controller in
             let shows = controller.editor.textView.string.contains("señora’s shed: 5 €")
-            print("snapshot: other encoding: notice \(controller.session.notice?.text ?? "none"), editable \(editable), text decoded \(shows), buttons \(controller.editor.noticeBar.actionTitles)")
+            let notice = controller.session.notice?.text ?? "none"
+            print("snapshot: other-encoding: \(notice), editable \(controller.editor.textView.isEditable), decoded \(shows), buttons \(controller.editor.noticeBar.actionTitles)")
             // Saving a note in another encoding never writes it.
-            let before = try? workspace.files?.read("legacy.md")
+            let before = try? workspace?.files?.read("latin.md")
             controller.save()
-            let after = try? workspace.files?.read("legacy.md")
-            print("snapshot: saving left the file untouched \(before == after)")
+            let after = try? workspace?.files?.read("latin.md")
+            print("snapshot: other-encoding: saving left the file untouched \(before == after)")
         },
-        Step(name: "other-encoding-converted", window: { legacyWindow?.window }) {
-            guard let controller = legacyWindow, let files = workspace?.files else { return }
+        note("other-encoding-converted", "latin.md") { controller in
             let shown = controller.editor.textView.string
             controller.editor.noticeBar.press(String(localized: "Convert to UTF-8"))
             await settle(controller.editor)
-            let disk = try? files.read("legacy.md")
-            let utf8 = disk == Data(shown.utf8)
-            let editable = controller.editor.textView.isEditable
+            let utf8 = (try? workspace?.files?.read("latin.md")) == Data(shown.utf8)
             let bar = controller.editor.noticeBar.isHidden ? "hidden" : "shown"
-            print("snapshot: converted: file is the shown text in UTF-8 \(utf8), editable \(editable), bar \(bar)")
+            print("snapshot: other-encoding-converted: UTF-8 on disk \(utf8), editable \(controller.editor.textView.isEditable), bar \(bar)")
         },
-        Step(name: "settings-day", window: { appDelegate?.settings?.window }) {
-            guard let workspace else { return }
-            workspace.preferences.appearance = .day
-            appDelegate?.showSettings(nil)
-            try? await Task.sleep(for: .milliseconds(400))
-        },
-        Step(name: "settings-night", window: { appDelegate?.settings?.window }) {
-            workspace?.preferences.appearance = .night
-            try? await Task.sleep(for: .milliseconds(400))
-        },
-    ] + ThemeName.allCases.flatMap { name in
-        [Variant.day, .night].map { variant in
-            Step(name: "theme-\(name.rawValue)-\(variant.rawValue)", window: { blocksEditor?.view.window }) {
-                guard let workspace else { return }
-                workspace.preferences.theme = name
-                workspace.preferences.appearance = variant == .day ? .day : .night
-                await restyled()
+    ] }
+
+    private static var looks: [Step] {
+        [
+            app("settings-day", window: { appDelegate?.settings?.window }) {
+                appDelegate?.showSettings(nil)
+                try? await Task.sleep(for: .milliseconds(400))
+            },
+            app("settings-night", window: { appDelegate?.settings?.window }) {
+                await look(appearance: .night)
+                appDelegate?.showSettings(nil)
+                try? await Task.sleep(for: .milliseconds(400))
+            },
+        ] + ThemeName.allCases.flatMap { name in
+            [Appearance.day, .night].map { appearance in
+                note("theme-\(name.rawValue)-\(appearance.rawValue)") { _ in
+                    await look(theme: name, appearance: appearance)
+                }
             }
+        } + ThemeName.allCases.filter { $0 != .typewriter }.map { name in
+            note("theme-\(name.rawValue)-blocks", "blocks.md") { _ in await look(theme: name) }
+        } + [0.8, 1.5, 2].map { scale in
+            note("text-scale-\(Int((scale * 100).rounded()))") { _ in await look(scale: scale) }
         }
-    } + [
-        Step(name: "text-scale-200", window: { blocksEditor?.view.window }) {
-            guard let workspace, let appDelegate else { return }
-            workspace.preferences.theme = .typewriter
-            workspace.preferences.appearance = .day
-            for _ in 0..<15 { appDelegate.makeTextBigger(nil) }
-            await restyled()
-        },
-        Step(name: "text-scale-80", window: { blocksEditor?.view.window }) {
-            guard let appDelegate else { return }
-            for _ in 0..<15 { appDelegate.makeTextSmaller(nil) }
-            await restyled()
-        },
-        Step(name: "look-reset", snaps: false) {
-            guard let workspace, let appDelegate else { return }
-            appDelegate.actualSize(nil)
-            workspace.preferences.appearance = .system
-            await restyled()
-            appDelegate.settings?.close()
-        },
-        Step(name: "perf", snaps: false) {
-            guard PerfProbe.isRequested, let output, let workspace else { return }
-            // The table runs twice: typing that widens a column every key, and typing in a cell that stays
-            // narrower than its column.
+    }
+
+    private static var perf: Step {
+        note("perf", "long.md", snaps: false) { _ in
+            guard let output, let workspace else { return }
+            // The table runs twice: typing that widens a column every key, and typing in a cell that stays narrower
+            // than its column.
             let runs: [(name: String, note: String, after: String?, erasing: Bool)] = [
                 ("long", "long", nil, false), ("table", "table", nil, false),
                 ("table-cell", "table", "| 10", true), ("code", "code", nil, false),
@@ -502,22 +453,119 @@ enum SnapshotMode {
                                 after: run.after, erasing: run.erasing)
                 PerfProbe.shared = nil
             }
-        },
-    ]
+        }
+    }
 
-    private static var readmeEditor: EditorViewController? { workspace?.windows["readme.md"]?.editor }
-    private static var blocksEditor: EditorViewController? { workspace?.windows["blocks.md"]?.editor }
-    private static var imagesEditor: EditorViewController? { workspace?.windows["images.md"]?.editor }
-    private static var linksEditor: EditorViewController? { workspace?.windows["links.md"]?.editor }
-    private static var readmeWindow: NoteWindowController? { workspace?.windows["readme.md"] }
-    private static var legacyWindow: NoteWindowController? { workspace?.windows["legacy.md"] }
-    private static var setupWindow: NoteWindowController? { workspace?.windows["guides/setup.md"] }
-    private static var setupEditor: EditorViewController? { workspace?.windows["guides/setup.md"]?.editor }
+    // MARK: - Actions
 
-    /// The link under the middle of the first occurrence of `text`, in the editor's applied rendering.
-    private static func linkHit(_ editor: EditorViewController, text: String) -> LinkHit? {
-        guard let point = point(editor.textView, of: text) else { return nil }
-        return editor.link(at: point)
+    private static func type(_ text: String, in controller: NoteWindowController) {
+        let textView = controller.editor.textView
+        textView.insertText(text, replacementRange: textView.selectedRange())
+    }
+
+    /// Puts the caret `offset` characters into the first occurrence of `text`.
+    private static func caret(in controller: NoteWindowController, after text: String, offset: Int) {
+        let textView = controller.editor.textView
+        let range = (textView.string as NSString).range(of: text)
+        guard range.location != NSNotFound else { return print("snapshot: no \"\(text)\" in the note") }
+        textView.setSelectedRange(NSRange(location: range.location + offset, length: 0))
+    }
+
+    /// Scrolls the note so the line holding `text` is the first on the page, with the caret at the end of the note
+    /// or two characters into `caret`.
+    private static func show(_ controller: NoteWindowController, from text: String, caret: String?) async {
+        let string = controller.editor.textView.string as NSString
+        let line = string.range(of: text)
+        guard line.location != NSNotFound else { return print("snapshot: no \"\(text)\" in the note") }
+        let target = caret.map { string.range(of: $0) }
+        let selection = target.map { $0.location == NSNotFound ? string.length : $0.location + 2 } ?? string.length
+        controller.editor.scroll(to: .location(NoteLocation(
+            path: controller.session.path, selection: selection, scrollOffset: line.location)))
+        await settle(controller.editor)
+        try? await Task.sleep(for: .milliseconds(300))
+    }
+
+    private static func caretAtEnd(_ editor: EditorViewController) {
+        let end = (editor.textView.string as NSString).length
+        editor.textView.setSelectedRange(NSRange(location: end, length: 0))
+    }
+
+    /// Shows the explanation of the link under `text`, as a pointer resting on it would.
+    private static func hover(_ editor: EditorViewController, text: String) {
+        guard let point = point(editor.textView, of: text), let hit = editor.link(at: point) else {
+            return print("snapshot: no link under \"\(text)\"")
+        }
+        editor.showHoverLabel(for: hit)
+    }
+
+    /// Clicks the link under `text` and waits for the note it opens in the same window.
+    private static func follow(_ controller: NoteWindowController, link text: String) async {
+        let from = controller.session.path
+        clickLink(controller.editor, text: text)
+        await waitUntil { controller.session.path != from }
+        await settle(controller.editor)
+        print("snapshot: followed \"\(text)\" from \(from) to \(controller.session.path)")
+    }
+
+    private static func openPanels(_ controller: NoteWindowController, sides: [PanelSide] = [.left, .right]) {
+        for side in sides { controller.togglePanel(side) }
+    }
+
+    /// Pins `sides` and opens them beside the page.
+    private static func pinPanels(_ controller: NoteWindowController, sides: [PanelSide] = [.left, .right]) async {
+        openPanels(controller, sides: sides)
+        for side in sides { controller.panels.model.onTogglePin?(side) }
+        await settle(controller.editor)
+        try? await Task.sleep(for: .milliseconds(300))
+    }
+
+    /// Pins both panels and closes them, so the next open places them as pinned panels.
+    private static func pinPanelsClosed(_ controller: NoteWindowController) async {
+        await pinPanels(controller)
+        openPanels(controller)
+        try? await Task.sleep(for: .milliseconds(400))
+    }
+
+    private static func showQuickOpen(_ controller: NoteWindowController, query: String) {
+        controller.showQuickOpen()
+        controller.quickOpen.setQuery(query)
+    }
+
+    /// Types into the note, then has another program replace its file.
+    private static func changeWhileEdited(_ controller: NoteWindowController) async {
+        type("Typed before the change.", in: controller)
+        write("# Garden diary\n\nWritten by another editor.\n", to: "readme.md")
+        await waitUntil { controller.session.diskNotice != nil }
+        await settle(controller.editor)
+    }
+
+    private static func remove(_ path: String, from controller: NoteWindowController) async {
+        guard let root = workspace?.root else { return }
+        do { try FileManager.default.removeItem(at: root.appendingPathComponent(path)) } catch {
+            print("snapshot: \(error)")
+        }
+        await waitUntil { controller.session.diskNotice != nil }
+        print("snapshot: removed \(path): notice \(controller.session.diskNotice?.text ?? "none")")
+    }
+
+    /// Writes `text` to `path` in the open folder, as another program would.
+    private static func write(_ text: String, to path: String) {
+        do { try workspace?.files?.write(Data(text.utf8), to: path) } catch { print("snapshot: \(error)") }
+    }
+
+    private static func read(_ path: String) -> String? {
+        (try? workspace?.files?.read(path)).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// Changes the look through the settings and waits until every note window shows it.
+    private static func look(
+        theme: ThemeName? = nil, appearance: Appearance? = nil, scale: Double? = nil
+    ) async {
+        guard let preferences = workspace?.preferences else { return }
+        if let theme { preferences.theme = theme }
+        if let appearance { preferences.appearance = appearance }
+        if let scale { preferences.textScale = scale }
+        await restyled()
     }
 
     /// The middle of the first occurrence of `text`, in the text view's coordinates.
@@ -561,17 +609,7 @@ enum SnapshotMode {
         }
     }
 
-    private static func caretAtEnd(_ editor: EditorViewController) {
-        let end = (editor.textView.string as NSString).length
-        editor.textView.setSelectedRange(NSRange(location: end, length: 0))
-    }
-
-    /// The default theme in `variant`, at normal size and contrast.
-    private static func themed(_ variant: Variant) -> ThemeAttributes {
-        ThemeAttributes(
-            theme: .builtIn(workspace?.preferences.theme ?? .typewriter), variant: variant, scale: 1,
-            increasedContrast: false)
-    }
+    // MARK: - Waiting
 
     /// Posts an application event and waits for the run loop to handle it, as between two user actions.
     private static func passEvent() async {
@@ -598,36 +636,25 @@ enum SnapshotMode {
         }
     }
 
-    private static var appDelegate: AppDelegate? { NSApp.delegate as? AppDelegate }
-
     /// Waits until every note window shows the settings' look, and says whether it does.
     private static func restyled() async {
         guard let workspace else { return }
+        // The workspace hears of a settings change on the next turn of the main actor.
         try? await Task.sleep(for: .milliseconds(100))
         for controller in workspace.windows.values { await settle(controller.editor) }
         let wanted = ThemeAttributes.current(workspace.preferences)
         let windows = workspace.windows.values
         let matching = windows.filter { $0.editor.applier.theme.looksLike(wanted) }.count
         let colours = windows.filter { $0.navigation.tint == wanted.muted }.count
-        print("snapshot: look \(wanted.theme.name.rawValue) \(wanted.variant.rawValue) \(wanted.scale): \(matching) of \(windows.count) windows restyled, \(colours) arrows tinted")
+        if matching != windows.count || colours != windows.count {
+            print("snapshot: look \(wanted.theme.name.rawValue) \(wanted.variant.rawValue) \(wanted.scale): \(matching) of \(windows.count) windows restyled, \(colours) arrows tinted")
+        }
     }
 
-    private static var workspace: Workspace? { (NSApp.delegate as? AppDelegate)?.workspace }
+    // MARK: - Running
 
-    /// Writes a folder with `make` under the output folder, opens it and waits for its index.
-    private static func open(_ make: (URL) throws -> URL) async {
-        guard let output, let workspace else { return }
-        do {
-            workspace.open(folder: try make(output))
-        } catch {
-            print("snapshot: cannot write the fixture: \(error.localizedDescription)")
-            return
-        }
-        for _ in 0..<100 where workspace.index == nil || workspace.isIndexing {
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        print("snapshot: indexed \(workspace.index?.notes.count ?? 0) notes, showing \(workspace.preferences.lastNotePath ?? "none")")
-    }
+    private static var appDelegate: AppDelegate? { NSApp.delegate as? AppDelegate }
+    private static var workspace: Workspace? { appDelegate?.workspace }
 
     /// The folder named by `ANCLA_SNAPSHOT`; an empty value counts as unset.
     static var directory: String? {
@@ -637,51 +664,168 @@ enum SnapshotMode {
 
     static var isActive: Bool { directory != nil }
 
+    /// Where the images go.
     private static var output: URL?
+
+    /// The words of `ANCLA_SNAPSHOT_ONLY`; every step runs when it is unset.
+    private static var only: [String] {
+        let value = ProcessInfo.processInfo.environment["ANCLA_SNAPSHOT_ONLY"] ?? ""
+        return value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    /// `directory` when it can be written; inside the sandbox, which cannot write there, the app's temporary
+    /// folder.
+    private static func outputDirectory(_ dir: String) -> URL? {
+        let manager = FileManager.default
+        let wanted = URL(fileURLWithPath: dir, isDirectory: true)
+        if (try? manager.createDirectory(at: wanted, withIntermediateDirectories: true)) != nil,
+           manager.isWritableFile(atPath: wanted.path)
+        {
+            return wanted
+        }
+        guard ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil else { return nil }
+        let fallback = manager.temporaryDirectory.appendingPathComponent("ancla-snap", isDirectory: true)
+        guard (try? manager.createDirectory(at: fallback, withIntermediateDirectories: true)) != nil else { return nil }
+        print("snapshot: \(wanted.path) cannot be written from the sandbox; writing to \(fallback.path)")
+        return fallback
+    }
 
     static func runIfRequested() {
         guard let dir = directory else { return }
-        let url = URL(fileURLWithPath: dir, isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        } catch {
-            print("snapshot: cannot create \(url.path): \(error.localizedDescription)")
+        guard let url = outputDirectory(dir) else {
+            print("snapshot: cannot write to \(dir)")
             NSApp.terminate(nil)
             return
         }
         output = url
+        let fixtures = url.appendingPathComponent("fixtures", isDirectory: true)
         Task { @MainActor in
+            let started = ContinuousClock.now
+            let only = only
             var number = 0
             for step in steps {
-                await step.setup()
-                guard step.snaps else { continue }
-                number += 1
-                try? await Task.sleep(for: .milliseconds(800))
-                snap(String(format: "%02d-%@", number, step.name), window: step.window?())
+                if step.snaps { number += 1 }
+                guard only.isEmpty || only.contains(where: { step.name.contains($0) }) else { continue }
+                let name = step.snaps ? String(format: "%02d-%@", number, step.name) : step.name
+                await reset()
+                let controller = await prepare(step, in: fixtures.appendingPathComponent(name, isDirectory: true))
+                if case .notes(let path) = step.folder, controller == nil {
+                    print("snapshot \(name): \(path) did not open")
+                    continue
+                }
+                await step.setup(controller)
+                if step.snaps {
+                    let window = step.window?(controller)
+                    if let window { place(window) }
+                    try? await Task.sleep(for: .milliseconds(600))
+                    snap(name, window: window)
+                }
+                await step.cleanup(controller)
             }
+            await reset()
+            try? FileManager.default.removeItem(at: fixtures)
+            print("snapshot: windows on a screen of scale \(denseScreen?.backingScaleFactor ?? 1)")
+            print("snapshot: done in \(ContinuousClock.now - started)")
             NSApp.terminate(nil)
         }
     }
 
-    /// Writes a PNG of `window` (the key window, or the first visible one, when nil), title bar included.
+    /// Closes every window and puts the look back to Typewriter by day, at normal size, with no pinned panels.
+    private static func reset() async {
+        guard let workspace else { return }
+        appDelegate?.settings?.close()
+        for controller in workspace.windows.values {
+            controller.quickOpen.close(restoringFocus: false)
+            controller.editor.hideHoverLabel()
+            controller.panels.maximumWindowWidth = nil
+        }
+        _ = workspace.closeAllNotes()
+        workspace.welcomeWindow?.orderOut(nil)
+        let preferences = workspace.preferences
+        preferences.leftPanelPinned = false
+        preferences.rightPanelPinned = false
+        await look(theme: .typewriter, appearance: .day, scale: TextScale.standard)
+    }
+
+    /// Opens what `step` starts from, writing its folder under `directory`. Returns the note's window, alone on
+    /// screen, its text styled and the caret at the end, where no markup shows.
+    private static func prepare(_ step: Step, in directory: URL) async -> NoteWindowController? {
+        guard let workspace else { return nil }
+        switch step.folder {
+        case .none:
+            return nil
+        case .empty:
+            await open { try SnapshotFixtures.makeEmptyFolder(in: directory) }
+            return nil
+        case .notes(let path):
+            await open { try SnapshotFixtures.makeFolder(in: directory) }
+            if workspace.windows[path] == nil {
+                for controller in Array(workspace.windows.values) { controller.window?.close() }
+                workspace.openNote(path: path)
+            }
+            guard let controller = workspace.windows[path] else { return nil }
+            if let window = controller.window { place(window) }
+            await settle(controller.editor)
+            caretAtEnd(controller.editor)
+            await settle(controller.editor)
+            // Lets the restyled lines be laid out before steps read their positions.
+            try? await Task.sleep(for: .milliseconds(300))
+            return controller
+        }
+    }
+
+    /// A screen of twice the density, when one is attached: there every layer, the hosted views' included, draws
+    /// at the resolution the images are written at.
+    private static var denseScreen: NSScreen? {
+        NSScreen.screens.first { $0.backingScaleFactor >= 2 }
+    }
+
+    /// Centres `window` on `denseScreen`, keeping its size.
+    private static func place(_ window: NSWindow) {
+        guard let screen = denseScreen, window.screen != screen else { return }
+        let area = screen.visibleFrame
+        let size = window.frame.size
+        window.setFrameOrigin(NSPoint(x: (area.midX - size.width / 2).rounded(), y: (area.midY - size.height / 2).rounded()))
+    }
+
+    /// Writes a folder with `make`, opens it and waits for its index.
+    private static func open(_ make: () throws -> URL) async {
+        guard let workspace else { return }
+        do {
+            workspace.open(folder: try make())
+        } catch {
+            print("snapshot: cannot write the fixture: \(error.localizedDescription)")
+            return
+        }
+        for _ in 0..<100 where workspace.index == nil || workspace.isIndexing {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// Writes a PNG of `window` (the key window, or the first visible one, when nil), title bar included, at twice
+    /// its size in points whatever the screen, so weights and contrast read as on a high-density display.
     static func snap(_ name: String, window chosen: NSWindow?) {
         guard let output else { return }
         guard
             let window = chosen ?? NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
             let view = window.contentView?.superview ?? window.contentView,
-            let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+            let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2), pixelsHigh: Int(view.bounds.height * 2),
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0)?.retagging(with: .sRGB)
         else {
             print("snapshot \(name): no window")
             return
         }
-        // cacheDisplay leaves glass materials transparent; enough to check layout and drawing.
+        rep.size = view.bounds.size
+        // In sRGB, so the theme's colours keep their values. cacheDisplay leaves glass materials transparent;
+        // enough to check layout and drawing.
         view.cacheDisplay(in: view.bounds, to: rep)
         let file = output.appendingPathComponent("\(name).png")
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            return print("snapshot \(name): no PNG")
+        }
         do {
-            guard let png = rep.representation(using: .png, properties: [:]) else {
-                print("snapshot \(name): no PNG")
-                return
-            }
             try png.write(to: file)
             print("snapshot: \(file.path)")
         } catch {
