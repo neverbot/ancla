@@ -260,6 +260,46 @@ import Testing
         #expect(mathText == ["$x$"])
     }
 
+    @Test func escapesInsideDestinationsAndTitlesAreHidden() {
+        let (plan, text) = plan("[a](x\\_y.md \"t\\\"\") ![b](p\\_q.png)\n")
+        let escapes = plan.markers.filter { $0.kind == .escape }.count
+        let markers = strings(plan.markers.map(\.range), in: text)
+        #expect(escapes == 0)
+        #expect(markers == ["[", "](x\\_y.md \"t\\\"\")", "![", "](p\\_q.png)"])
+    }
+
+    @Test func emptyLinkTextKeepsItsMarkupDimmed() {
+        let (plan, text) = plan("[](a.md) and ![](x.svg)\n")
+        let markers = plan.markers.filter { $0.kind == .link || $0.kind == .image }
+        let shown = strings(markers.map(\.range), in: text)
+        let visibility = Set(markers.map(\.offCaret))
+        #expect(shown == ["[](a.md)", "![](x.svg)"])
+        #expect(visibility == [.dimmed])
+    }
+
+    @Test func manyImagesOnOneLineAreNotAlone() {
+        let line = String(repeating: "![a](b.png) ", count: 3_000) + "\n"
+        let text = SourceText(line)
+        let tree = MarkdownParser().parse(text)
+        let document = MarkdownDocument(text: text, tree: tree)
+        let expected = document.links.filter { $0.kind == .image }.count
+        let started = ContinuousClock.now
+        let plan = StylePlanner(hidesHeadingMarkers: true).plan(document, tree: tree)
+        let elapsed = ContinuousClock.now - started
+        let count = plan.images.count
+        let alone = plan.images.filter(\.isAlone).count
+        #expect(expected > 1_000)
+        #expect(count == expected)
+        #expect(alone == 0)
+        #expect(elapsed < .milliseconds(500))
+    }
+
+    @Test func anIndentedImageIsAlone() {
+        let (plan, _) = plan("text\n  ![a](b.png)  \nmore\n")
+        let alone = plan.images.map(\.isAlone)
+        #expect(alone == [true])
+    }
+
     @Test func rangesAreUTF16() {
         let (plan, _) = plan("é😀 *b*\n")
         let locations = plan.markers.map(\.range.location)

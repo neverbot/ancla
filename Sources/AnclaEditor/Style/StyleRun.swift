@@ -43,7 +43,8 @@ public struct StyleRun: Equatable, Sendable {
         case link(Int)
         /// Index into `StylePlan.images`; the range is the whole image.
         case image(Int)
-        /// A list item's first line; `prefix` runs from the line start to the start of its content.
+        /// A list item's first line; `prefix` runs from the line start to the start of its content. Inside a quote
+        /// the prefix includes the quote marker, so its width is not the item's hanging indent.
         case listItem(prefix: UTF16Range)
         /// The text of a task item.
         case task(done: Bool)

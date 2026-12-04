@@ -115,7 +115,8 @@ private struct PlanBuilder {
         case "latex_block":
             run(.math, node.range)
             return false
-        case "link_reference_definition":
+        case "link_reference_definition", "link_destination", "link_title", "link_label":
+            // Their escapes are part of a destination or label that hides as a whole.
             return false
         default:
             break
@@ -311,22 +312,29 @@ private struct PlanBuilder {
 
     // MARK: Inline
 
+    /// Markup around an empty text stays dimmed: hidden, the element would leave nothing to see or click.
     private mutating func addLink(_ link: Link, node: ByteRange, text label: ByteRange, kind: Marker.Kind) {
         links.append((link, node, label))
-        marker(kind, ByteRange(node.start, label.start), owner: node, .hidden)
-        marker(kind, ByteRange(label.end, node.end), owner: node, .hidden)
+        let visibility: Visibility = label.count == 0 ? .dimmed : .hidden
+        marker(kind, ByteRange(node.start, label.start), owner: node, visibility)
+        marker(kind, ByteRange(label.end, node.end), owner: node, visibility)
     }
 
     private mutating func image(_ link: Link, _ node: SyntaxNode) {
         let range = node.range
         let alt = node.first("image_description")?.range ?? ByteRange(range.start + 2, range.start + 2)
-        let before = bytes[lineStart(of: range.start)..<range.start]
-        let after = bytes[range.end..<contentEnd(ofLineAt: range.end)]
-        let isAlone = before.allSatisfy(isBlank) && after.allSatisfy(isBlank)
+        // Scans stop at the first byte that is not blank, so many images on one line stay linear.
+        var before = range.start
+        while before > 0, isBlank(bytes[before - 1]) { before -= 1 }
+        var after = range.end
+        while after < bytes.count, isBlank(bytes[after]) { after += 1 }
+        let isAlone = (before == 0 || isLineBreak(bytes[before - 1]))
+            && (after == bytes.count || isLineBreak(bytes[after]))
         run(.image(images.count), range)
         images.append(PlannedImage(link: link, range: utf16(range), altRange: utf16(alt), isAlone: isAlone))
-        marker(.image, ByteRange(range.start, alt.start), owner: range, .hidden)
-        marker(.image, ByteRange(alt.end, range.end), owner: range, .hidden)
+        let visibility: Visibility = alt.count == 0 ? .dimmed : .hidden
+        marker(.image, ByteRange(range.start, alt.start), owner: range, visibility)
+        marker(.image, ByteRange(alt.end, range.end), owner: range, visibility)
     }
 
     /// Wiki links show their alias (after the last `|`) or, without one, their target.
