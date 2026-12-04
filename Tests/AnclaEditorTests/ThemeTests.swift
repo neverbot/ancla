@@ -94,7 +94,8 @@ import Testing
     @Test func knownContrast() {
         let ratio = RGB.contrast(RGB(hex: 0x000000), RGB(hex: 0xffffff))
         let swapped = RGB.contrast(RGB(hex: 0xffffff), RGB(hex: 0x000000))
-        #expect(abs(ratio - 21) < 0.01)
+        let error = abs(ratio - 21)
+        #expect(error < 0.01)
         #expect(ratio == swapped)
     }
 
