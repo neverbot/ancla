@@ -25,6 +25,24 @@ final class NoteSession {
         var hidesText: Bool { self != .notUTF8 }
     }
 
+    /// What happened to the file on disk outside the editor, shown in a bar under the title bar.
+    enum DiskNotice: Equatable {
+        /// The file changed while the note had unsaved edits; it now holds these bytes.
+        case changedOnDisk(Data)
+        /// The file is gone; the text stays and saving writes it again.
+        case removed
+        /// The folder was moved or removed; the note is read-only.
+        case folderUnavailable
+
+        var text: String {
+            switch self {
+            case .changedOnDisk: String(localized: "This note changed on disk.")
+            case .removed: String(localized: "This note is no longer in the folder.")
+            case .folderUnavailable: String(localized: "The folder is no longer available.")
+            }
+        }
+    }
+
     /// Changes when the window follows a link to another note.
     private(set) var path: String
     /// The places this window left, for Back and Forward.
@@ -33,6 +51,14 @@ final class NoteSession {
     let files: RepositoryFiles
     private(set) var file: NoteFile?
     var notice: Notice?
+    var diskNotice: DiskNotice? {
+        didSet {
+            if diskNotice != oldValue { onDiskNoticeChange?() }
+        }
+    }
+
+    /// Called when `diskNotice` changes.
+    @ObservationIgnored var onDiskNoticeChange: (() -> Void)?
 
     var isEdited = false {
         didSet {
@@ -46,7 +72,9 @@ final class NoteSession {
     var lineEnding: LineEnding { file?.lineEnding ?? .lf }
     /// The text of the file as last read or written.
     var text: String { file?.text ?? "" }
-    var isReadOnly: Bool { notice != nil }
+    var isReadOnly: Bool { notice != nil || diskNotice == .folderUnavailable }
+    /// The bytes last read or written, or last seen on disk; nil when the file could not be read.
+    var onDisk: Data? { file?.onDisk }
 
     init(path: String, files: RepositoryFiles) {
         self.path = path
@@ -61,26 +89,51 @@ final class NoteSession {
 
     func load() {
         do {
-            let loaded = try NoteFile.load(path, from: files)
-            file = loaded
-            switch loaded.problem {
-            case .tooLarge: notice = .tooLarge
-            case .notUTF8: notice = .notUTF8
-            case nil: notice = nil
-            }
+            adopt(try NoteFile.load(path, from: files))
         } catch {
             file = nil
             notice = .unreadable(Self.describe(error))
+            isEdited = false
+            diskNotice = nil
         }
-        isEdited = false
     }
 
-    /// Writes `text` when it differs from the file on disk. Returns true when the file was written.
+    /// Shows `bytes`, found on disk, as the note's file: the text the editor shows becomes theirs.
+    func adopt(_ bytes: Data) {
+        adopt(NoteFile(onDisk: bytes))
+    }
+
+    private func adopt(_ loaded: NoteFile) {
+        file = loaded
+        switch loaded.problem {
+        case .tooLarge: notice = .tooLarge
+        case .notUTF8: notice = .notUTF8
+        case nil: notice = nil
+        }
+        isEdited = false
+        diskNotice = nil
+    }
+
+    /// The file is gone or holds other bytes than the ones last seen; the unsaved text stays.
+    func fileChanged(to bytes: Data?) {
+        file?.fileChanged(to: bytes)
+    }
+
+    /// Dismisses the notice about a change on disk. The next save replaces the file with the text.
+    func keepText() {
+        if case .changedOnDisk(let bytes) = diskNotice { file?.fileChanged(to: bytes) }
+        diskNotice = nil
+    }
+
+    /// Writes `text` when it differs from the file on disk, or when the file was removed or changed on disk since it
+    /// was read. Returns true when the file was written.
     func save(text: String) throws -> Bool {
         guard !isReadOnly, var file else { return false }
+        if case .changedOnDisk(let bytes) = diskNotice { file.fileChanged(to: bytes) }
         let written = try file.save(text: text, to: path, in: files)
         self.file = file
         isEdited = false
+        diskNotice = nil
         return written != nil
     }
 

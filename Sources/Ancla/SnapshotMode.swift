@@ -271,6 +271,105 @@ enum SnapshotMode {
             let after = controller.editor.currentLocation().scrollOffset
             print("snapshot: first visible character before the column changed \(before), after \(after)")
         },
+        Step(name: "watch-reloaded", window: { readmeWindow?.window }) {
+            guard let controller = readmeWindow, let files = workspace?.files else { return }
+            controller.window?.setContentSize(NSSize(width: 900, height: 600))
+            controller.save()
+            try? await Task.sleep(for: .milliseconds(800))
+            let text = controller.editor.textView.string + "\nAdded from outside.\n"
+            do { try files.write(Data(text.utf8), to: "readme.md") } catch { print("snapshot: \(error)") }
+            await waitUntil { controller.editor.textView.string == text }
+            await settle(controller.editor)
+            let shown = controller.editor.textView.string == text
+            let edited = controller.session.isEdited
+            print("snapshot: unedited note reloaded \(shown), edited \(edited), notice \(controller.session.diskNotice == nil ? "none" : "shown")")
+        },
+        Step(name: "notice-changed-on-disk", window: { readmeWindow?.window }) {
+            guard let controller = readmeWindow, let files = workspace?.files else { return }
+            let end = NSRange(location: (controller.editor.textView.string as NSString).length, length: 0)
+            controller.editor.textView.insertText("Typed before the change.", replacementRange: end)
+            do {
+                try files.write(Data("# Garden diary\n\nWritten by another editor.\n".utf8), to: "readme.md")
+            } catch { print("snapshot: \(error)") }
+            await waitUntil { controller.session.diskNotice != nil }
+            await settle(controller.editor)
+            print("snapshot: notice \(controller.session.diskNotice?.text ?? "none") with \(controller.editor.noticeBar.actionTitles)")
+        },
+        Step(name: "notice-used-file-on-disk", window: { readmeWindow?.window }) {
+            guard let controller = readmeWindow else { return }
+            // Typing and the click are separate events in use; an event lets the typing's undo group close.
+            await passEvent()
+            controller.editor.noticeBar.press(String(localized: "Use the File on Disk"))
+            await settle(controller.editor)
+            let text = controller.editor.textView.string
+            let edited = controller.session.isEdited
+            let action = controller.editor.textView.undoManager?.undoActionName ?? ""
+            print("snapshot: after using the file: \(text.debugDescription), edited \(edited), undo \"\(action)\"")
+        },
+        Step(name: "notice-undone", window: { readmeWindow?.window }) {
+            guard let controller = readmeWindow else { return }
+            controller.editor.textView.undoManager?.undo()
+            await settle(controller.editor)
+            let typed = controller.editor.textView.string.contains("Typed before the change.")
+            let edited = controller.session.isEdited
+            print("snapshot: undo brought the typed text back \(typed), edited \(edited)")
+        },
+        Step(name: "own-save", snaps: false) {
+            guard let controller = readmeWindow else { return }
+            controller.save()
+            try? await Task.sleep(for: .milliseconds(1200))
+            let edited = controller.session.isEdited
+            print("snapshot: after saving: notice \(controller.session.diskNotice?.text ?? "none"), edited \(edited)")
+        },
+        Step(name: "notice-kept-my-text", window: { readmeWindow?.window }) {
+            guard let controller = readmeWindow, let files = workspace?.files else { return }
+            let end = NSRange(location: (controller.editor.textView.string as NSString).length, length: 0)
+            controller.editor.textView.insertText(" Mine.", replacementRange: end)
+            let mine = controller.editor.textView.string
+            do { try files.write(Data("Theirs.\n".utf8), to: "readme.md") } catch { print("snapshot: \(error)") }
+            await waitUntil { controller.session.diskNotice != nil }
+            controller.editor.noticeBar.press(String(localized: "Keep My Text"))
+            controller.save()
+            let onDisk = (try? files.read("readme.md")).map { String(decoding: $0, as: UTF8.self) }
+            print("snapshot: kept my text and saved: file holds it \(onDisk == mine), notice \(controller.session.diskNotice?.text ?? "none")")
+        },
+        Step(name: "notice-removed", window: { readmeWindow?.window }) {
+            guard let controller = readmeWindow, let root = workspace?.root else { return }
+            do { try FileManager.default.removeItem(at: root.appendingPathComponent("readme.md")) } catch {
+                print("snapshot: \(error)")
+            }
+            await waitUntil { controller.session.diskNotice != nil }
+            print("snapshot: notice \(controller.session.diskNotice?.text ?? "none")")
+        },
+        Step(name: "notice-removed-night", window: { readmeWindow?.window }) {
+            guard let controller = readmeWindow else { return }
+            controller.editor.setTheme(themed(.night))
+            await settle(controller.editor)
+        },
+        Step(name: "removed-note-saved", snaps: false) {
+            guard let controller = readmeWindow, let files = workspace?.files else { return }
+            controller.save()
+            let back = (try? files.read("readme.md")) != nil
+            print("snapshot: saving wrote the removed note again \(back)")
+        },
+        Step(name: "notice-folder-unavailable", window: { readmeWindow?.window }) {
+            guard let controller = readmeWindow, let root = workspace?.root else { return }
+            controller.editor.setTheme(themed(.day))
+            await settle(controller.editor)
+            let moved = root.deletingLastPathComponent().appendingPathComponent("fixture-moved")
+            do { try FileManager.default.moveItem(at: root, to: moved) } catch { print("snapshot: \(error)") }
+            await waitUntil { controller.session.diskNotice != nil }
+            let editable = controller.editor.textView.isEditable
+            print("snapshot: folder moved: notice \(controller.session.diskNotice?.text ?? "none"), editable \(editable)")
+        },
+        Step(name: "folder-back", snaps: false) {
+            guard let controller = readmeWindow, let root = workspace?.root else { return }
+            let moved = root.deletingLastPathComponent().appendingPathComponent("fixture-moved")
+            do { try FileManager.default.moveItem(at: moved, to: root) } catch { print("snapshot: \(error)") }
+            await waitUntil { controller.session.diskNotice == nil }
+            let editable = controller.editor.textView.isEditable
+            print("snapshot: folder back: notice \(controller.session.diskNotice?.text ?? "none"), editable \(editable)")
+        },
         Step(name: "perf", snaps: false) {
             guard PerfProbe.isRequested, let output, let workspace else { return }
             // The table runs twice: typing that widens a column every key, and typing in a cell that stays
@@ -357,6 +456,24 @@ enum SnapshotMode {
         ThemeAttributes(
             theme: .builtIn(workspace?.preferences.theme ?? .typewriter), variant: variant, scale: 1,
             increasedContrast: false)
+    }
+
+    /// Posts an application event and waits for the run loop to handle it, as between two user actions.
+    private static func passEvent() async {
+        if let event = NSEvent.otherEvent(
+            with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+            context: nil, subtype: 0, data1: 0, data2: 0)
+        {
+            NSApp.postEvent(event, atStart: false)
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+    }
+
+    /// Waits up to three seconds for `condition`, long enough for a batch of file events.
+    private static func waitUntil(_ condition: @MainActor () -> Bool) async {
+        for _ in 0..<60 where !condition() {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     /// Waits until the editor's text has its rendering applied.

@@ -36,6 +36,10 @@ final class Workspace {
     /// The folder was just opened: the first index built for it chooses the note to show.
     @ObservationIgnored private var choosesNoteAfterBuild = false
     @ObservationIgnored private var welcome: (controller: WelcomeViewController, window: NSWindow)?
+    /// Reports changes made to the open folder, by the app or anyone else.
+    @ObservationIgnored private var watcher: FolderWatcher?
+    /// The folder was moved or removed while open.
+    @ObservationIgnored private(set) var isFolderUnavailable = false
 
     init(preferences: Preferences) {
         self.preferences = preferences
@@ -72,6 +76,9 @@ final class Workspace {
     }
 
     private func activate(_ folder: URL) {
+        watcher?.stop()
+        watcher = nil
+        isFolderUnavailable = false
         if let accessedFolder {
             accessedFolder.stopAccessingSecurityScopedResource()
             self.accessedFolder = nil
@@ -86,6 +93,45 @@ final class Workspace {
         buildTask?.cancel()
         choosesNoteAfterBuild = true
         rebuildIndex()
+        // Started while the security-scoped access is active, which the sandbox requires.
+        watcher = FolderWatcher(root: folder) { [weak self] batch in self?.filesChanged(batch) }
+    }
+
+    // MARK: - Changes on disk
+
+    /// Files of the open folder changed on disk. Open notes whose file (or a folder on its way) changed are compared
+    /// with it; the index is rebuilt unless every change was a note's own save.
+    func filesChanged(_ batch: FolderWatcher.Batch) {
+        guard let root else { return }
+        var checkAll = batch.mustScanAll
+        if batch.rootChanged {
+            let exists = FileManager.default.fileExists(atPath: root.path)
+            if !exists {
+                guard !isFolderUnavailable else { return }
+                isFolderUnavailable = true
+                for controller in windows.values { controller.folderBecameUnavailable() }
+                return
+            }
+            if isFolderUnavailable {
+                isFolderUnavailable = false
+                for controller in windows.values { controller.folderBecameAvailable() }
+            }
+            checkAll = true
+        }
+        guard !isFolderUnavailable else { return }
+        var onlyOwnSaves = !checkAll
+        var unmatched = batch.paths
+        for controller in Array(windows.values) {
+            let path = controller.session.path
+            let affected = batch.paths.filter { $0 == path || path.hasPrefix($0 + "/") }
+            guard checkAll || !affected.isEmpty else { continue }
+            unmatched.subtract(affected)
+            let unchanged = controller.fileChangedOnDisk()
+            if !unchanged || affected.contains(where: { $0 != path }) { onlyOwnSaves = false }
+        }
+        if !unmatched.isEmpty { onlyOwnSaves = false }
+        // A save already asked for a rebuild; its own event needs none.
+        if !onlyOwnSaves { rebuildIndex() }
     }
 
     func presentOpenPanel() {

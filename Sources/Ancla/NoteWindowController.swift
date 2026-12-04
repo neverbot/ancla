@@ -1,11 +1,13 @@
 import AnclaCore
 import AnclaEditor
 import AppKit
+import os
 
 /// One window per note. Closing it saves unsaved edits; when the save fails the window stays open.
 @MainActor
 final class NoteWindowController: NSWindowController, NSWindowDelegate {
     private static let autosaveName = "Note"
+    private static let log = Logger(subsystem: "com.neverbot.ancla", category: "watch")
 
     let session: NoteSession
     let editor: EditorViewController
@@ -113,9 +115,90 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// Saves only when the note has unsaved edits.
+    /// Saves only when the note has unsaved edits. While the folder is unavailable nothing can be saved: the user
+    /// is asked whether to let the edits go.
     func saveIfEdited() -> Bool {
-        session.isEdited ? save() : true
+        guard session.isEdited else { return true }
+        if session.diskNotice == .folderUnavailable { return confirmDiscardingEdits() }
+        return save()
+    }
+
+    /// Asks, in a modal alert over the window, whether the unsaved edits may be lost. True when the user agrees.
+    private func confirmDiscardingEdits() -> Bool {
+        if SnapshotMode.isActive { return true }
+        window?.makeKeyAndOrderFront(nil)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "The edits to this note cannot be saved.")
+        alert.informativeText = String(
+            localized: "The folder is no longer available. Copy the text you want to keep before closing the note.")
+        alert.addButton(withTitle: String(localized: "Keep the Note Open"))
+        alert.addButton(withTitle: String(localized: "Close Without Saving"))
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    // MARK: - Changes on disk
+
+    /// The note's file, or a folder on its way, changed on disk. Reads it again and reloads the note when it has no
+    /// unsaved edits; otherwise keeps the text and says what happened. Returns true when the bytes on disk are the
+    /// ones last read or written (the app's own save, or a change that was undone).
+    @discardableResult
+    func fileChangedOnDisk() -> Bool {
+        guard session.diskNotice != .folderUnavailable else { return false }
+        let path = session.path
+        let disk: Data?
+        do {
+            disk = try session.files.read(path)
+        } catch RepositoryFileError.tooLarge {
+            if !session.isEdited { reload() }
+            return false
+        } catch RepositoryFileError.notARegularFile {
+            disk = nil
+        } catch RepositoryFileError.system(let code) where code == ENOENT || code == ENOTDIR {
+            disk = nil
+        } catch {
+            Self.log.error("The changed note could not be read: \(NoteSession.describe(error), privacy: .public)")
+            return false
+        }
+        guard let known = session.onDisk else {
+            // The note could not be read before; show it now that it can.
+            if disk != nil, !session.isEdited { reload() }
+            return false
+        }
+        switch ExternalChange.classify(disk: disk, known: known, hasUnsavedEdits: session.isEdited) {
+        case .none:
+            session.fileChanged(to: disk)
+            if session.diskNotice != nil { session.diskNotice = nil }
+            return true
+        case .reload:
+            reload()
+        case .changedWhileEditing(let bytes):
+            session.diskNotice = .changedOnDisk(bytes)
+        case .removed:
+            session.fileChanged(to: nil)
+            session.diskNotice = .removed
+        }
+        return false
+    }
+
+    /// Reads the note again and shows it where the page was.
+    private func reload() {
+        let previous = session.notice
+        session.load()
+        editor.reloadKeepingPlace(previousNotice: previous)
+    }
+
+    /// The folder was moved or removed: the note stays open, read-only, so its text can still be copied.
+    func folderBecameUnavailable() {
+        if editor.textView.hasMarkedText() { editor.textView.unmarkText() }
+        session.diskNotice = .folderUnavailable
+    }
+
+    /// The folder is back where it was: the note can be edited again and is compared with its file.
+    func folderBecameAvailable() {
+        guard session.diskNotice == .folderUnavailable else { return }
+        session.diskNotice = nil
+        fileChangedOnDisk()
     }
 
     private func showSaveError(_ error: any Error) {

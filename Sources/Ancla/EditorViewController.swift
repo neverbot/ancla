@@ -17,6 +17,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     let indicator = SaveIndicatorView()
     private let scrollView = NSScrollView()
     private let noticeLabel = NSTextField(wrappingLabelWithString: "")
+    /// What happened to the file on disk, under the title bar.
+    let noticeBar = NoticeBar()
     private var appliedColumn: (width: CGFloat, inset: CGFloat)?
     private var appliedTopInset: CGFloat?
 
@@ -52,6 +54,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.textStorage?.delegate = self
         textView.taskBoxAt = { [weak self] index in self?.taskBox(at: index) }
         textView.onMarkedTextEnded = { [weak self] in self?.markedTextEnded() }
+        session.onDiskNoticeChange = { [weak self] in self?.showDiskNotice() }
         textView.linkAt = { [weak self] point in self?.link(at: point) }
         textView.followLink = { [weak self] hit, command in self?.follow(hit, newWindow: command) }
         textView.onHover = { [weak self] point, modifiers in self?.hover(at: point, modifiers: modifiers) }
@@ -179,6 +182,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         indicator.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(indicator)
 
+        noticeBar.isHidden = true
+        noticeBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(noticeBar)
+
         hoverLabel.isHidden = true
         view.addSubview(hoverLabel)
         scrollView.contentView.postsBoundsChangedNotifications = true
@@ -201,6 +208,9 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             noticeLabel.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             noticeLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
             noticeLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
+            noticeBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            noticeBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            noticeBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         self.view = view
         showTheme()
@@ -228,8 +238,88 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         noticeLabel.stringValue = session.notice?.text ?? ""
         noticeLabel.isHidden = session.notice == nil
         indicator.isEdited = session.isEdited
+        showDiskNotice()
         scrollView.contentView.scroll(to: NSPoint(x: 0, y: -scrollView.contentInsets.top))
         scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    // MARK: - Changes on disk
+
+    /// Shows the session's notice about the file on disk, or hides the bar, and makes the text read-only while the
+    /// folder is unavailable.
+    func showDiskNotice() {
+        textView.isEditable = !session.isReadOnly
+        let wasHidden = noticeBar.isHidden
+        if let notice = session.diskNotice {
+            var actions: [NoticeBar.Action] = []
+            if case .changedOnDisk(let bytes) = notice {
+                actions.append(NoticeBar.Action(title: String(localized: "Keep My Text")) { [weak self] in
+                    self?.session.keepText()
+                })
+                // Bytes that are not UTF-8 would be shown read-only, out of reach of Undo.
+                if NoteFile(onDisk: bytes).problem == nil {
+                    actions.append(NoticeBar.Action(title: String(localized: "Use the File on Disk")) { [weak self] in
+                        self?.useFileOnDisk(bytes)
+                    })
+                }
+            }
+            noticeBar.show(notice.text, actions: actions)
+        } else {
+            noticeBar.isHidden = true
+        }
+        if isViewLoaded, wasHidden != noticeBar.isHidden { view.needsLayout = true }
+    }
+
+    /// Shows the session's text again after the file changed on disk while the note had no unsaved edits. The
+    /// selection (clamped) and the scroll position stay; Undo starts afresh, since the old edits no longer apply.
+    func reloadKeepingPlace(previousNotice: NoteSession.Notice?) {
+        guard previousNotice == nil, session.notice == nil, let storage = textView.textStorage else {
+            let location = currentLocation()
+            showSession()
+            renderAll()
+            scroll(to: .location(location))
+            return
+        }
+        hideHoverLabel()
+        if textView.hasMarkedText() { textView.unmarkText() }
+        let selection = textView.selectedRange()
+        let origin = scrollView.contentView.bounds.origin
+        // Edited in the storage directly: no Undo entry, and the note stays unedited.
+        storage.replaceCharacters(
+            in: NSRange(location: 0, length: storage.length),
+            with: NSAttributedString(string: session.text, attributes: applier.theme.base))
+        textView.undoManager?.removeAllActions()
+        restore(selection: selection, origin: origin)
+        renderAll()
+    }
+
+    /// Replaces the text with the file's bytes as one undoable edit, so Undo brings the typed text back.
+    private func useFileOnDisk(_ bytes: Data) {
+        guard let storage = textView.textStorage else { return }
+        if textView.hasMarkedText() { textView.unmarkText() }
+        hideHoverLabel()
+        let text = String(decoding: bytes, as: UTF8.self)
+        let selection = textView.selectedRange()
+        let origin = scrollView.contentView.bounds.origin
+        let all = NSRange(location: 0, length: storage.length)
+        textView.breakUndoCoalescing()
+        guard textView.shouldChangeText(in: all, replacementString: text) else { return }
+        storage.replaceCharacters(in: all, with: NSAttributedString(string: text, attributes: applier.theme.base))
+        textView.didChangeText()
+        textView.breakUndoCoalescing()
+        textView.undoManager?.setActionName(String(localized: "Use the File on Disk"))
+        session.adopt(bytes)
+        restore(selection: selection, origin: origin)
+        renderAll()
+    }
+
+    private func restore(selection: NSRange, origin: NSPoint) {
+        let length = (textView.string as NSString).length
+        let location = min(selection.location, length)
+        textView.setSelectedRange(NSRange(location: location, length: min(selection.length, length - location)))
+        let clip = scrollView.contentView
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin)
+        scrollView.reflectScrolledClipView(clip)
     }
 
     /// Changes the theme, variant, scale or contrast, and restyles the whole note.
@@ -250,6 +340,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.insertionPointColor = theme.ink
         textView.typingAttributes = theme.base
         noticeLabel.textColor = theme.muted
+        noticeBar.setColors(text: theme.ink, background: theme.code, rule: theme.rule)
         indicator.color = theme.muted
         onThemeChange?(theme)
     }
@@ -267,7 +358,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     /// Centres a column of at most 72 digit widths, with at least 48 points on each side. Applied only when it
     /// changes: a new inset lays out the whole note again.
     private func layoutColumn() {
-        let top = view.safeAreaInsets.top
+        let top = view.safeAreaInsets.top + (noticeBar.isHidden ? 0 : NoticeBar.height)
         if appliedTopInset != top {
             appliedTopInset = top
             scrollView.contentInsets = NSEdgeInsets(top: top, left: 0, bottom: Self.bottomSpace, right: 0)
@@ -674,6 +765,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     private func charactersDidChange(in edited: UTF16Range, delta: Int) {
         version += 1
+        // Undo and Redo change the storage without passing through `didChangeText`.
+        if let undo = textView.undoManager, undo.isUndoing || undo.isRedoing { session.isEdited = true }
         let moved = pendingEdits?.adjusted(forEdit: edited, delta: delta)
         pendingEdits = moved?.union(edited) ?? edited
         appliedRevealed = appliedRevealed.map { $0.adjusted(forEdit: edited, delta: delta) }

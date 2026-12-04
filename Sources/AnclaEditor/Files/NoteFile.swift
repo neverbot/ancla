@@ -10,8 +10,10 @@ public struct NoteFile: Sendable {
         case notUTF8
     }
 
-    /// The bytes last read or written.
+    /// The bytes last read or written, or last seen on disk after a change made outside the editor.
     public private(set) var onDisk: Data
+    /// False after the file was removed outside the editor: the next save writes the text whatever it holds.
+    public private(set) var isOnDisk = true
     public let lineEnding: LineEnding
     public let problem: Problem?
 
@@ -44,12 +46,31 @@ public struct NoteFile: Sendable {
         }
     }
 
-    /// Writes `text` to `path` when its bytes differ from `onDisk`, and returns what was written; nil when nothing
-    /// needed writing.
+    /// Writes `text` to `path` when its bytes differ from `onDisk` or the file was removed, and returns what was
+    /// written; nil when nothing needed writing.
     public mutating func save(text: String, to path: String, in files: RepositoryFiles) throws -> Data? {
-        guard let bytes = NoteBytes.toWrite(text: text, onDisk: onDisk) else { return nil }
+        let bytes: Data
+        if let changed = NoteBytes.toWrite(text: text, onDisk: onDisk) {
+            bytes = changed
+        } else if !isOnDisk {
+            bytes = onDisk
+        } else {
+            return nil
+        }
         try files.write(bytes, to: path)
         onDisk = bytes
+        isOnDisk = true
         return bytes
+    }
+
+    /// Records the bytes found on disk after a change made outside the editor; nil when the file is gone, which keeps
+    /// `onDisk` and makes the next save write. The line ending and problem stay those of the text being edited.
+    public mutating func fileChanged(to bytes: Data?) {
+        if let bytes {
+            onDisk = bytes
+            isOnDisk = true
+        } else {
+            isOnDisk = false
+        }
     }
 }

@@ -83,4 +83,31 @@ extension NoteFileTests {
         _ = try note.save(text: "new\n", to: "a.md", in: files)
         #expect(note.text == "new\n")
     }
+
+    @Test func savesAgainstTheBytesLastSeenOnDisk() throws {
+        let folder = try TemporaryFolder(files: ["a.md": "one\n"])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        var note = try NoteFile.load("a.md", from: files)
+        try files.write(Data("two\n".utf8), to: "a.md")
+        note.fileChanged(to: Data("two\n".utf8))
+        let written = try note.save(text: "one\n", to: "a.md", in: files)
+        #expect(written == Data("one\n".utf8))
+        #expect(try files.read("a.md") == Data("one\n".utf8))
+    }
+
+    @Test func writesUnchangedTextAgainAfterTheFileWasRemoved() throws {
+        let folder = try TemporaryFolder(files: ["a.md": "one\n"])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        var note = try NoteFile.load("a.md", from: files)
+        try FileManager.default.removeItem(at: folder.url.appendingPathComponent("a.md"))
+        note.fileChanged(to: nil)
+        #expect(note.onDisk == Data("one\n".utf8))
+        let written = try note.save(text: "one\n", to: "a.md", in: files)
+        #expect(written == Data("one\n".utf8))
+        #expect(try files.read("a.md") == Data("one\n".utf8))
+        let again = try note.save(text: "one\n", to: "a.md", in: files)
+        #expect(again == nil)
+    }
 }
