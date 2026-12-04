@@ -168,6 +168,13 @@ import Testing
         #expect(plan.markers.isEmpty)
     }
 
+    @Test func indentedCodeEndsBeforeTheBlankLinesAfterIt() {
+        let (plan, text) = plan("    a\n    b\n\n\nAfter.\n")
+        let code = plan.runs.filter { $0.role == .codeBlock(language: nil) }
+        let covered = strings(code.map(\.range), in: text)
+        #expect(covered == ["    a\n    b\n"])
+    }
+
     @Test func quoteMarkersHide() {
         let (plan, text) = plan("> a\n> b\n")
         let quotes = plan.markers.filter { $0.kind == .quote }

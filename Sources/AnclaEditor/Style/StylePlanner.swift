@@ -86,7 +86,8 @@ private struct PlanBuilder {
             fencedCode(node)
             return false
         case "indented_code_block":
-            run(.codeBlock(language: nil), node.range)
+            // The node takes in the blank lines that follow the code; they belong to the page.
+            run(.codeBlock(language: nil), withoutTrailingBlankLines(node.range))
             return false
         case "block_quote":
             blockQuote(node, depth: quoteDepth + 1)
@@ -450,6 +451,19 @@ private struct PlanBuilder {
         var end = range.end
         if end > range.start, bytes[end - 1] == UInt8(ascii: "\n") { end -= 1 }
         if end > range.start, bytes[end - 1] == UInt8(ascii: "\r") { end -= 1 }
+        return ByteRange(range.start, end)
+    }
+
+    /// `range` up to the line break of its last line holding more than spaces and tabs.
+    private func withoutTrailingBlankLines(_ range: ByteRange) -> ByteRange {
+        var end = range.end
+        while end > range.start {
+            var lineStart = withoutLineBreak(ByteRange(range.start, end)).end
+            while lineStart > range.start, !isLineBreak(bytes[lineStart - 1]) { lineStart -= 1 }
+            let text = withoutLineBreak(ByteRange(lineStart, end))
+            guard trimmed(text).count == 0 else { break }
+            end = lineStart
+        }
         return ByteRange(range.start, end)
     }
 
