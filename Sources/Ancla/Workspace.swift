@@ -2,10 +2,13 @@ import AnclaCore
 import AnclaEditor
 import AppKit
 import Observation
+import os
 
 /// The open notes folder: access to it, its index, and the welcome page shown while no note is open.
 @Observable @MainActor
 final class Workspace {
+    private static let log = Logger(subsystem: "com.neverbot.ancla", category: "folder")
+
     let preferences: Preferences
     private(set) var root: URL?
     private(set) var files: RepositoryFiles?
@@ -22,6 +25,8 @@ final class Workspace {
     /// Bumped on every folder change, so a build of the previous folder is dropped when it finishes.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var needsAnotherBuild = false
+    /// The build running now; cancelled when another folder opens.
+    @ObservationIgnored private var buildTask: Task<Void, Never>?
     /// The folder was just opened: the first index built for it chooses the note to show.
     @ObservationIgnored private var choosesNoteAfterBuild = false
     @ObservationIgnored private var welcome: (controller: WelcomeViewController, window: NSWindow)?
@@ -34,12 +39,12 @@ final class Workspace {
 
     /// Opens the folder saved at the last launch; shows the welcome page when there is none or it cannot be found.
     func restore() {
-        guard let data = preferences.folderBookmark, let (url, refreshed) = FolderAccess.resolve(data) else {
+        guard let data = preferences.folderBookmark, let (url, isStale) = FolderAccess.resolve(data) else {
             showWelcome(.start)
             return
         }
-        if let refreshed { preferences.folderBookmark = refreshed }
         activate(url)
+        if isStale { storeBookmark(for: url) }
     }
 
     /// Opens `folder`, a folder the user picked, and remembers it for the next launch. The open notes are saved and
@@ -47,8 +52,17 @@ final class Workspace {
     func open(folder: URL) {
         guard closeAllNotes() else { return }
         if root?.standardizedFileURL != folder.standardizedFileURL { preferences.lastNotePath = nil }
-        preferences.folderBookmark = try? FolderAccess.bookmark(for: folder)
         activate(folder)
+        storeBookmark(for: folder)
+    }
+
+    /// Remembers `folder` for the next launch. When no bookmark can be made the stored one is kept.
+    private func storeBookmark(for folder: URL) {
+        do {
+            preferences.folderBookmark = try FolderAccess.bookmark(for: folder)
+        } catch {
+            Self.log.error("No bookmark for the open folder: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     private func activate(_ folder: URL) {
@@ -61,6 +75,7 @@ final class Workspace {
         files = RepositoryFiles(root: folder)
         index = nil
         generation += 1
+        buildTask?.cancel()
         choosesNoteAfterBuild = true
         rebuildIndex()
     }
@@ -91,26 +106,32 @@ final class Workspace {
         isIndexing = true
         needsAnotherBuild = false
         let generation = self.generation
-        Task.detached(priority: .utility) {
+        buildTask = Task.detached(priority: .utility) {
             let result = Result { try Self.buildIndex(files) }
             await self.finishBuild(result, generation: generation)
         }
     }
 
-    /// Reads every note through `files`, so a symbolic link inside the folder is never followed.
+    /// Reads every note through `files`, so a symbolic link inside the folder is never followed. A cancelled build
+    /// reads nothing more: the remaining notes are skipped and the build throws.
     private nonisolated static func buildIndex(_ files: RepositoryFiles) throws -> RepositoryIndex {
         let snapshot = try RepositorySnapshot.scan(files.root)
-        return RepositoryIndex.build(snapshot: snapshot) { path in
+        try Task.checkCancellation()
+        let index = RepositoryIndex.build(snapshot: snapshot) { path in
+            try Task.checkCancellation()
             do {
                 return try files.read(path, maxSize: RepositoryIndex.defaultMaxFileSize)
             } catch RepositoryFileError.tooLarge {
                 throw RepositoryIndex.FileTooLarge()
             }
         }
+        try Task.checkCancellation()
+        return index
     }
 
     private func finishBuild(_ result: Result<RepositoryIndex, any Error>, generation: Int) {
         isIndexing = false
+        buildTask = nil
         if generation == self.generation {
             switch result {
             case .success(let built):
@@ -202,10 +223,16 @@ final class Workspace {
         welcome.window.makeKeyAndOrderFront(nil)
     }
 
-    /// Shows the welcome page again, with the message that fits the open folder, when no window is visible.
+    /// Shows the welcome page again, with the message that fits the open folder, when no window is visible. A folder
+    /// that could not be read keeps saying so.
     func showWelcomeIfNoWindow() {
         guard !NSApp.windows.contains(where: \.isVisible) else { return }
-        let isEmpty = index.map { InitialNote.choose(in: $0.snapshot, last: nil) == nil } ?? false
+        guard let index else {
+            let unreadable = root != nil && welcome?.controller.message == .unreadable
+            showWelcome(unreadable ? .unreadable : .start)
+            return
+        }
+        let isEmpty = InitialNote.choose(in: index.snapshot, last: nil) == nil
         showWelcome(isEmpty ? .noNotes : .start)
     }
 }
