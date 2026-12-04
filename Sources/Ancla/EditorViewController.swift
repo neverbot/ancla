@@ -52,6 +52,13 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.textStorage?.delegate = self
         textView.taskBoxAt = { [weak self] index in self?.taskBox(at: index) }
         textView.onMarkedTextEnded = { [weak self] in self?.markedTextEnded() }
+        textView.linkAt = { [weak self] point in self?.link(at: point) }
+        textView.followLink = { [weak self] hit, command in self?.follow(hit, newWindow: command) }
+        textView.onHover = { [weak self] point, modifiers in self?.hover(at: point, modifiers: modifiers) }
+        textView.onKeyDown = { [weak self] in
+            self?.hideHoverLabel()
+            self?.onKeyDown?()
+        }
         if let images {
             NotificationCenter.default.addObserver(
                 self, selector: #selector(imageDidLoad(_:)), name: ImageCache.didLoad, object: images)
@@ -142,6 +149,13 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         indicator.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(indicator)
 
+        hoverLabel.isHidden = true
+        view.addSubview(hoverLabel)
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(clipViewDidScroll(_:)), name: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView)
+
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -163,9 +177,11 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     /// Puts the session's text and notice on the page.
     func showSession() {
         textView.session = session
+        hideHoverLabel()
         applier.reset()
         needsFullApply = true
         pendingEdits = nil
+        appliedRevealed = []
         textView.string = session.text
         if let storage = textView.textStorage, storage.length > 0 {
             storage.setAttributes(applier.theme.base, range: NSRange(location: 0, length: storage.length))
@@ -173,11 +189,14 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.isEditable = !session.isReadOnly
         textView.isSelectable = session.notice?.hidesText != true
         textView.setSelectedRange(NSRange(location: 0, length: 0))
-        textView.undoManager?.removeAllActions(withTarget: textView)
+        // Undo never reaches back into the note shown before.
+        textView.undoManager?.removeAllActions()
         scrollView.isHidden = session.notice?.hidesText == true
         noticeLabel.stringValue = session.notice?.text ?? ""
         noticeLabel.isHidden = session.notice == nil
         indicator.isEdited = session.isEdited
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: -scrollView.contentInsets.top))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
     /// Changes the theme, variant, scale or contrast, and restyles the whole note.
@@ -287,6 +306,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         pendingEdits = nil
         appliedRevealed = revealedRanges
         textView.typingAttributes = applier.typingAttributes(at: textView.selectedRange().location, in: storage, version: version)
+        if let target = pendingScroll {
+            pendingScroll = nil
+            scroll(to: target, in: rendering)
+        }
         onApply?(rendering.version)
     }
 
@@ -330,6 +353,218 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
                                   length: min(range.length, text.length - min(range.location, text.length)))
             return UTF16Range(text.lineRange(for: clamped))
         }
+    }
+
+    // MARK: - Links
+
+    /// Called when a link to a note is followed: its path, the heading anchor, and whether ⌘ was held.
+    var onOpenNote: ((String, String?, Bool) -> Void)?
+    /// Called when a key is pressed in the text.
+    var onKeyDown: (() -> Void)?
+
+    /// The link whose visible text is under `point`, in text view coordinates, in the applied rendering.
+    func link(at point: NSPoint) -> LinkHit? {
+        guard let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
+              rendering.utf16Length == storage.length, storage.length > 0
+        else { return nil }
+        let insertion = textView.characterIndexForInsertion(at: point)
+        for candidate in [insertion, insertion - 1] where candidate >= 0 && candidate < storage.length {
+            guard let index = storage.attribute(.anclaLink, at: candidate, effectiveRange: nil) as? Int,
+                  index < rendering.plan.links.count,
+                  characterRect(candidate).insetBy(dx: -1, dy: 0).contains(point)
+            else { continue }
+            return hit(index, in: rendering)
+        }
+        return nil
+    }
+
+    private func hit(_ index: Int, in rendering: EditorRendering) -> LinkHit {
+        let planned = rendering.plan.links[index]
+        var check = index < rendering.linkChecks.count ? rendering.linkChecks[index] : nil
+        // External links need no index to be decided.
+        if check == nil, case .external(let raw) = LinkReference(destination: planned.link.destination),
+           planned.link.kind != .wiki, planned.link.kind != .wikiEmbed {
+            check = RepositoryIndex.LinkCheck(resolution: .external(raw), problem: nil)
+        }
+        let revealed = RevealedLines(currentRevealedLines()).intersects(planned.range)
+        return LinkHit(
+            index: index, textRange: planned.textRange.nsRange, action: check.map(LinkAction.for),
+            isRevealed: revealed)
+    }
+
+    /// The rectangle of the character at `index`, in text view coordinates.
+    private func characterRect(_ index: Int) -> NSRect {
+        guard let window = textView.window else { return .zero }
+        let screen = textView.firstRect(forCharacterRange: NSRange(location: index, length: 1), actualRange: nil)
+        return textView.convert(window.convertFromScreen(screen), from: nil)
+    }
+
+    /// Acts on a click on a link.
+    func follow(_ hit: LinkHit, newWindow: Bool) {
+        hideHoverLabel()
+        switch hit.action {
+        case nil:
+            return
+        case .openNote(let path, let fragment):
+            onOpenNote?(path, fragment, newWindow)
+        case .openFile(let path):
+            // Only a regular file reached without following a symbolic link opens.
+            guard (try? session.files.modificationDate(path)) != nil else {
+                NSSound.beep()
+                return
+            }
+            NSWorkspace.shared.open(session.files.root.appending(path: path))
+        case .revealFolder:
+            NSSound.beep()
+        case .openURL(let url):
+            NSWorkspace.shared.open(url)
+        case .refuse:
+            NSSound.beep()
+            showHoverLabel(for: hit)
+        }
+    }
+
+    // MARK: - Hover
+
+    static let hoverDelay: Duration = .milliseconds(400)
+    static let hoverGap: CGFloat = 4
+
+    let hoverLabel = LinkHoverLabel()
+    private var hoverTask: Task<Void, Never>?
+    /// The link the pointer rests on, by index into the applied rendering's links.
+    private var hoveredLink: Int?
+
+    private func hover(at point: NSPoint?, modifiers: NSEvent.ModifierFlags) {
+        guard let point, let hit = link(at: point) else {
+            if hoveredLink != nil { hideHoverLabel() }
+            return
+        }
+        let command = modifiers.intersection([.shift, .command, .option, .control]) == [.command]
+        if hit.follows(command: command), hit.action.map(Self.isRefusal) == false {
+            NSCursor.pointingHand.set()
+        }
+        guard hoveredLink != hit.index else { return }
+        hideHoverLabel()
+        hoveredLink = hit.index
+        guard Self.labelText(for: hit) != nil else { return }
+        hoverTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.hoverDelay)
+            guard !Task.isCancelled, let self, self.hoveredLink == hit.index else { return }
+            self.showHoverLabel(for: hit)
+        }
+    }
+
+    private static func isRefusal(_ action: LinkAction) -> Bool {
+        if case .refuse = action { return true }
+        return false
+    }
+
+    /// What the label says over a link, and whether it warns; nil for links that lead somewhere in the folder.
+    static func labelText(for hit: LinkHit) -> (text: String, warns: Bool)? {
+        switch hit.action {
+        case .refuse(.broken(let problem))?: (Localized.linkProblem(problem), true)
+        case .refuse(.unsupportedScheme)?: (Localized.linkRefusal(.unsupportedScheme), false)
+        case .openURL(let url)?: (url.absoluteString, false)
+        default: nil
+        }
+    }
+
+    /// Shows the label for `hit` under the first line of its text.
+    func showHoverLabel(for hit: LinkHit) {
+        guard let (text, warns) = Self.labelText(for: hit), let window = view.window else { return }
+        let theme = applier.theme
+        let screen = textView.firstRect(forCharacterRange: hit.textRange, actualRange: nil)
+        let line = view.convert(window.convertFromScreen(screen), from: nil)
+        let bounds = view.bounds
+        hoverLabel.show(
+            text, color: warns ? theme.amber : theme.muted, paper: theme.paper, rule: theme.rule,
+            maximumWidth: bounds.width - 32)
+        let size = hoverLabel.frame.size
+        let x = min(max(16, line.minX), bounds.width - size.width - 16)
+        let y = view.isFlipped ? line.maxY + Self.hoverGap : line.minY - Self.hoverGap - size.height
+        hoverLabel.setFrameOrigin(NSPoint(x: x.rounded(), y: y.rounded()))
+        hoveredLink = hit.index
+    }
+
+    func hideHoverLabel() {
+        hoverTask?.cancel()
+        hoverTask = nil
+        hoveredLink = nil
+        hoverLabel.isHidden = true
+    }
+
+    @objc private func clipViewDidScroll(_ notification: Notification) {
+        if !hoverLabel.isHidden || hoverTask != nil { hideHoverLabel() }
+    }
+
+    // MARK: - Places
+
+    /// Where the page scrolls once a rendering of its text is applied.
+    enum ScrollTarget: Equatable {
+        /// The heading whose anchor this is.
+        case heading(String)
+        case location(NoteLocation)
+    }
+
+    private var pendingScroll: ScrollTarget?
+
+    /// Scrolls to `target` now when the applied rendering matches the text, else when the next one is applied.
+    func scroll(to target: ScrollTarget) {
+        guard let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
+              rendering.utf16Length == storage.length
+        else {
+            pendingScroll = target
+            return
+        }
+        pendingScroll = nil
+        scroll(to: target, in: rendering)
+    }
+
+    private func scroll(to target: ScrollTarget, in rendering: EditorRendering) {
+        let length = (textView.string as NSString).length
+        switch target {
+        case .heading(let fragment):
+            let slug = fragment.lowercased()
+            guard let heading = rendering.plan.headings.first(where: { $0.slug == slug }) else { return }
+            textView.setSelectedRange(NSRange(location: heading.range.location, length: 0))
+            let visible = scrollView.contentView.bounds.height - scrollView.contentInsets.top
+            scrollLine(at: heading.range.location, below: (visible / 4).rounded())
+        case .location(let location):
+            textView.setSelectedRange(NSRange(location: min(location.selection, length), length: 0))
+            scrollLine(at: min(location.scrollOffset, length), below: 0)
+        }
+    }
+
+    /// Scrolls so the line holding the character at `offset` starts `gap` points below the title bar.
+    private func scrollLine(at offset: Int, below gap: CGFloat) {
+        guard let layout = textView.textLayoutManager, let content = layout.textContentManager else { return }
+        let start = content.documentRange.location
+        guard let location = content.location(start, offsetBy: offset) else { return }
+        layout.ensureLayout(for: NSTextRange(location: start, end: location) ?? NSTextRange(location: start))
+        guard let fragment = layout.textLayoutFragment(for: location) else { return }
+        var top = fragment.layoutFragmentFrame.minY + textView.textContainerOrigin.y
+        if offset > 0, let line = fragment.textLineFragments.first(where: {
+            let range = $0.characterRange
+            let lineStart = content.offset(from: start, to: fragment.rangeInElement.location) + range.location
+            return offset >= lineStart && offset < lineStart + max(range.length, 1)
+        }) {
+            top += line.typographicBounds.minY
+        }
+        if offset == 0 { top = 0 }
+        let clip = scrollView.contentView
+        let wanted = NSPoint(x: clip.bounds.minX, y: top - scrollView.contentInsets.top - gap)
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: wanted, size: clip.bounds.size)).origin)
+        scrollView.reflectScrolledClipView(clip)
+    }
+
+    /// The caret and the first character visible under the title bar.
+    func currentLocation() -> NoteLocation {
+        let clip = scrollView.contentView
+        let point = NSPoint(
+            x: textView.textContainerOrigin.x + 1, y: clip.bounds.minY + scrollView.contentInsets.top + 1)
+        let first = clip.bounds.minY + scrollView.contentInsets.top <= textView.textContainerOrigin.y
+            ? 0 : textView.characterIndexForInsertion(at: point)
+        return NoteLocation(path: session.path, selection: textView.selectedRange().location, scrollOffset: first)
     }
 
     // MARK: - NSTextStorageDelegate

@@ -97,6 +97,39 @@ enum SnapshotMode {
             let image = (editor.textView.string as NSString).range(of: "Beds seen")
             editor.textView.setSelectedRange(NSRange(location: image.location + 2, length: 0))
         },
+        Step(name: "link-hover-broken", window: { linksEditor?.view.window }) {
+            guard let workspace else { return }
+            workspace.openNote(path: "links.md")
+            guard let editor = linksEditor else { return }
+            caretAtEnd(editor)
+            await settle(editor)
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let hit = linkHit(editor, text: "watering notes") else {
+                print("snapshot: no link under the broken link's text")
+                return
+            }
+            editor.showHoverLabel(for: hit)
+        },
+        Step(name: "navigated", window: { setupEditor?.view.window }) {
+            guard let editor = linksEditor else { return }
+            editor.hideHoverLabel()
+            clickLink(editor, text: "how to install")
+            guard let setup = setupEditor else {
+                print("snapshot: the link did not open its note")
+                return
+            }
+            await settle(setup)
+        },
+        Step(name: "titlebar-arrows", window: { setupEditor?.view.window }) {
+            workspace?.windows["guides/setup.md"]?.navigation.showForSnapshot()
+        },
+        Step(name: "navigated-back", window: { linksEditor?.view.window }) {
+            guard let controller = workspace?.windows["guides/setup.md"] else { return }
+            controller.goBack()
+            guard let editor = linksEditor else { return }
+            await settle(editor)
+            controller.navigation.showForSnapshot()
+        },
         Step(name: "perf", snaps: false) {
             guard PerfProbe.isRequested, let output, let workspace else { return }
             // The table runs twice: typing that widens a column every key, and typing in a cell that stays
@@ -121,6 +154,41 @@ enum SnapshotMode {
     private static var readmeEditor: EditorViewController? { workspace?.windows["readme.md"]?.editor }
     private static var blocksEditor: EditorViewController? { workspace?.windows["blocks.md"]?.editor }
     private static var imagesEditor: EditorViewController? { workspace?.windows["images.md"]?.editor }
+    private static var linksEditor: EditorViewController? { workspace?.windows["links.md"]?.editor }
+    private static var setupEditor: EditorViewController? { workspace?.windows["guides/setup.md"]?.editor }
+
+    /// The link under the middle of the first occurrence of `text`, in the editor's applied rendering.
+    private static func linkHit(_ editor: EditorViewController, text: String) -> LinkHit? {
+        guard let point = point(editor.textView, of: text) else { return nil }
+        return editor.link(at: point)
+    }
+
+    /// The middle of the first occurrence of `text`, in the text view's coordinates.
+    private static func point(_ textView: NSTextView, of text: String) -> NSPoint? {
+        guard let window = textView.window else { return nil }
+        let range = (textView.string as NSString).range(of: text)
+        guard range.location != NSNotFound else { return nil }
+        let screenRect = textView.firstRect(forCharacterRange: range, actualRange: nil)
+        let inWindow = window.convertPoint(fromScreen: NSPoint(x: screenRect.midX, y: screenRect.midY))
+        return textView.convert(inWindow, from: nil)
+    }
+
+    /// Sends a mouse-down to the middle of `text` when it is link text that a click follows. Nothing is sent
+    /// otherwise: the text view's own click handling waits for the mouse-up of a real click.
+    private static func clickLink(_ editor: EditorViewController, text: String) {
+        let textView = editor.textView
+        guard let window = textView.window, let point = point(textView, of: text),
+              let hit = editor.link(at: point), hit.follows(command: false),
+              let event = NSEvent.mouseEvent(
+                with: .leftMouseDown, location: textView.convert(point, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1)
+        else {
+            print("snapshot: \(text) is not a link a click follows")
+            return
+        }
+        textView.mouseDown(with: event)
+    }
 
     /// Sends a single click to the middle of the characters `range` of `textView`.
     private static func click(_ textView: NSTextView, at range: NSRange) {

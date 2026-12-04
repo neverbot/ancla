@@ -1,0 +1,25 @@
+import AnclaCore
+import AnclaEditor
+import Foundation
+
+/// Display strings for engine values.
+enum Localized {
+    /// Why a link leads nowhere, in one sentence.
+    static func linkProblem(_ problem: LinkProblem) -> String {
+        switch problem {
+        case .missing: String(localized: "No note at this path.")
+        case .caseMismatch: String(localized: "The name differs only in letter case; it breaks on other systems.")
+        case .outsideRepository: String(localized: "This link points outside the notes folder.")
+        case .ambiguous: String(localized: "Several notes have this name.")
+        case .missingAnchor: String(localized: "The note has no heading with this anchor.")
+        }
+    }
+
+    /// Why a click on a link does nothing.
+    static func linkRefusal(_ refusal: LinkRefusal) -> String {
+        switch refusal {
+        case .broken(let problem): linkProblem(problem)
+        case .unsupportedScheme: String(localized: "Links of this kind do not open.")
+        }
+    }
+}

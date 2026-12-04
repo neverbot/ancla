@@ -3,6 +3,23 @@ import AppKit
 
 /// The note's text view. Line breaks typed, pasted, dropped or received from a service use the note's line ending;
 /// every edit marks the session edited.
+/// A link under the pointer and what a click on it does.
+struct LinkHit {
+    /// Index into the rendering's `plan.links`.
+    let index: Int
+    /// The visible text of the link.
+    let textRange: NSRange
+    /// Nil while the folder has no index and the link is local: the click places the caret.
+    let action: LinkAction?
+    /// The link's markup shows, because the selection touches its line.
+    let isRevealed: Bool
+
+    /// True when a click (⌘-click when `command`) acts on the link rather than placing the caret.
+    func follows(command: Bool) -> Bool {
+        action != nil && (command || !isRevealed)
+    }
+}
+
 @MainActor
 final class EditorTextView: NSTextView {
     weak var session: NoteSession?
@@ -63,20 +80,71 @@ final class EditorTextView: NSTextView {
     /// there.
     var taskBoxAt: ((Int) -> NSRange?)?
 
+    /// The link whose visible text lies under a point of this view; nil when there is none.
+    var linkAt: ((NSPoint) -> LinkHit?)?
+    /// Follows a link: the hit, and whether ⌘ was held.
+    var followLink: ((LinkHit, Bool) -> Void)?
+    /// The pointer moved over the text (nil when it left), with the modifier keys held.
+    var onHover: ((NSPoint?, NSEvent.ModifierFlags) -> Void)?
+    /// A key was pressed in the text.
+    var onKeyDown: (() -> Void)?
+
     /// A click on a drawn task box flips it, as one undoable edit of its middle character, and leaves the selection
-    /// where it was.
+    /// where it was. A click on link text follows the link when its markup is hidden, and a ⌘-click always does;
+    /// any other click goes to the text view.
     override func mouseDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.shift, .command, .option, .control])
-        if isEditable, event.clickCount == 1, modifiers.isEmpty, !hasMarkedText() {
+        if event.clickCount == 1, !hasMarkedText() {
             let point = convert(event.locationInWindow, from: nil)
-            let index = characterIndexForInsertion(at: point)
-            if let box = taskBoxAt?(index), let square = taskSquare(for: box),
-               square.insetBy(dx: -Self.taskHitSlop, dy: -Self.taskHitSlop).contains(point) {
-                toggleTask(box)
+            if isEditable, modifiers.isEmpty {
+                let index = characterIndexForInsertion(at: point)
+                if let box = taskBoxAt?(index), let square = taskSquare(for: box),
+                   square.insetBy(dx: -Self.taskHitSlop, dy: -Self.taskHitSlop).contains(point) {
+                    toggleTask(box)
+                    return
+                }
+            }
+            let command = modifiers == [.command]
+            if modifiers.isEmpty || command, let hit = linkAt?(point), hit.follows(command: command) {
+                followLink?(hit, command)
                 return
             }
         }
         super.mouseDown(with: event)
+    }
+
+    private var hoverArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        onHover?(convert(event.locationInWindow, from: nil), event.modifierFlags)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        if event.trackingArea === hoverArea { onHover?(nil, []) }
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        guard let window else { return }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        if visibleRect.contains(point) { onHover?(point, event.modifierFlags) }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        onKeyDown?()
+        super.keyDown(with: event)
     }
 
     /// How far outside the drawn square a click still toggles the box, in points.

@@ -38,9 +38,33 @@ enum SnapshotFixtures {
             "guides/setup.md": """
                 # Setup
 
+                Pick a spot with morning sun and shelter from the wind. Clear the weeds and stones, then loosen the
+                soil to the depth of a spade.
+
+                ## Soil
+
+                Mix in a bucket of compost for every square metre. Sandy soil wants more; heavy clay wants grit as
+                well, so the roots do not sit in water through the winter.
+
+                Test the soil a week later. Most beds do well between 6 and 7.
+
+                ## Tools
+
+                - A spade and a fork
+                - A rake for the surface
+                - A watering can with a fine rose
+
                 ## Install
 
                 Dig a hole twice as wide as the pot. Back to the [diary](../readme.md).
+
+                """,
+            "links.md": """
+                # Links
+
+                Before planting read [how to install](guides/setup.md#install) and keep the
+                [watering notes](guides/water.md) close. The [seed shop](https://example.com/seeds) opens at nine,
+                and [this one](javascript:alert(1)) never opens.
 
                 """,
             "blocks.md": """

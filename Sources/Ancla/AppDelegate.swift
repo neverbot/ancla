@@ -65,8 +65,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func actualSize(_ sender: Any?) {}
     @objc func makeTextBigger(_ sender: Any?) {}
     @objc func makeTextSmaller(_ sender: Any?) {}
-    @objc func goBack(_ sender: Any?) {}
-    @objc func goForward(_ sender: Any?) {}
+    @objc func goBack(_ sender: Any?) {
+        keyNoteWindow?.goBack()
+    }
+    @objc func goForward(_ sender: Any?) {
+        keyNoteWindow?.goForward()
+    }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
@@ -76,9 +80,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return keyNoteWindow.map { !$0.session.isReadOnly } ?? false
         case #selector(showSettings(_:)), #selector(quickOpen(_:)),
             #selector(toggleNoteList(_:)), #selector(toggleBacklinks(_:)),
-            #selector(actualSize(_:)), #selector(makeTextBigger(_:)), #selector(makeTextSmaller(_:)),
-            #selector(goBack(_:)), #selector(goForward(_:)):
+            #selector(actualSize(_:)), #selector(makeTextBigger(_:)), #selector(makeTextSmaller(_:)):
             return false
+        case #selector(goBack(_:)):
+            return keyNoteWindow?.session.history.canGoBack ?? false
+        case #selector(goForward(_:)):
+            return keyNoteWindow?.session.history.canGoForward ?? false
         default:
             return true
         }

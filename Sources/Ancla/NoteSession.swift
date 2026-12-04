@@ -25,7 +25,10 @@ final class NoteSession {
         var hidesText: Bool { self != .notUTF8 }
     }
 
-    let path: String
+    /// Changes when the window follows a link to another note.
+    private(set) var path: String
+    /// The places this window left, for Back and Forward.
+    var history = NavigationHistory()
     /// The folder the note was read from; saves always go back to it.
     let files: RepositoryFiles
     private(set) var file: NoteFile?
@@ -48,6 +51,12 @@ final class NoteSession {
     init(path: String, files: RepositoryFiles) {
         self.path = path
         self.files = files
+    }
+
+    /// Shows the note at `path` instead, read from the same folder. The caller saves the current text first.
+    func open(path: String) {
+        self.path = path
+        load()
     }
 
     func load() {

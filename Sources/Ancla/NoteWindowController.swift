@@ -1,3 +1,4 @@
+import AnclaEditor
 import AppKit
 
 /// One window per note. Closing it saves unsaved edits; when the save fails the window stays open.
@@ -38,7 +39,19 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         }
 
         session.onEditedChange = { [weak self] edited in self?.editedDidChange(edited) }
+
+        navigation.tint = editor.applier.theme.muted
+        navigation.onBack = { [weak self] in self?.goBack() }
+        navigation.onForward = { [weak self] in self?.goForward() }
+        window.addTitlebarAccessoryViewController(navigation)
+        if let content = window.contentView { navigation.track(content) }
+        editor.onOpenNote = { [weak self] path, fragment, newWindow in
+            self?.navigate(to: path, fragment: fragment, newWindow: newWindow)
+        }
+        editor.onKeyDown = { [weak self] in self?.navigation.conceal() }
     }
+
+    let navigation = TitlebarNavigation()
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -82,6 +95,77 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         alert.addButton(withTitle: String(localized: "Keep Editing"))
         window.makeKeyAndOrderFront(nil)
         alert.beginSheetModal(for: window)
+    }
+
+    // MARK: - Navigation
+
+    /// Follows a link to the note at `path`. A note is shown in one window only: when another window shows it, that
+    /// window comes forward. Otherwise ⌘ opens it in a new window, and a plain click shows it in this one after
+    /// saving the current note; when the save fails the window stays where it is.
+    func navigate(to path: String, fragment: String?, newWindow: Bool) {
+        let target: EditorViewController.ScrollTarget? = fragment.flatMap { $0.isEmpty ? nil : .heading($0) }
+        if path == session.path {
+            guard let target else { return }
+            session.history.leave(editor.currentLocation())
+            updateNavigation()
+            editor.scroll(to: target)
+            return
+        }
+        guard let workspace else { return }
+        if workspace.windows[path] != nil || newWindow {
+            workspace.openNote(path: path, scrollingTo: target)
+            return
+        }
+        let current = editor.currentLocation()
+        guard saveIfEdited() else { return }
+        session.history.leave(current)
+        show(path, scrollingTo: target ?? .location(NoteLocation(path: path, selection: 0, scrollOffset: 0)))
+    }
+
+    @objc func goBack() {
+        let current = editor.currentLocation()
+        guard let target = session.history.back(from: current) else { return }
+        if !go(to: target) { _ = session.history.forward(from: target) }
+        updateNavigation()
+    }
+
+    @objc func goForward() {
+        let current = editor.currentLocation()
+        guard let target = session.history.forward(from: current) else { return }
+        if !go(to: target) { _ = session.history.back(from: target) }
+        updateNavigation()
+    }
+
+    /// Shows a place taken from the history. Returns false, leaving the window as it was, when the note is shown in
+    /// another window (which comes forward) or the current note cannot be saved.
+    private func go(to location: NoteLocation) -> Bool {
+        if location.path == session.path {
+            editor.scroll(to: .location(location))
+            return true
+        }
+        if let other = workspace?.windows[location.path], other !== self {
+            other.showWindow(nil)
+            return false
+        }
+        guard saveIfEdited() else { return false }
+        show(location.path, scrollingTo: .location(location))
+        return true
+    }
+
+    /// Replaces the note shown in this window with the one at `path`.
+    private func show(_ path: String, scrollingTo target: EditorViewController.ScrollTarget) {
+        let previous = session.path
+        session.open(path: path)
+        editor.showSession()
+        editor.renderAll()
+        editor.scroll(to: target)
+        window?.title = (path as NSString).lastPathComponent
+        workspace?.noteWindow(self, movedFrom: previous)
+        updateNavigation()
+    }
+
+    func updateNavigation() {
+        navigation.update(canGoBack: session.history.canGoBack, canGoForward: session.history.canGoForward)
     }
 
     // MARK: - NSWindowDelegate

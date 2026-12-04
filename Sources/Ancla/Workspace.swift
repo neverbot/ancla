@@ -169,12 +169,13 @@ final class Workspace {
     }
 
     /// Shows the note at `path`, bringing its window forward when it is already open, and remembers it for the next
-    /// launch.
-    func openNote(path: String) {
+    /// launch. Scrolls to `target` when given.
+    func openNote(path: String, scrollingTo target: EditorViewController.ScrollTarget? = nil) {
         guard let files else { return }
         preferences.lastNotePath = path
         if let open = windows[path] {
             open.showWindow(nil)
+            if let target { open.editor.scroll(to: target) }
             return
         }
         let session = NoteSession(path: path, files: files)
@@ -184,6 +185,7 @@ final class Workspace {
         let controller = NoteWindowController(session: session, workspace: self, cascadeFrom: previous)
         windows[path] = controller
         controller.showWindow(nil)
+        if let target { controller.editor.scroll(to: target) }
         welcome?.window.orderOut(nil)
     }
 
@@ -201,6 +203,13 @@ final class Workspace {
 
     func noteWindowWillClose(_ controller: NoteWindowController) {
         if windows[controller.session.path] === controller { windows[controller.session.path] = nil }
+    }
+
+    /// A window now shows another note, after following a link or going back or forward.
+    func noteWindow(_ controller: NoteWindowController, movedFrom previous: String) {
+        if windows[previous] === controller { windows[previous] = nil }
+        windows[controller.session.path] = controller
+        preferences.lastNotePath = controller.session.path
     }
 
     func noteWindowDidBecomeKey(_ controller: NoteWindowController) {
