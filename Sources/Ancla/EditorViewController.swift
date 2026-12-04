@@ -116,9 +116,12 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     /// Lays out the visible fragments again at once. An attribute change made outside an edit (an image that
     /// finished decoding) moves the lines below it, and the visible fragments otherwise keep their old places until
-    /// the next edit or scroll.
+    /// the next edit or scroll. A jump to a place far down the note lays out lines for the first time.
     private func relayOutViewport() {
         textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
+        // The views that draw the lines take their height from the laid-out text in the text view's layout pass,
+        // which nothing else asks for here: lines below the old height would stay clipped.
+        textView.needsLayout = true
     }
 
     /// Styles every image line again, after the column width or the screen's resolution changed.
@@ -758,6 +761,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let wanted = NSPoint(x: clip.bounds.minX, y: top - scrollView.contentInsets.top - gap)
         clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: wanted, size: clip.bounds.size)).origin)
         scrollView.reflectScrolledClipView(clip)
+        relayOutViewport()
     }
 
     /// The caret and the first character visible under the title bar.
