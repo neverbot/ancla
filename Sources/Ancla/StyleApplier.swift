@@ -202,9 +202,10 @@ final class StyleApplier {
             switch marker.kind {
             case .task:
                 guard let done = taskBoxes[marker.range.location], marker.range.length == 3 else { continue }
-                storage.addAttribute(
-                    .anclaTaskBox, value: TaskBoxDecoration(isDone: done, border: theme.muted, fill: theme.ink),
-                    range: part)
+                storage.addAttributes([
+                    .anclaTaskBox: TaskBoxDecoration(isDone: done, border: theme.muted, fill: theme.ink),
+                    .font: theme.taskBoxFont,
+                ], range: part)
             case .thematicBreak:
                 storage.addAttribute(
                     .anclaBlock, value: RuleDecoration(color: theme.rule), range: text.paragraphRange(for: part))
