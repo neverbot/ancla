@@ -76,7 +76,7 @@ struct ScanReport: Encodable {
         counts.files = index.snapshot.files.count
         counts.unreadable = index.unreadable.count
         for note in index.notes.values {
-            let document = note.document
+            let document = note.summary
             counts.headings += document.headings.count
             counts.tasks += document.tasks.count
             counts.codeBlocks += document.codeBlocks.count
@@ -102,12 +102,12 @@ struct ScanReport: Encodable {
         }
         let parse = index.notes.values.reduce(Duration.zero) { $0 + $1.parseTime }
         let slowest = Self.rank(index.notes.values.map {
-            Slow(path: $0.path, bytes: $0.document.text.bytes.count, milliseconds: $0.parseTime.milliseconds)
+            Slow(path: $0.path, bytes: $0.summary.byteCount, milliseconds: $0.parseTime.milliseconds)
         }).prefix(10)
         self.folder = folder
         self.counts = counts
         self.broken = broken
-        self.syntaxErrors = index.notes.values.filter(\.document.hasSyntaxErrors).map(\.path).sorted()
+        self.syntaxErrors = index.notes.values.filter(\.summary.hasSyntaxErrors).map(\.path).sorted()
         self.unreadable = index.unreadable.map { Unreadable(path: $0.path, reason: $0.reason.rawValue) }
         self.timing = Timing(totalMilliseconds: total.milliseconds, parseMilliseconds: parse.milliseconds,
                              slowest: Array(slowest))

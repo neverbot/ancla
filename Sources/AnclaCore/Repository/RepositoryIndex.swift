@@ -4,11 +4,11 @@ public enum LinkProblem: String, Sendable, Codable {
     case missing, caseMismatch, outsideRepository, ambiguous, missingAnchor
 }
 
-/// Every note of a repository, parsed, and every link resolved.
+/// Every note of a repository, parsed, and every link resolved. Notes keep what their text holds, not the text.
 public struct RepositoryIndex: Sendable {
     public struct Note: Sendable {
         public let path: String
-        public let document: MarkdownDocument
+        public let summary: DocumentSummary
         public let parseTime: Duration
     }
 
@@ -110,16 +110,16 @@ public struct RepositoryIndex: Sendable {
             }
             let start = clock.now
             let document = MarkdownDocument(text: SourceText(string), parser: parser)
-            notes[path] = Note(path: path, document: document, parseTime: clock.now - start)
+            notes[path] = Note(path: path, summary: document.summary, parseTime: clock.now - start)
         }
         let resolver = LinkResolver(snapshot: snapshot)
         var links: [ResolvedLink] = []
         for path in notes.keys.sorted() {
-            guard let document = notes[path]?.document else { continue }
-            for link in document.links {
+            guard let summary = notes[path]?.summary else { continue }
+            for link in summary.links {
                 let resolution = resolver.resolve(link, from: path)
                 links.append(ResolvedLink(
-                    source: path, link: link, line: document.text.line(ofByte: link.range.start),
+                    source: path, link: link, line: summary.line(ofByte: link.range.start),
                     resolution: resolution, problem: problem(resolution, link: link, notes: notes)))
             }
         }
@@ -190,7 +190,7 @@ public struct RepositoryIndex: Sendable {
             } else {
                 anchors = [fragment.lowercased()]
             }
-            return note.document.headings.contains { anchors.contains($0.slug) } ? nil : .missingAnchor
+            return note.summary.headings.contains { anchors.contains($0.slug) } ? nil : .missingAnchor
         }
     }
 

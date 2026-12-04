@@ -45,9 +45,12 @@ public struct Link: Sendable, Equatable {
     public let range: ByteRange
 }
 
-/// What a note contains, read from its text. The text is never changed or re-serialised from this model.
-public struct MarkdownDocument: Sendable {
-    public let text: SourceText
+/// What a note contains, read from its text, without the text itself: ranges are byte offsets into the text it was
+/// read from.
+public struct DocumentSummary: Sendable {
+    /// The length of the text in UTF-8 bytes.
+    public let byteCount: Int
+    public let lines: LineTable
     public let hasSyntaxErrors: Bool
     /// The text nests deeper than the parser follows; content below that depth is not in the model.
     public let isTruncated: Bool
@@ -59,19 +62,37 @@ public struct MarkdownDocument: Sendable {
     public let codeBlocks: [CodeBlock]
     public let math: [MathSpan]
 
+    /// The 1-based number of the line containing byte `offset`, as `SourceText.line(ofByte:)` counts it.
+    public func line(ofByte offset: Int) -> Int {
+        lines.line(ofByte: offset)
+    }
+}
+
+/// What a note contains, read from its text. The text is never changed or re-serialised from this model.
+public struct MarkdownDocument: Sendable {
+    public let text: SourceText
+    public let summary: DocumentSummary
+
+    public var hasSyntaxErrors: Bool { summary.hasSyntaxErrors }
+    /// The text nests deeper than the parser follows; content below that depth is not in the model.
+    public var isTruncated: Bool { summary.isTruncated }
+    public var frontMatter: FrontMatter? { summary.frontMatter }
+    public var headings: [Heading] { summary.headings }
+    /// Every link in document order.
+    public var links: [Link] { summary.links }
+    public var tasks: [TaskItem] { summary.tasks }
+    public var codeBlocks: [CodeBlock] { summary.codeBlocks }
+    public var math: [MathSpan] { summary.math }
+
     public init(text: SourceText, parser: MarkdownParser) {
         let tree = parser.parse(text)
         var builder = DocumentBuilder(text: text)
         builder.visit(tree.root)
         self.text = text
-        self.hasSyntaxErrors = tree.hasError
-        self.isTruncated = tree.isTruncated
-        self.frontMatter = builder.frontMatter
-        self.headings = builder.headings
-        self.links = builder.finishLinks()
-        self.tasks = builder.tasks
-        self.codeBlocks = builder.codeBlocks
-        self.math = builder.math
+        self.summary = DocumentSummary(
+            byteCount: text.bytes.count, lines: text.lines, hasSyntaxErrors: tree.hasError,
+            isTruncated: tree.isTruncated, frontMatter: builder.frontMatter, headings: builder.headings,
+            links: builder.finishLinks(), tasks: builder.tasks, codeBlocks: builder.codeBlocks, math: builder.math)
     }
 
     public init(_ string: String) {

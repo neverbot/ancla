@@ -51,8 +51,35 @@ import Testing
         let snapshot = RepositorySnapshot(files: ["a.md"], directories: [])
         let bytes: [UInt8] = [0xEF, 0xBB, 0xBF] + Array("# A\n".utf8)
         let index = RepositoryIndex.build(snapshot: snapshot) { _ in Data(bytes) }
-        let stored = index.notes["a.md"]?.document.text.bytes
-        #expect(stored == bytes)
+        let summary = index.notes["a.md"]?.summary
+        let byteCount = summary?.byteCount
+        let headingStart = summary?.headings.first?.range.start
+        #expect(byteCount == bytes.count)
+        #expect(headingStart == 3)
+    }
+
+    @Test func notesKeepWhatTheirTextHolds() {
+        let snapshot = RepositorySnapshot(files: ["a.md"], directories: [])
+        let markdown = "---\nt: 1\n---\n# Café 😀\r\n\n- [x] done\r[b](b.md) $x$\n\n```swift\nlet a = 1\n```\n"
+        let index = RepositoryIndex.build(snapshot: snapshot) { _ in Data(markdown.utf8) }
+        let document = MarkdownDocument(markdown)
+        guard let summary = index.notes["a.md"]?.summary else {
+            Issue.record("a.md is not indexed")
+            return
+        }
+        #expect(summary.byteCount == markdown.utf8.count)
+        #expect(summary.frontMatter == document.frontMatter)
+        #expect(summary.headings == document.headings)
+        #expect(summary.links == document.links)
+        #expect(summary.tasks == document.tasks)
+        #expect(summary.codeBlocks == document.codeBlocks)
+        #expect(summary.math == document.math)
+        let headingLine = summary.line(ofByte: summary.headings[0].range.start)
+        let linkLine = summary.line(ofByte: summary.links[0].range.start)
+        let codeLine = summary.line(ofByte: summary.codeBlocks[0].range.start)
+        #expect(headingLine == 4)
+        #expect(linkLine == 7)
+        #expect(codeLine == 9)
     }
 
     @Test func buildsFromAFolder() throws {

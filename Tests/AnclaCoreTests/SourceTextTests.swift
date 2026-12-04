@@ -78,6 +78,96 @@ import Testing
         #expect(text.substring(ByteRange(0, text.bytes.count)) == string)
     }
 
+    /// UTF-16 offset of every byte offset, plus the end, worked out scalar by scalar.
+    static func expectedUTF16Offsets(_ string: String) -> [Int] {
+        var offsets: [Int] = []
+        var utf16 = 0
+        for scalar in string.unicodeScalars {
+            for _ in 0..<UTF8.width(scalar) { offsets.append(utf16) }
+            utf16 += UTF16.width(scalar)
+        }
+        offsets.append(utf16)
+        return offsets
+    }
+
+    /// Lines of mixed scripts and lengths, so scalars of every width fall on and across any internal boundary.
+    static let mixedText: String = {
+        let pieces = ["plain ascii", "café crème", "😀🎉 pair", "漢字かな交じり", "Ωμέγα", "a\u{301}", "🇪🇸", "\t$x$"]
+        var lines: [String] = []
+        for index in 0..<120 {
+            let count = index % 17
+            var line = String(repeating: "-", count: index % 5)
+            for step in 0..<count { line += pieces[(index + step) % pieces.count] }
+            lines.append(line)
+        }
+        let breaks = ["\n", "\r\n", "\r"]
+        return lines.enumerated().map { $0.element + breaks[$0.offset % breaks.count] }.joined() + "tail 😀"
+    }()
+
+    @Test func everyByteOfMixedTextMapsToUTF16() {
+        let string = Self.mixedText
+        let text = SourceText(string)
+        let expected = Self.expectedUTF16Offsets(string)
+        let actual = (0...text.bytes.count).map { text.utf16Range(ByteRange($0, $0)).location }
+        #expect(actual == expected)
+        let whole = text.utf16Range(ByteRange(0, text.bytes.count))
+        let length = (string as NSString).length
+        #expect(whole == NSRange(location: 0, length: length))
+    }
+
+    @Test func rangesOfMixedTextMatchTheirSubstrings() {
+        let string = Self.mixedText
+        let text = SourceText(string)
+        let nsString = string as NSString
+        var boundaries: [Int] = []
+        var offset = 0
+        for scalar in string.unicodeScalars {
+            boundaries.append(offset)
+            offset += UTF8.width(scalar)
+        }
+        boundaries.append(offset)
+        for (position, start) in boundaries.enumerated() where position % 7 == 0 {
+            let end = boundaries[min(position + position % 23 + 1, boundaries.count - 1)]
+            let range = ByteRange(start, end)
+            let utf16 = text.utf16Range(range)
+            let viaUTF16 = nsString.substring(with: utf16)
+            let viaBytes = text.substring(range)
+            #expect(viaUTF16 == viaBytes)
+        }
+    }
+
+    @Test func linesOfMixedTextFollowTheirBreaks() {
+        let string = Self.mixedText
+        let text = SourceText(string)
+        var expected: [Int] = []
+        var line = 1
+        let bytes = Array(string.utf8)
+        for (index, byte) in bytes.enumerated() {
+            expected.append(line)
+            let isLineFeed = byte == UInt8(ascii: "\n")
+            let isBareReturn = byte == UInt8(ascii: "\r") && (index + 1 == bytes.count || bytes[index + 1] != UInt8(ascii: "\n"))
+            if isLineFeed || isBareReturn { line += 1 }
+        }
+        expected.append(line)
+        let actual = (0...text.bytes.count).map { text.line(ofByte: $0) }
+        #expect(actual == expected)
+        #expect(line == 121)
+    }
+
+    @Test func longLineOfWideScalarsMapsToUTF16() {
+        let string = String(repeating: "x😀漢é", count: 3000)
+        let text = SourceText(string)
+        let expected = Self.expectedUTF16Offsets(string)
+        let actual = (0...text.bytes.count).map { text.utf16Range(ByteRange($0, $0)).location }
+        #expect(actual == expected)
+    }
+
+    @Test func stringIsTheTextAsWritten() {
+        let string = "a\r\nb😀\n"
+        let text = SourceText(string)
+        #expect(text.string == string)
+    }
+
     @Test func decodingRejectsReversedRange() {
         let data = Data(#"{"start":3,"end":1}"#.utf8)
         #expect(throws: DecodingError.self) {

@@ -30,39 +30,72 @@ public struct ByteRange: Hashable, Sendable, Codable {
     }
 }
 
-/// The text of one note exactly as written, with its UTF-8 bytes and tables mapping byte offsets to UTF-16 offsets
-/// (the unit of `NSString` and AppKit text views) and to line numbers.
+/// Byte offsets where the lines of a text start, after "\n", "\r\n" or a bare "\r".
+public struct LineTable: Sendable {
+    private let starts: [UInt32]
+
+    init(_ bytes: [UInt8]) {
+        var starts: [UInt32] = [0]
+        for (index, byte) in bytes.enumerated() {
+            if byte == UInt8(ascii: "\n") {
+                starts.append(UInt32(index + 1))
+            } else if byte == UInt8(ascii: "\r"), index + 1 == bytes.count || bytes[index + 1] != UInt8(ascii: "\n") {
+                starts.append(UInt32(index + 1))
+            }
+        }
+        self.starts = starts
+    }
+
+    /// The 1-based number of the line containing `offset`. "\n", "\r\n" and a bare "\r" each end a line, and the line
+    /// break belongs to the line it ends. For a range that ends right after a line break, pass `end - 1` to get the
+    /// last line the range covers.
+    public func line(ofByte offset: Int) -> Int {
+        var low = 0
+        var high = starts.count - 1
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if Int(starts[middle]) <= offset { low = middle } else { high = middle - 1 }
+        }
+        return low + 1
+    }
+}
+
+/// The text of one note exactly as written: its UTF-8 bytes, its lines, and the UTF-16 offsets (the unit of
+/// `NSString` and AppKit text views) of byte offsets.
+///
+/// UTF-16 offsets are kept at checkpoints every `checkpointStride` bytes; an offset between two checkpoints is found
+/// by counting the scalars from the one before it, so a lookup reads at most `checkpointStride` + 3 bytes.
 public struct SourceText: Sendable {
-    public let string: String
     public let bytes: [UInt8]
-    /// UTF-16 offset of every byte offset, plus one entry for the end. Bytes inside a multi-byte scalar share the
-    /// offset of the scalar's start.
-    private let utf16Offsets: [Int]
-    /// Byte offset where each line starts, after "\n", "\r\n" or a bare "\r".
-    private let lineStarts: [Int]
+    public let lines: LineTable
+    /// UTF-16 offset of the scalar containing byte `k * checkpointStride`, for every `k` up to the end of the text.
+    private let checkpoints: [UInt32]
+
+    static let checkpointStride = 64
 
     public init(_ string: String) {
         let bytes = Array(string.utf8)
-        var offsets: [Int] = []
-        offsets.reserveCapacity(bytes.count + 1)
-        var utf16 = 0
-        for scalar in string.unicodeScalars {
-            for _ in 0..<UTF8.width(scalar) { offsets.append(utf16) }
-            utf16 += UTF16.width(scalar)
-        }
-        offsets.append(utf16)
-        var starts = [0]
+        precondition(bytes.count <= Int(UInt32.max), "a text holds at most 4 GiB")
+        var checkpoints: [UInt32] = []
+        checkpoints.reserveCapacity(bytes.count / Self.checkpointStride + 1)
+        var utf16: UInt32 = 0
+        var scalarStartUTF16: UInt32 = 0
         for (index, byte) in bytes.enumerated() {
-            if byte == UInt8(ascii: "\n") {
-                starts.append(index + 1)
-            } else if byte == UInt8(ascii: "\r"), index + 1 == bytes.count || bytes[index + 1] != UInt8(ascii: "\n") {
-                starts.append(index + 1)
+            if !Self.isContinuation(byte) {
+                scalarStartUTF16 = utf16
+                utf16 += byte >= 0xF0 ? 2 : 1
             }
+            if index % Self.checkpointStride == 0 { checkpoints.append(scalarStartUTF16) }
         }
-        self.string = string
+        if bytes.count % Self.checkpointStride == 0 { checkpoints.append(utf16) }
         self.bytes = bytes
-        self.utf16Offsets = offsets
-        self.lineStarts = starts
+        self.lines = LineTable(bytes)
+        self.checkpoints = checkpoints
+    }
+
+    /// The text as a `String`, decoded from `bytes` on each call.
+    public var string: String {
+        String(decoding: bytes, as: UTF8.self)
     }
 
     /// The text of `range`. The range must lie within `bytes` and start and end on scalar boundaries.
@@ -71,23 +104,44 @@ public struct SourceText: Sendable {
         return String(decoding: bytes[range.start..<range.end], as: UTF8.self)
     }
 
-    /// The UTF-16 range matching `range`. The range must lie within `bytes` and start and end on scalar boundaries.
+    /// The UTF-16 range matching `range`. The range must lie within `bytes` and start and end on scalar boundaries;
+    /// an offset inside a multi-byte scalar maps to the scalar's start.
     public func utf16Range(_ range: ByteRange) -> NSRange {
         precondition(range.end <= bytes.count, "the range extends past the end of the text")
-        let start = utf16Offsets[range.start]
-        return NSRange(location: start, length: utf16Offsets[range.end] - start)
+        let start = utf16Offset(ofByte: range.start)
+        return NSRange(location: start, length: utf16Offset(ofByte: range.end) - start)
     }
 
     /// The 1-based number of the line containing `offset`. "\n", "\r\n" and a bare "\r" each end a line, and the line
     /// break belongs to the line it ends. For a range that ends right after a line break, pass `end - 1` to get the
     /// last line the range covers.
     public func line(ofByte offset: Int) -> Int {
-        var low = 0
-        var high = lineStarts.count - 1
-        while low < high {
-            let middle = (low + high + 1) / 2
-            if lineStarts[middle] <= offset { low = middle } else { high = middle - 1 }
+        lines.line(ofByte: offset)
+    }
+
+    /// UTF-16 offset of the scalar containing byte `offset`, or of the end for `bytes.count`.
+    private func utf16Offset(ofByte offset: Int) -> Int {
+        let checkpoint = offset / Self.checkpointStride
+        var utf16 = Int(checkpoints[checkpoint])
+        // The scalar containing the checkpoint byte, whose UTF-16 offset is the one stored.
+        var start = checkpoint * Self.checkpointStride
+        while start < bytes.count, Self.isContinuation(bytes[start]) { start -= 1 }
+        while start < bytes.count {
+            let lead = bytes[start]
+            let next = start + Self.scalarLength(lead)
+            if next > offset { break }
+            utf16 += lead >= 0xF0 ? 2 : 1
+            start = next
         }
-        return low + 1
+        return utf16
+    }
+
+    /// The UTF-8 length of the scalar that `lead` starts.
+    private static func scalarLength(_ lead: UInt8) -> Int {
+        lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4
+    }
+
+    private static func isContinuation(_ byte: UInt8) -> Bool {
+        byte & 0xC0 == 0x80
     }
 }
