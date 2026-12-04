@@ -19,6 +19,10 @@ final class Workspace {
     /// Open note windows by repository-relative path; a note is open in at most one window.
     private(set) var windows: [String: NoteWindowController] = [:]
 
+    /// Notes opened since the folder was, the latest first, at most `recentLimit`.
+    @ObservationIgnored private(set) var recentPaths: [String] = []
+    static let recentLimit = 20
+
     /// Notes with unsaved edits; while any exists the app opts out of sudden termination.
     @ObservationIgnored private var editedNotes: Set<String> = []
 
@@ -77,6 +81,7 @@ final class Workspace {
         files = RepositoryFiles(root: folder)
         images = ImageCache(files: RepositoryFiles(root: folder))
         index = nil
+        recentPaths = []
         generation += 1
         buildTask?.cancel()
         choosesNoteAfterBuild = true
@@ -173,6 +178,7 @@ final class Workspace {
     func openNote(path: String, scrollingTo target: EditorViewController.ScrollTarget? = nil) {
         guard let files else { return }
         preferences.lastNotePath = path
+        noteWasOpened(path)
         if let open = windows[path] {
             open.showWindow(nil)
             if let target { open.editor.scroll(to: target) }
@@ -210,6 +216,24 @@ final class Workspace {
         if windows[previous] === controller { windows[previous] = nil }
         windows[controller.session.path] = controller
         preferences.lastNotePath = controller.session.path
+        noteWasOpened(controller.session.path)
+    }
+
+    private func noteWasOpened(_ path: String) {
+        recentPaths.removeAll { $0 == path }
+        recentPaths.insert(path, at: 0)
+        if recentPaths.count > Self.recentLimit { recentPaths.removeLast(recentPaths.count - Self.recentLimit) }
+    }
+
+    /// The notes quick open lists before anything is typed: the recently opened ones, latest first, without
+    /// `current`, then every other note by path.
+    func quickOpenPaths(excluding current: String) -> [String] {
+        guard let index else { return [] }
+        let notes = Set(index.notes.keys)
+        let recent = recentPaths.filter { $0 != current && notes.contains($0) }
+        let shown = Set(recent)
+        let rest = notes.filter { !shown.contains($0) }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        return recent + rest
     }
 
     /// A panel was pinned or let float: every window moves its panels.

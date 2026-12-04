@@ -10,6 +10,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     let session: NoteSession
     let editor: EditorViewController
     let panels: PanelHost
+    let quickOpen = QuickOpenController()
     private weak var workspace: Workspace?
 
     init(session: NoteSession, workspace: Workspace, cascadeFrom previous: NSWindow?) {
@@ -49,6 +50,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         editor.onThemeChange = { [weak self] theme in
             self?.navigation.tint = theme.muted
             self?.panels.setTheme(theme)
+            self?.quickOpen.setTheme(theme)
         }
         navigation.onBack = { [weak self] in self?.goBack() }
         navigation.onForward = { [weak self] in self?.goForward() }
@@ -67,6 +69,18 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         editor.textView.onTextChange = { [weak self] in self?.panels.closeFloating() }
         editor.textView.onMouseDown = { [weak self] in self?.panels.closeFloating() }
         editor.textView.onEscape = { [weak self] in self?.panels.closeFloating() ?? false }
+
+        quickOpen.paths = { [weak self] in
+            guard let self, let workspace = self.workspace else { return [] }
+            return workspace.quickOpenPaths(excluding: self.session.path)
+        }
+        quickOpen.onClose = { [weak self] in
+            guard let self else { return }
+            self.window?.makeFirstResponder(self.editor.textView)
+        }
+        quickOpen.onOpen = { [weak self] path, newWindow in
+            self?.open(path, scrollingTo: nil, newWindow: newWindow)
+        }
     }
 
     let navigation = TitlebarNavigation()
@@ -192,6 +206,13 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         workspace?.noteWindow(self, movedFrom: previous)
         panels.model.setCurrent(path)
         updateNavigation()
+    }
+
+    // MARK: - Quick open
+
+    /// Shows quick open over this window's page, or focuses its field when it already shows.
+    func showQuickOpen() {
+        quickOpen.show(in: panels.view)
     }
 
     // MARK: - Panels

@@ -56,7 +56,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func openFolder(_ sender: Any?) {
         workspace.presentOpenPanel()
     }
-    @objc func quickOpen(_ sender: Any?) {}
+    @objc func quickOpen(_ sender: Any?) {
+        keyNoteWindow?.showQuickOpen()
+    }
     @objc func saveNote(_ sender: Any?) {
         keyNoteWindow?.save()
     }
@@ -88,7 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(toggleBacklinks(_:)):
             item.state = keyNoteWindow?.panels.model.rightVisible == true ? .on : .off
             return keyNoteWindow != nil
-        case #selector(showSettings(_:)), #selector(quickOpen(_:)),
+        case #selector(quickOpen(_:)):
+            return keyNoteWindow != nil
+        case #selector(showSettings(_:)),
             #selector(actualSize(_:)), #selector(makeTextBigger(_:)), #selector(makeTextSmaller(_:)):
             return false
         case #selector(goBack(_:)):

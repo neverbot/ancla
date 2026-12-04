@@ -195,6 +195,41 @@ enum SnapshotMode {
             controller.panels.model.onTogglePin?(.left)
             await settle(controller.editor)
         },
+        Step(name: "quick-open", window: { readmeWindow?.window }) {
+            guard let workspace else { return }
+            workspace.openNote(path: "readme.md")
+            guard let controller = readmeWindow else { return }
+            await settle(controller.editor)
+            controller.showQuickOpen()
+            controller.quickOpen.setQuery("se")
+            print("snapshot: quick open \"se\" lists \(controller.quickOpen.resultPaths)")
+        },
+        Step(name: "quick-open-night", window: { readmeWindow?.window }) {
+            guard let controller = readmeWindow else { return }
+            controller.editor.setTheme(themed(.night))
+            await settle(controller.editor)
+        },
+        Step(name: "quick-open-no-match", window: { readmeWindow?.window }) {
+            guard let controller = readmeWindow else { return }
+            controller.editor.setTheme(themed(.day))
+            await settle(controller.editor)
+            controller.quickOpen.setQuery("zzz")
+        },
+        Step(name: "quick-open-empty-query", window: { readmeWindow?.window }) {
+            guard let controller = readmeWindow else { return }
+            controller.quickOpen.setQuery("")
+            print("snapshot: quick open lists first \(controller.quickOpen.resultPaths.prefix(4))")
+        },
+        Step(name: "quick-open-small-window", window: { readmeWindow?.window }) {
+            guard let controller = readmeWindow, let window = controller.window else { return }
+            window.setContentSize(NSSize(width: 200, height: 200))
+            window.setContentSize(window.contentMinSize)
+            await settle(controller.editor)
+            print("snapshot: quick open in \(window.contentLayoutRect.size)")
+        },
+        Step(name: "quick-open-closed", snaps: false) {
+            readmeWindow?.quickOpen.close()
+        },
         Step(name: "perf", snaps: false) {
             guard PerfProbe.isRequested, let output, let workspace else { return }
             // The table runs twice: typing that widens a column every key, and typing in a cell that stays
@@ -220,6 +255,7 @@ enum SnapshotMode {
     private static var blocksEditor: EditorViewController? { workspace?.windows["blocks.md"]?.editor }
     private static var imagesEditor: EditorViewController? { workspace?.windows["images.md"]?.editor }
     private static var linksEditor: EditorViewController? { workspace?.windows["links.md"]?.editor }
+    private static var readmeWindow: NoteWindowController? { workspace?.windows["readme.md"] }
     private static var setupWindow: NoteWindowController? { workspace?.windows["guides/setup.md"] }
     private static var setupEditor: EditorViewController? { workspace?.windows["guides/setup.md"]?.editor }
 
