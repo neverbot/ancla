@@ -15,12 +15,18 @@ enum SnapshotMode {
         Step(name: "empty", setup: {})
     ]
 
-    static var isActive: Bool { ProcessInfo.processInfo.environment["ANCLA_SNAPSHOT"] != nil }
+    /// The folder named by `ANCLA_SNAPSHOT`; an empty value counts as unset.
+    static var directory: String? {
+        guard let value = ProcessInfo.processInfo.environment["ANCLA_SNAPSHOT"], !value.isEmpty else { return nil }
+        return value
+    }
+
+    static var isActive: Bool { directory != nil }
 
     private static var output: URL?
 
     static func runIfRequested() {
-        guard let dir = ProcessInfo.processInfo.environment["ANCLA_SNAPSHOT"] else { return }
+        guard let dir = directory else { return }
         let url = URL(fileURLWithPath: dir, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
