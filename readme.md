@@ -1,6 +1,6 @@
 # ancla
 
-Notes in markdown, kept in a git repository.
+Notes in markdown, kept as plain files in a folder.
 
 Ancla is a macOS app for writing notes as plain markdown files in a folder. Each note opens in its own window, on a plain page.
 
