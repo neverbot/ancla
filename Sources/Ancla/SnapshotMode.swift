@@ -22,6 +22,12 @@ enum SnapshotMode {
         Step(name: "open-fixture", snaps: false) {
             await open { try SnapshotFixtures.makeFolder(in: $0) }
         },
+        Step(name: "note-plain", setup: {}),
+        Step(name: "note-edited") {
+            guard let editor = workspace?.windows.values.first?.editor else { return }
+            let end = NSRange(location: (editor.textView.string as NSString).length, length: 0)
+            editor.textView.insertText("Typed.", replacementRange: end)
+        },
     ]
 
     private static var workspace: Workspace? { (NSApp.delegate as? AppDelegate)?.workspace }

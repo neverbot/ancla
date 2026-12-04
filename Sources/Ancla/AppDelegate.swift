@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        // One note per window: no window tabs and no tab items in the menus.
+        NSWindow.allowsAutomaticWindowTabbing = false
         NSApp.mainMenu = MainMenu.build(target: self)
     }
 
@@ -37,8 +39,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    /// Unsaved notes are saved without asking; when one cannot be saved the app stays open with the reason shown.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        .terminateNow
+        if SnapshotMode.isActive { return .terminateNow }
+        return workspace.saveAllNotes() ? .terminateNow : .terminateCancel
+    }
+
+    private var keyNoteWindow: NoteWindowController? {
+        NSApp.keyWindow?.windowController as? NoteWindowController
     }
 
     // MARK: - Menu actions
@@ -48,7 +56,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         workspace.presentOpenPanel()
     }
     @objc func quickOpen(_ sender: Any?) {}
-    @objc func saveNote(_ sender: Any?) {}
+    @objc func saveNote(_ sender: Any?) {
+        keyNoteWindow?.save()
+    }
     @objc func toggleNoteList(_ sender: Any?) {}
     @objc func toggleBacklinks(_ sender: Any?) {}
     @objc func actualSize(_ sender: Any?) {}
@@ -61,8 +71,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         switch item.action {
         case #selector(openFolder(_:)):
             return true
+        case #selector(saveNote(_:)):
+            return keyNoteWindow.map { !$0.session.isReadOnly } ?? false
         case #selector(showSettings(_:)), #selector(quickOpen(_:)),
-            #selector(saveNote(_:)), #selector(toggleNoteList(_:)), #selector(toggleBacklinks(_:)),
+            #selector(toggleNoteList(_:)), #selector(toggleBacklinks(_:)),
             #selector(actualSize(_:)), #selector(makeTextBigger(_:)), #selector(makeTextSmaller(_:)),
             #selector(goBack(_:)), #selector(goForward(_:)):
             return false

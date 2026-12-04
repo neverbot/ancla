@@ -1,0 +1,75 @@
+import AppKit
+import Foundation
+import Testing
+@testable import AnclaEditor
+
+@Suite struct NoteFileTests {
+    static let unusual = "\u{FEFF}---\r\ntitle: x\r\n---\r\n# A  \r\n\rb\u{2028}c\u{2029}d e\u{301} 👩‍👩‍👧\t\n[[w]] <x> \\* "
+
+    @Test func loadsUTF8AndItsLineEnding() throws {
+        let folder = try TemporaryFolder(files: ["a.md": "# A\r\n\r\nline\r\n"])
+        defer { folder.remove() }
+        let note = try NoteFile.load("a.md", from: RepositoryFiles(root: folder.url))
+        #expect(note.text == "# A\r\n\r\nline\r\n")
+        #expect(note.lineEnding == .crlf)
+        #expect(note.problem == nil)
+        #expect(note.onDisk == Data("# A\r\n\r\nline\r\n".utf8))
+    }
+
+    @Test func refusesANoteThatIsTooLarge() throws {
+        let folder = try TemporaryFolder(files: ["big.md": String(repeating: "a", count: 100)])
+        defer { folder.remove() }
+        let note = try NoteFile.load("big.md", from: RepositoryFiles(root: folder.url), maxSize: 10)
+        #expect(note.problem == .tooLarge)
+        #expect(note.text == "")
+    }
+
+    @Test func marksBytesThatAreNotUTF8() {
+        let note = NoteFile(onDisk: Data([0x63, 0x61, 0x66, 0xE9, 0x0A]))
+        #expect(note.problem == .notUTF8)
+    }
+
+    @Test func savingUnchangedTextLeavesTheFileUntouched() throws {
+        let folder = try TemporaryFolder(files: ["a.md": Self.unusual])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        let url = folder.url.appendingPathComponent("a.md")
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: url.path)
+        var note = try NoteFile.load("a.md", from: files)
+        let written = try note.save(text: note.text, to: "a.md", in: files)
+        #expect(written == nil)
+        let date = try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
+        #expect(date == Date(timeIntervalSince1970: 1_000_000))
+    }
+
+    @Test func savingChangedTextWritesExactlyIt() throws {
+        let folder = try TemporaryFolder(files: ["a.md": "x\r\n"])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        var note = try NoteFile.load("a.md", from: files)
+        let written = try note.save(text: "x\r\ny\r\n", to: "a.md", in: files)
+        let back = try files.read("a.md")
+        #expect(written == Data("x\r\ny\r\n".utf8))
+        #expect(back == Data("x\r\ny\r\n".utf8))
+        let again = try note.save(text: "x\r\ny\r\n", to: "a.md", in: files)
+        #expect(again == nil)
+    }
+
+    /// The editor shows the text in a TextKit 2 text view; what it gives back must be the file's bytes.
+    @Test @MainActor func textKit2ViewGivesBackEveryByte() throws {
+        let note = NoteFile(onDisk: Data(Self.unusual.utf8))
+        let content = NSTextContentStorage()
+        let layout = NSTextLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: 400, height: CGFloat.greatestFiniteMagnitude))
+        layout.textContainer = container
+        content.addTextLayoutManager(layout)
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 400), textContainer: container)
+        view.isRichText = false
+        view.string = note.text
+        view.font = .monospacedSystemFont(ofSize: 16, weight: .regular)
+        let bytes = NoteBytes.toWrite(text: view.string, onDisk: note.onDisk)
+        let usesTextKit2 = view.textLayoutManager != nil
+        #expect(bytes == nil)
+        #expect(usesTextKit2)
+    }
+}

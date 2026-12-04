@@ -11,6 +11,11 @@ final class Workspace {
     private(set) var files: RepositoryFiles?
     private(set) var index: RepositoryIndex?
     private(set) var isIndexing = false
+    /// Open note windows by repository-relative path; a note is open in at most one window.
+    private(set) var windows: [String: NoteWindowController] = [:]
+
+    /// Notes with unsaved edits; while any exists the app opts out of sudden termination.
+    @ObservationIgnored private var editedNotes: Set<String> = []
 
     /// The folder whose security-scoped access was started, stopped when another folder opens.
     @ObservationIgnored private var accessedFolder: URL?
@@ -37,8 +42,10 @@ final class Workspace {
         activate(url)
     }
 
-    /// Opens `folder`, a folder the user picked, and remembers it for the next launch.
+    /// Opens `folder`, a folder the user picked, and remembers it for the next launch. The open notes are saved and
+    /// closed first; when one cannot be saved nothing changes.
     func open(folder: URL) {
+        guard closeAllNotes() else { return }
         if root?.standardizedFileURL != folder.standardizedFileURL { preferences.lastNotePath = nil }
         preferences.folderBookmark = try? FolderAccess.bookmark(for: folder)
         activate(folder)
@@ -134,9 +141,53 @@ final class Workspace {
         openNote(path: path)
     }
 
-    /// Shows the note at `path` and remembers it for the next launch.
+    /// Shows the note at `path`, bringing its window forward when it is already open, and remembers it for the next
+    /// launch.
     func openNote(path: String) {
+        guard let files else { return }
         preferences.lastNotePath = path
+        if let open = windows[path] {
+            open.showWindow(nil)
+            return
+        }
+        let session = NoteSession(path: path)
+        session.load(from: files)
+        let previous = (NSApp.keyWindow?.windowController as? NoteWindowController)?.window
+            ?? windows.values.first?.window
+        let controller = NoteWindowController(session: session, workspace: self, cascadeFrom: previous)
+        windows[path] = controller
+        controller.showWindow(nil)
+        welcome?.window.orderOut(nil)
+    }
+
+    /// Saves every note with unsaved edits. On the first failure shows why and returns false.
+    func saveAllNotes() -> Bool {
+        windows.values.allSatisfy { $0.saveIfEdited() }
+    }
+
+    /// Saves and closes every note window. Returns false, leaving the windows open, when a note cannot be saved.
+    func closeAllNotes() -> Bool {
+        guard saveAllNotes() else { return false }
+        for controller in Array(windows.values) { controller.window?.close() }
+        return true
+    }
+
+    func noteWindowWillClose(_ controller: NoteWindowController) {
+        if windows[controller.session.path] === controller { windows[controller.session.path] = nil }
+    }
+
+    func noteWindowDidBecomeKey(_ controller: NoteWindowController) {
+        preferences.lastNotePath = controller.session.path
+    }
+
+    func noteEditedDidChange(path: String, edited: Bool) {
+        let wasEmpty = editedNotes.isEmpty
+        if edited { editedNotes.insert(path) } else { editedNotes.remove(path) }
+        if wasEmpty, !editedNotes.isEmpty {
+            ProcessInfo.processInfo.disableSuddenTermination()
+        } else if !wasEmpty, editedNotes.isEmpty {
+            ProcessInfo.processInfo.enableSuddenTermination()
+        }
     }
 
     // MARK: - Welcome page
