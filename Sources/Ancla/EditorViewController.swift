@@ -488,6 +488,9 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let clock = ContinuousClock()
         let start = clock.now
         applier.apply(rendering, revealed: revealed, ranges: ranges, to: storage)
+        // Styles change line heights after the edit that laid the page out: a large edit (an undo that brings
+        // back the whole note) would otherwise keep the page cut at the height of the unstyled text.
+        if !ranges.isEmpty { relayOutViewport() }
         PerfProbe.shared?.recordApply(clock.now - start)
         needsFullApply = false
         pendingEdits = nil
