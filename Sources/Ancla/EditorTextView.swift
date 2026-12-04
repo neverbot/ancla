@@ -6,6 +6,8 @@ import AppKit
 @MainActor
 final class EditorTextView: NSTextView {
     weak var session: NoteSession?
+    /// The text layout manager's delegate, which it does not retain.
+    var blockLayoutDelegate: BlockLayoutDelegate?
 
     private var lineEnding: LineEnding { session?.lineEnding ?? .lf }
 
@@ -55,6 +57,38 @@ final class EditorTextView: NSTextView {
         guard isEditable else { return false }
         insertText(lineEnding.normalize(text), replacementRange: rangeForUserTextChange)
         return true
+    }
+
+    /// The task box drawn at a character index, as the range of its three characters; nil when no box is drawn
+    /// there.
+    var taskBoxAt: ((Int) -> NSRange?)?
+
+    /// A click on a drawn task box flips it, as one undoable edit of its middle character, and leaves the selection
+    /// where it was.
+    override func mouseDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.shift, .command, .option, .control])
+        if isEditable, event.clickCount == 1, modifiers.isEmpty {
+            let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+            if let box = taskBoxAt?(index) {
+                toggleTask(box)
+                return
+            }
+        }
+        super.mouseDown(with: event)
+    }
+
+    private func toggleTask(_ box: NSRange) {
+        let text = string as NSString
+        guard NSMaxRange(box) <= text.length, let replacement = TaskToggle.toggled(text.substring(with: box)) else {
+            return
+        }
+        let middle = NSRange(location: box.location + 1, length: 1)
+        let selection = selectedRanges
+        guard shouldChangeText(in: middle, replacementString: replacement), let storage = textStorage else { return }
+        storage.replaceCharacters(in: middle, with: replacement)
+        didChangeText()
+        undoManager?.setActionName(String(localized: "Toggle Task"))
+        selectedRanges = selection
     }
 
     override func didChangeText() {

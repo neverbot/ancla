@@ -30,7 +30,17 @@ final class StyleApplier {
         self.rendering = rendering
         let text = storage.string as NSString
         guard text.length > 0, text.length == rendering.utf16Length else { return }
-        let paragraphs = Self.paragraphs(covering: ranges, in: text)
+        // A table's columns depend on every row, and a code block's first and last drawn lines depend on its
+        // fences, so a change in one line restyles the whole block.
+        var covered = ranges
+        for table in rendering.plan.tables where ranges.contains(where: { $0.intersects(table.range) }) {
+            covered.append(table.range)
+        }
+        for run in rendering.plan.runs {
+            guard case .codeBlock = run.role, ranges.contains(where: { $0.intersects(run.range) }) else { continue }
+            covered.append(run.range)
+        }
+        let paragraphs = Self.paragraphs(covering: covered, in: text)
         guard !paragraphs.isEmpty else { return }
         storage.beginEditing()
         for paragraph in paragraphs {
@@ -62,6 +72,8 @@ final class StyleApplier {
             return theme.base
         }
         attributes[.anclaLink] = nil
+        attributes[.anclaTaskBox] = nil
+        attributes[.kern] = nil
         return attributes
     }
 
@@ -73,15 +85,28 @@ final class StyleApplier {
         storage.setAttributes(theme.base, range: range)
         let plan = rendering.plan
         var listItems: [(prefix: UTF16Range, part: NSRange)] = []
+        var codeBlocks: [(run: UTF16Range, language: String?)] = []
+        var tables: Set<Int> = []
+        var taskBoxes: [Int: Bool] = [:]
         for run in plan.runs {
             guard let part = Self.clip(run.range, to: range) else { continue }
-            if case .listItem(let prefix) = run.role {
+            switch run.role {
+            case .listItem(let prefix):
                 listItems.append((prefix, part))
-            } else {
+            case .codeBlock(let language):
+                codeBlocks.append((run.range, language))
+                styleRun(run, part: part, rendering: rendering, storage: storage)
+            case .tableRow(let table, _):
+                tables.insert(table)
+                styleRun(run, part: part, rendering: rendering, storage: storage)
+            case .taskBox(let done):
+                taskBoxes[run.range.location] = done
+            default:
                 styleRun(run, part: part, rendering: rendering, storage: storage)
             }
         }
         var hidden: [NSRange] = []
+        var replaced: [(marker: Marker, part: NSRange)] = []
         for marker in plan.markers {
             guard let part = Self.clip(marker.range, to: range) else { continue }
             switch MarkerVisibility.visibility(of: marker, revealed: revealed) {
@@ -92,6 +117,7 @@ final class StyleApplier {
                 hidden.append(part)
             case .replaced:
                 storage.addAttribute(.foregroundColor, value: NSColor.clear, range: part)
+                replaced.append((marker, part))
             }
         }
         collapseHiddenLines(hidden, text: text, storage: storage)
@@ -99,6 +125,154 @@ final class StyleApplier {
         for (prefix, part) in listItems where prefix.length > 0 && prefix.end <= text.length {
             let width = storage.attributedSubstring(from: prefix.nsRange).size().width
             indent(part, storage: storage) { style in style.headIndent = max(style.headIndent, width) }
+        }
+        for block in codeBlocks {
+            decorateCodeBlock(block.run, language: block.language, rendering: rendering, revealed: revealed,
+                              within: range, text: text, storage: storage)
+        }
+        for table in tables.sorted() where table < plan.tables.count {
+            layOutTable(plan.tables[table], within: range, text: text, storage: storage)
+        }
+        for (marker, part) in replaced {
+            switch marker.kind {
+            case .task:
+                guard let done = taskBoxes[marker.range.location], marker.range.length == 3 else { continue }
+                storage.addAttribute(
+                    .anclaTaskBox, value: TaskBoxDecoration(isDone: done, border: theme.muted, fill: theme.ink),
+                    range: part)
+            case .thematicBreak:
+                storage.addAttribute(
+                    .anclaBlock, value: RuleDecoration(color: theme.rule), range: text.paragraphRange(for: part))
+            default:
+                break
+            }
+        }
+    }
+
+    // MARK: Blocks
+
+    /// Marks each line of the code block `run` inside `range`. The block's first and last drawn lines have room
+    /// above and below; a hidden fence line is not drawn, so the room goes to the line next to it. The language
+    /// shows on the first drawn line while the fences are hidden.
+    private func decorateCodeBlock(
+        _ run: UTF16Range, language: String?, rendering: EditorRendering, revealed: RevealedLines, within range: NSRange,
+        text: NSString, storage: NSTextStorage
+    ) {
+        guard run.length > 0, run.end <= text.length else { return }
+        let opening = text.paragraphRange(for: NSRange(location: run.location, length: 0))
+        let closing = text.paragraphRange(for: NSRange(location: run.end - 1, length: 0))
+        let block = NSRange(location: opening.location, length: NSMaxRange(closing) - opening.location)
+        var first = opening
+        var last = closing
+        var fencesHidden = false
+        for marker in Self.markers(in: block, of: rendering.plan) where marker.kind == .fence {
+            guard MarkerVisibility.visibility(of: marker, revealed: revealed) == .hidden else { continue }
+            fencesHidden = true
+            if marker.range.location < NSMaxRange(opening) { first.location = NSMaxRange(opening) }
+            if marker.range.location >= closing.location, closing.location > opening.location {
+                last.location = closing.location - 1
+            }
+        }
+        if first.location > last.location {
+            // Nothing between hidden fences: the block is drawn on its fence lines.
+            first = opening
+            last = closing
+        } else {
+            first = text.paragraphRange(for: NSRange(location: first.location, length: 0))
+            last = text.paragraphRange(for: NSRange(location: last.location, length: 0))
+        }
+        guard let part = Self.clip(UTF16Range(location: first.location, length: NSMaxRange(last) - first.location),
+                                   to: range)
+        else { return }
+        var location = part.location
+        while location < NSMaxRange(part) {
+            let line = text.paragraphRange(for: NSRange(location: location, length: 0))
+            let isFirst = line.location == first.location
+            let isLast = line.location == last.location
+            let decoration = CodeBlockDecoration(
+                isFirst: isFirst, isLast: isLast, language: language, showsLanguage: fencesHidden,
+                fill: theme.code, labelColor: theme.codeLabel)
+            storage.addAttribute(.anclaBlock, value: decoration, range: line)
+            if isFirst || isLast {
+                indent(line, storage: storage) { style in
+                    if isFirst { style.paragraphSpacingBefore = Self.codeBlockPadding }
+                    if isLast { style.paragraphSpacing = Self.codeBlockPadding }
+                }
+            }
+            location = NSMaxRange(line)
+        }
+    }
+
+    /// The plan's markers that start inside `range`; the plan keeps them sorted by location.
+    static func markers(in range: NSRange, of plan: StylePlan) -> ArraySlice<Marker> {
+        let markers = plan.markers
+        var low = 0
+        var high = markers.count
+        while low < high {
+            let middle = (low + high) / 2
+            if markers[middle].range.location < range.location { low = middle + 1 } else { high = middle }
+        }
+        var end = low
+        while end < markers.count, markers[end].range.location < NSMaxRange(range) { end += 1 }
+        return markers[low..<end]
+    }
+
+    static let codeBlockPadding: CGFloat = 12
+
+    /// Lines up the columns of `table` with kerning, measured in the styled text, and marks its rows. Skipped unless
+    /// the whole table is inside `range`.
+    private func layOutTable(_ table: PlannedTable, within range: NSRange, text: NSString, storage: NSTextStorage) {
+        guard table.range.location >= range.location, table.range.end <= NSMaxRange(range),
+              table.cells.count == table.pipes.count
+        else { return }
+        // Each cell's segment runs from the pipe before it to the pipe after it, blanks included.
+        var segments: [[(range: NSRange, pipeBefore: Int?)]] = []
+        for (cells, pipes) in zip(table.cells, table.pipes) {
+            segments.append(cells.map { cell in
+                let before = pipes.last { $0.end <= cell.location }
+                let after = pipes.first { $0.location >= cell.end }
+                let start = before?.end ?? cell.location
+                let end = after?.location ?? cell.end
+                return (NSRange(location: start, length: max(end - start, 0)), before?.location)
+            })
+        }
+        let widths = segments.map { row in
+            row.map { Double(storage.attributedSubstring(from: $0.range).size().width) }
+        }
+        let padding = TableLayout.padding(widths: widths, alignments: table.alignments)
+        var kerning: [Int: Double] = [:]
+        for (row, cells) in segments.enumerated() {
+            for (column, segment) in cells.enumerated() {
+                let pad = padding[row][column]
+                var after = pad.after
+                if let pipe = segment.pipeBefore {
+                    kerning[pipe, default: 0] += pad.before
+                } else {
+                    after += pad.before
+                }
+                let last = segment.range.length > 0 ? NSMaxRange(segment.range) - 1 : segment.pipeBefore
+                if let last { kerning[last, default: 0] += after }
+            }
+        }
+        for (location, kern) in kerning where kern > 0 && location < text.length {
+            storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
+        }
+        var rows: [NSRange] = []
+        var tableWidth: CGFloat = 0
+        for cells in table.cells {
+            guard let firstCell = cells.first else { continue }
+            let line = text.paragraphRange(for: NSRange(location: firstCell.location, length: 0))
+            var content = line
+            while content.length > 0, [10, 13].contains(text.character(at: NSMaxRange(content) - 1)) {
+                content.length -= 1
+            }
+            tableWidth = max(tableWidth, storage.attributedSubstring(from: content).size().width)
+            rows.append(line)
+        }
+        for (row, line) in rows.enumerated() {
+            let decoration = TableRowDecoration(
+                isHeader: row == 0, tableWidth: tableWidth.rounded(.up), fill: theme.code, rule: theme.rule)
+            storage.addAttribute(.anclaBlock, value: decoration, range: line)
         }
     }
 
@@ -115,9 +289,11 @@ final class StyleApplier {
         case .strikethrough:
             storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: part)
         case .codeSpan:
-            storage.addAttributes([.font: theme.codeFont, .anclaCodeSpan: true], range: part)
+            storage.addAttributes([.font: theme.codeFont, .anclaCodeSpan: theme.code], range: part)
         case .codeBlock:
             storage.addAttributes([.font: theme.codeFont, .paragraphStyle: codeBlockParagraph], range: part)
+        case .tableRow:
+            storage.addAttribute(.font, value: theme.codeFont, range: part)
         case .frontMatter:
             storage.addAttributes([.font: theme.codeFont, .foregroundColor: theme.muted], range: part)
         case .blockQuote:
@@ -136,7 +312,7 @@ final class StyleApplier {
                 range: part)
         case .task(let done):
             if done { storage.addAttribute(.foregroundColor, value: theme.muted, range: part) }
-        case .math, .thematicBreak, .image, .taskBox, .tableRow, .listItem:
+        case .math, .thematicBreak, .image, .taskBox, .listItem:
             break
         }
     }

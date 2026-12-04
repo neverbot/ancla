@@ -47,6 +47,24 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         super.init(nibName: nil, bundle: nil)
         textView.delegate = self
         textView.textStorage?.delegate = self
+        textView.taskBoxAt = { [weak self] index in self?.taskBox(at: index) }
+    }
+
+    /// The task box whose characters hold or border `index`, while it is drawn as a box in the applied rendering.
+    func taskBox(at index: Int) -> NSRange? {
+        guard let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
+              rendering.utf16Length == storage.length
+        else { return nil }
+        let revealed = RevealedLines(currentRevealedLines())
+        for run in rendering.plan.runs {
+            guard case .taskBox = run.role, run.range.location <= index, index <= run.range.end else { continue }
+            let drawn = rendering.plan.markers.contains {
+                $0.kind == .task && $0.range == run.range
+                    && MarkerVisibility.visibility(of: $0, revealed: revealed) == .replaced
+            }
+            if drawn { return run.range.nsRange }
+        }
+        return nil
     }
 
     @available(*, unavailable)

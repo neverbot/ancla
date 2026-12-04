@@ -43,6 +43,32 @@ enum SnapshotFixtures {
                 Dig a hole twice as wide as the pot. Back to the [diary](../readme.md).
 
                 """,
+            "blocks.md": """
+                # Blocks
+
+                Text with `inline code` before the blocks.
+
+                ```swift
+                let beds = ["north", "south"]
+                for bed in beds { water(bed, litres: 4) }
+                ```
+
+                | Bed | Plants | Litres |
+                |:----|:------:|-------:|
+                | North | Roses and a long row of lavender | 4 |
+                | South | Tulips | 12 |
+
+                > Water early, before the sun reaches the beds.
+
+                ---
+
+                - [x] Mend the fence
+                - [ ] Order seeds
+                - [ ] Turn the compost
+
+                The end.
+
+                """,
             "long.md": longNote(kilobytes: 50),
         ])
     }

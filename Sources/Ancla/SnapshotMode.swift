@@ -1,3 +1,4 @@
+import AnclaEditor
 import AppKit
 
 /// Development aid: with `ANCLA_SNAPSHOT=<dir>` set, the app runs each step in `steps`, waits for the window to
@@ -11,6 +12,8 @@ enum SnapshotMode {
         let name: String
         /// False for a step that only changes state, photographed by the steps after it.
         var snaps = true
+        /// The window to photograph; the key window when nil.
+        var window: (@MainActor () -> NSWindow?)? = nil
         let setup: @MainActor () async -> Void
     }
 
@@ -46,6 +49,34 @@ enum SnapshotMode {
             editor.textView.setSelectedRange(NSRange(location: code.location + 2, length: 0))
             await settle(editor)
         },
+        Step(name: "blocks-day", window: { blocksEditor?.view.window }) {
+            guard let workspace else { return }
+            workspace.openNote(path: "blocks.md")
+            guard let editor = blocksEditor else { return }
+            await settle(editor)
+            caretAtEnd(editor)
+        },
+        Step(name: "blocks-night", window: { blocksEditor?.view.window }) {
+            guard let editor = blocksEditor else { return }
+            editor.setTheme(themed(.night))
+            await settle(editor)
+        },
+        Step(name: "blocks-caret-in-code", window: { blocksEditor?.view.window }) {
+            guard let editor = blocksEditor else { return }
+            editor.setTheme(themed(.day))
+            await settle(editor)
+            let code = (editor.textView.string as NSString).range(of: "for bed")
+            editor.textView.setSelectedRange(NSRange(location: code.location + 2, length: 0))
+        },
+        Step(name: "blocks-task-clicked", window: { blocksEditor?.view.window }) {
+            guard let editor = blocksEditor else { return }
+            caretAtEnd(editor)
+            // Lets the restyled lines be laid out before their positions are read.
+            try? await Task.sleep(for: .milliseconds(300))
+            let box = (editor.textView.string as NSString).range(of: "[ ] Order")
+            click(editor.textView, at: NSRange(location: box.location + 1, length: 1))
+            await settle(editor)
+        },
         Step(name: "perf", snaps: false) {
             guard PerfProbe.isRequested, let output, let workspace else { return }
             workspace.openNote(path: "long.md")
@@ -59,6 +90,33 @@ enum SnapshotMode {
     ]
 
     private static var readmeEditor: EditorViewController? { workspace?.windows["readme.md"]?.editor }
+    private static var blocksEditor: EditorViewController? { workspace?.windows["blocks.md"]?.editor }
+
+    /// Sends a single click to the middle of the characters `range` of `textView`.
+    private static func click(_ textView: NSTextView, at range: NSRange) {
+        guard let window = textView.window else { return }
+        let screenRect = textView.firstRect(forCharacterRange: range, actualRange: nil)
+        let point = window.convertPoint(fromScreen: NSPoint(x: screenRect.midX, y: screenRect.midY))
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            else { continue }
+            if type == .leftMouseDown { textView.mouseDown(with: event) } else { textView.mouseUp(with: event) }
+        }
+    }
+
+    private static func caretAtEnd(_ editor: EditorViewController) {
+        let end = (editor.textView.string as NSString).length
+        editor.textView.setSelectedRange(NSRange(location: end, length: 0))
+    }
+
+    /// The default theme in `variant`, at normal size and contrast.
+    private static func themed(_ variant: Variant) -> ThemeAttributes {
+        ThemeAttributes(
+            theme: .builtIn(workspace?.preferences.theme ?? .typewriter), variant: variant, scale: 1,
+            increasedContrast: false)
+    }
 
     /// Waits until the editor's text has its rendering applied.
     private static func settle(_ editor: EditorViewController) async {
@@ -112,7 +170,7 @@ enum SnapshotMode {
                 guard step.snaps else { continue }
                 number += 1
                 try? await Task.sleep(for: .milliseconds(800))
-                snap(String(format: "%02d-%@", number, step.name), window: nil)
+                snap(String(format: "%02d-%@", number, step.name), window: step.window?())
             }
             NSApp.terminate(nil)
         }

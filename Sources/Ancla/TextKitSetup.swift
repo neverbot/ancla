@@ -13,9 +13,12 @@ enum TextKitSetup {
         let container = NSTextContainer(size: NSSize(width: columnWidth, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = false
         layoutManager.textContainer = container
+        let blocks = BlockLayoutDelegate()
+        layoutManager.delegate = blocks
         contentStorage.addTextLayoutManager(layoutManager)
 
         let view = EditorTextView(frame: NSRect(x: 0, y: 0, width: columnWidth, height: 100), textContainer: container)
+        view.blockLayoutDelegate = blocks
         view.isRichText = false
         view.importsGraphics = false
         view.allowsUndo = true

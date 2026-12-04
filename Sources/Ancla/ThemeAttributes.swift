@@ -4,7 +4,7 @@ import AppKit
 extension NSAttributedString.Key {
     /// On link text: the index of the link in the rendering's plan.
     static let anclaLink = NSAttributedString.Key("anclaLink")
-    /// On the characters of a code span, delimiters included.
+    /// On the characters of a code span, delimiters included: the background colour drawn behind them.
     static let anclaCodeSpan = NSAttributedString.Key("anclaCodeSpan")
 }
 
@@ -18,6 +18,8 @@ struct ThemeAttributes {
     let palette: Palette
 
     let paper, ink, muted, code, rule, amber: NSColor
+    /// Muted, readable on the Code background.
+    let codeLabel: NSColor
 
     let bodyFont: NSFont
     /// Code spans, code blocks, front matter and tables.
@@ -45,6 +47,7 @@ struct ThemeAttributes {
         code = Self.color(palette.code)
         rule = Self.color(palette.rule)
         amber = Self.color(palette.amber)
+        codeLabel = Self.color(palette.mutedOnCode)
 
         let type = theme.typography
         let bodySize = CGFloat(type.bodySize * scale)
