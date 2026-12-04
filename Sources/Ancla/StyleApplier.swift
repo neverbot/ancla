@@ -92,9 +92,13 @@ final class StyleApplier {
 
     /// The attributes for text typed at `location`: those of the character before it, unless that character is
     /// markup or there is none, then the base attributes. Text typed after a closing `)` or `*` is plain.
-    func typingAttributes(at location: Int, in storage: NSTextStorage) -> [NSAttributedString.Key: Any] {
+    /// `version` is the text's current version: the markers of an older rendering sit at stale offsets and are not
+    /// consulted, so only hidden characters fall back to the base attributes until the new rendering arrives.
+    func typingAttributes(
+        at location: Int, in storage: NSTextStorage, version: Int
+    ) -> [NSAttributedString.Key: Any] {
         guard location > 0, location <= storage.length else { return theme.base }
-        if let rendering, rendering.utf16Length == storage.length,
+        if let rendering, rendering.version == version, rendering.utf16Length == storage.length,
            rendering.plan.markers.contains(where: { $0.range.location < location && location <= $0.range.end }) {
             return theme.base
         }

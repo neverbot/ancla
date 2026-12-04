@@ -286,7 +286,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         needsFullApply = false
         pendingEdits = nil
         appliedRevealed = revealedRanges
-        textView.typingAttributes = applier.typingAttributes(at: textView.selectedRange().location, in: storage)
+        textView.typingAttributes = applier.typingAttributes(at: textView.selectedRange().location, in: storage, version: version)
         onApply?(rendering.version)
     }
 
@@ -358,7 +358,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     func textViewDidChangeSelection(_ notification: Notification) {
         guard let storage = textView.textStorage, !textView.hasMarkedText() else { return }
         defer {
-            textView.typingAttributes = applier.typingAttributes(at: textView.selectedRange().location, in: storage)
+            textView.typingAttributes = applier.typingAttributes(at: textView.selectedRange().location, in: storage, version: version)
         }
         guard let rendering = applier.rendering, rendering.version == version,
               rendering.utf16Length == storage.length
