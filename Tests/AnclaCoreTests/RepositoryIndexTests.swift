@@ -209,6 +209,15 @@ import Testing
         #expect(badCheck.problem == .missingAnchor)
     }
 
+    @Test func checksAnchorsToTheSameNoteAgainstItsCurrentText() {
+        let snapshot = RepositorySnapshot(files: ["a.md", "b.md"], directories: [])
+        let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "b.md" ? "# Old\n" : "").utf8) }
+        let current = MarkdownDocument("# Fresh\n\n[x](#fresh) [y](a.md#fresh) [z](b.md#fresh) [w](#gone)\n")
+        let problems = current.links.map { index.check($0, from: "a.md", current: current.summary).problem }
+        let expected: [LinkProblem?] = [nil, nil, .missingAnchor, .missingAnchor]
+        #expect(problems == expected)
+    }
+
     @Test func backlinksCarryTheirLine() {
         let backlinks = index().backlinks(to: "guides/setup.md")
         let contexts = backlinks.map(\.context)

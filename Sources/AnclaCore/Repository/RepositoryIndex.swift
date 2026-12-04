@@ -155,8 +155,13 @@ public struct RepositoryIndex: Sendable {
     }
 
     /// Resolves a link of a note's current text, which may differ from the indexed one, against the indexed notes.
-    public func check(_ link: Link, from notePath: String) -> LinkCheck {
+    /// With `current`, the summary of that text, a link to a heading of the note itself is checked against the
+    /// current headings, so a heading typed since the last save counts.
+    public func check(_ link: Link, from notePath: String, current: DocumentSummary? = nil) -> LinkCheck {
         let resolution = resolver.resolve(link, from: notePath)
+        if let current, case .note(let path, _) = resolution, path == notePath {
+            return LinkCheck(resolution: resolution, problem: Self.problem(resolution, link: link) { _ in current })
+        }
         return LinkCheck(resolution: resolution, problem: Self.problem(resolution, link: link, notes: notes))
     }
 
@@ -225,6 +230,13 @@ public struct RepositoryIndex: Sendable {
     /// heading's; a fragment whose last part is empty or a block reference (`Parent#^id`) is not checked. Block
     /// references (`#^id`) and fragments of notes that could not be read are not checked.
     static func problem(_ resolution: LinkResolution, link: Link, notes: [String: Note]) -> LinkProblem? {
+        problem(resolution, link: link) { notes[$0]?.summary }
+    }
+
+    /// The problem of `resolution`, reading a note's headings from `summary(path)`.
+    static func problem(
+        _ resolution: LinkResolution, link: Link, summary: (String) -> DocumentSummary?
+    ) -> LinkProblem? {
         switch resolution {
         case .external, .file, .directory:
             return nil
@@ -237,7 +249,9 @@ public struct RepositoryIndex: Sendable {
         case .ambiguous:
             return .ambiguous
         case .note(let path, let fragment):
-            guard let note = notes[path], let fragment, !fragment.isEmpty, !fragment.hasPrefix("^") else { return nil }
+            guard let note = summary(path), let fragment, !fragment.isEmpty, !fragment.hasPrefix("^") else {
+                return nil
+            }
             let anchors: [String]
             if link.kind == .wiki || link.kind == .wikiEmbed {
                 let last = lastHeading(fragment)
@@ -246,7 +260,7 @@ public struct RepositoryIndex: Sendable {
             } else {
                 anchors = [fragment.lowercased()]
             }
-            return note.summary.headings.contains { anchors.contains($0.slug) } ? nil : .missingAnchor
+            return note.headings.contains { anchors.contains($0.slug) } ? nil : .missingAnchor
         }
     }
 
