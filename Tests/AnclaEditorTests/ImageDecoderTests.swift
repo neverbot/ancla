@@ -154,3 +154,59 @@ import UniformTypeIdentifiers
         [UInt8(value & 0xFF), UInt8(value >> 8)]
     }
 }
+
+extension ImageDecoderTests {
+    /// A flat grey image of `width` × `height` pixels in `type`, compressed where the format allows.
+    static func flatImage(width: Int, height: Int, type: UTType) -> Data {
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+        context.setFillColor(gray: 0.5, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)!
+        let properties = [kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFCompression: 5]] as CFDictionary
+        CGImageDestinationAddImage(destination, context.makeImage()!, properties)
+        CGImageDestinationFinalize(destination)
+        return data as Data
+    }
+
+    /// GIF and TIFF decoders build the whole image before downsampling it, so they get a lower pixel cap than PNG.
+    @Test func formatsDecodedWholeHaveALowerCap() {
+        let gif = Self.flatImage(width: 4_200, height: 4_000, type: .gif)
+        let tiff = Self.flatImage(width: 4_200, height: 4_000, type: .tiff)
+        let png = Self.flatImage(width: 4_200, height: 4_000, type: .png)
+        let smallGIF = Self.flatImage(width: 400, height: 300, type: .gif)
+        let gifHeader = ImageDecoder.header(of: gif)
+        let tiffHeader = ImageDecoder.header(of: tiff)
+        let pngHeader = ImageDecoder.header(of: png)
+        let smallHeader = ImageDecoder.header(of: smallGIF)
+        // The files themselves are sound: their headers state the size, which only the cap refuses.
+        let gifWidth = Self.statedWidth(gif)
+        let tiffWidth = Self.statedWidth(tiff)
+        #expect(gifWidth == 4_200)
+        #expect(tiffWidth == 4_200)
+        #expect(gifHeader == nil)
+        #expect(tiffHeader == nil)
+        #expect(pngHeader?.pixelWidth == 4_200)
+        #expect(smallHeader?.pixelWidth == 400)
+    }
+
+    static func statedWidth(_ data: Data) -> Int? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        else { return nil }
+        return (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue
+    }
+
+    @Test func pixelCapsPerFormat() {
+        let gif = ImageDecoder.maxPixels(forType: UTType.gif.identifier)
+        let bmp = ImageDecoder.maxPixels(forType: UTType.bmp.identifier)
+        let tiff = ImageDecoder.maxPixels(forType: UTType.tiff.identifier)
+        let png = ImageDecoder.maxPixels(forType: UTType.png.identifier)
+        #expect(gif == 16_000_000)
+        #expect(bmp == 16_000_000)
+        #expect(tiff == 16_000_000)
+        #expect(png == 100_000_000)
+    }
+}

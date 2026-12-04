@@ -5,8 +5,11 @@ import AppKit
 /// thread by `ImageDecoder`, which refuses anything but the inline raster formats and sizes within its limits.
 /// Each image is decoded at the size it is drawn, times the screen's scale. Decoded images take at most
 /// `byteLimit` bytes, the least recently drawn dropped first, and all of them are dropped under memory pressure;
-/// a dropped image is decoded again when it is next drawn. Headers (an image's size) are kept, so a line keeps its
-/// height while its image reloads. Posts `didLoad` with the path when an image is ready.
+/// a dropped image is decoded again when it is next drawn. Images placed or drawn in the last `inUseInterval` are
+/// never dropped for room, so a page whose visible images exceed the limit overshoots it instead of decoding them
+/// in turn forever. Headers (an image's size) are kept, so a line keeps its height while its image reloads. At
+/// most `concurrentDecodes` images decode at once, the others wait in order. Posts `didLoad` with the path when an
+/// image is ready.
 @MainActor
 final class ImageCache {
     static let didLoad = Notification.Name("ImageCacheDidLoad")
@@ -14,6 +17,8 @@ final class ImageCache {
     static let byteLimit = 64 << 20
     /// Headers kept, decoded or not.
     static let headerLimit = 2048
+    static let concurrentDecodes = 2
+    static let inUseInterval: Duration = .seconds(2)
 
     /// How a line shows an image: its drawn size, and a number that changes whenever a new decode is ready, so
     /// the line is drawn again.
@@ -40,8 +45,13 @@ final class ImageCache {
     /// Paths by use, least recent first.
     private var recent: [String] = []
     private var bytes = 0
-    /// Paths being decoded, with the size asked for.
-    private var loading: [String: Int] = [:]
+    /// Paths being decoded or waiting to be.
+    private var loading: Set<String> = []
+    /// Decodes waiting for a free slot, oldest first.
+    private var queued: [(path: String, pixels: @Sendable (ImageHeader) -> Int)] = []
+    private var running = 0
+    /// When each path was last placed or drawn.
+    private var lastUse: [String: ContinuousClock.Instant] = [:]
     private var generation = 0
     private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
 
@@ -107,22 +117,34 @@ final class ImageCache {
         load(path) { _ in pixels }
     }
 
-    /// Reads and decodes `path` off the main thread at the size `pixels` gives for its header.
+    /// Reads and decodes `path` off the main thread at the size `pixels` gives for its header, when a decode slot
+    /// is free.
     private func load(_ path: String, pixels: @escaping @Sendable (ImageHeader) -> Int) {
-        guard loading[path] == nil else { return }
-        loading[path] = 1
-        let files = files
-        let generation = generation
-        Task.detached(priority: .userInitiated) {
-            let result = Self.decode(path, files: files, pixels: pixels)
-            await self.finish(path, generation: generation, result: result)
+        guard !loading.contains(path) else { return }
+        loading.insert(path)
+        queued.append((path, pixels))
+        startQueued()
+    }
+
+    private func startQueued() {
+        while running < Self.concurrentDecodes, !queued.isEmpty {
+            let (path, pixels) = queued.removeFirst()
+            running += 1
+            let files = files
+            let generation = generation
+            Task.detached(priority: .userInitiated) {
+                let result = Self.decode(path, files: files, pixels: pixels)
+                await self.finish(path, generation: generation, result: result)
+            }
         }
     }
 
     private func finish(
         _ path: String, generation: Int, result: (modified: Date, header: ImageHeader?, image: CGImage?, pixels: Int)?
     ) {
-        loading[path] = nil
+        loading.remove(path)
+        running -= 1
+        defer { startQueued() }
         guard let result else {
             forget(path)
             return
@@ -142,13 +164,16 @@ final class ImageCache {
     }
 
     /// Drops the least recently used images until they fit in `byteLimit`, and the oldest headers past
-    /// `headerLimit`. The image just decoded stays.
+    /// `headerLimit`. The image just decoded and the images in use stay.
     private func trim(keeping path: String) {
+        let recentUse = ContinuousClock.now - Self.inUseInterval
+        lastUse = lastUse.filter { $0.value > recentUse }
         var index = 0
         while bytes > Self.byteLimit, index < recent.count {
             let candidate = recent[index]
             index += 1
-            guard candidate != path, var entry = entries[candidate], entry.image != nil else { continue }
+            guard candidate != path, lastUse[candidate] == nil, var entry = entries[candidate], entry.image != nil
+            else { continue }
             bytes -= entry.bytes
             entry.image = nil
             entry.decodedPixels = 0
@@ -170,12 +195,14 @@ final class ImageCache {
     }
 
     private func touch(_ path: String) {
+        lastUse[path] = ContinuousClock.now
         if let position = recent.lastIndex(of: path) { recent.remove(at: position) }
         recent.append(path)
     }
 
     private func forget(_ path: String) {
         if let entry = entries.removeValue(forKey: path) { bytes -= entry.bytes }
+        lastUse[path] = nil
         recent.removeAll { $0 == path }
     }
 

@@ -17,6 +17,17 @@ public enum ImageDecoder {
     public static let maxSide = 16_384
     /// The largest area accepted, in pixels: 100 megapixels.
     public static let maxPixels = 100_000_000
+    /// The largest area accepted for formats whose decoder builds the whole image before downsampling it (GIF,
+    /// BMP, TIFF), in pixels: 16 megapixels.
+    public static let maxPixelsDecodedWhole = 16_000_000
+    static let decodedWhole: Set<String> = [
+        UTType.gif.identifier, UTType.bmp.identifier, "com.microsoft.bmp", UTType.tiff.identifier,
+    ]
+
+    /// The largest area accepted for an image of type `type`.
+    public static func maxPixels(forType type: String) -> Int {
+        decodedWhole.contains(type) ? maxPixelsDecodedWhole : maxPixels
+    }
 
     /// Image types decoded, matching `ImageSource.rasterExtensions`.
     public static let allowedTypes: Set<String> = [
@@ -59,7 +70,8 @@ public enum ImageDecoder {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
               let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
               let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
-              width > 0, height > 0, width <= maxSide, height <= maxSide, width * height <= maxPixels
+              width > 0, height > 0, width <= maxSide, height <= maxSide,
+              let type = CGImageSourceGetType(source) as String?, width * height <= maxPixels(forType: type)
         else { return nil }
         // Orientations 5 to 8 turn the image a quarter.
         let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
