@@ -59,6 +59,7 @@ enum SnapshotMode {
     static var steps: [Step] {
         start + editing + blocks + links + panels + quickOpen + watching + encodings + looks
             + (PerfProbe.isRequested ? [perf] : [])
+            + (ProcessInfo.processInfo.environment["ANCLA_MEMORY"] == "1" ? [memory] : [])
     }
 
     private static var start: [Step] { [
@@ -456,6 +457,23 @@ enum SnapshotMode {
         }
     }
 
+    /// With `ANCLA_MEMORY=1`: the long note open and left alone for ten seconds, then the memory the process uses.
+    private static var memory: Step {
+        note("memory", "long.md", snaps: false) { _ in
+            try? await Task.sleep(for: .seconds(10))
+            var info = task_vm_info_data_t()
+            var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+            let result = withUnsafeMutablePointer(to: &info) { pointer in
+                pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                    task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+                }
+            }
+            guard result == KERN_SUCCESS else { return print("snapshot: memory: task_info failed (\(result))") }
+            let megabytes = { (bytes: UInt64) in String(format: "%.1f MB", Double(bytes) / 1_048_576) }
+            print("snapshot: memory: long.md open, idle 10 s: footprint \(megabytes(info.phys_footprint)), resident \(megabytes(info.resident_size))")
+        }
+    }
+
     // MARK: - Actions
 
     private static func type(_ text: String, in controller: NoteWindowController) {
@@ -664,8 +682,28 @@ enum SnapshotMode {
 
     static var isActive: Bool { directory != nil }
 
+    /// Turns off the animations of windows opening and closing, for this run only. Each one runs on a worker thread
+    /// until the display has shown its frames; with the screen locked or asleep it never ends, and a run opens
+    /// enough windows to hold every worker thread, which stalls the app when it quits.
+    static func turnOffWindowAnimations() {
+        let defaults = UserDefaults.standard
+        var arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments["NSAutomaticWindowAnimationsEnabled"] = false
+        defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+    }
+
     /// Where the images go.
     private static var output: URL?
+
+    /// When the kernel started this process.
+    private static var processStart: Date? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.size
+        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&name, 4, &info, &size, nil, 0) == 0 else { return nil }
+        let time = info.kp_proc.p_un.__p_starttime
+        return Date(timeIntervalSince1970: Double(time.tv_sec) + Double(time.tv_usec) / 1_000_000)
+    }
 
     /// The words of `ANCLA_SNAPSHOT_ONLY`; every step runs when it is unset.
     private static var only: [String] {
@@ -698,7 +736,17 @@ enum SnapshotMode {
             return
         }
         output = url
+        if let started = processStart {
+            print("snapshot: launched in \(Int((Date().timeIntervalSince(started) * 1000).rounded())) ms")
+        }
         let fixtures = url.appendingPathComponent("fixtures", isDirectory: true)
+        if let fonts = FontRegistry.registered {
+            print("snapshot: \(fonts.count) fonts registered from \(fonts.folder.path)")
+        } else {
+            print("snapshot: no bundled fonts registered")
+        }
+        let language = Bundle.main.preferredLocalizations.first ?? "none"
+        print("snapshot: localisation \(language), \"Open Folder…\" reads \"\(String(localized: "Open Folder…"))\"")
         Task { @MainActor in
             let started = ContinuousClock.now
             let only = only

@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        if SnapshotMode.isActive { SnapshotMode.turnOffWindowAnimations() }
         FontRegistry.registerBundledFonts()
         NSApp.setActivationPolicy(.regular)
         // One note per window: no window tabs and no tab items in the menus.

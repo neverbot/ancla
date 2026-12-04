@@ -8,6 +8,8 @@ import os
 enum FontRegistry {
     private static let log = Logger(subsystem: "com.neverbot.ancla", category: "fonts")
     private static var reportedMissing = false
+    /// The folder the fonts were registered from and how many files it gave, once `registerBundledFonts` ran.
+    private(set) static var registered: (folder: URL, count: Int)?
 
     /// Registers every `.ttf` and `.otf` in the bundled fonts folder for this process. Returns the number of files
     /// registered; when the folder or a file is missing the theme fonts fall back to the system faces.
@@ -29,6 +31,7 @@ enum FontRegistry {
                 log.error("Cannot register font \(url.lastPathComponent, privacy: .public): \(reason, privacy: .public)")
             }
         }
+        Self.registered = (folder, registered)
         return registered
     }
 
