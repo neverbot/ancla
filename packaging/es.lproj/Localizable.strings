@@ -1,0 +1,123 @@
+/* Spanish. Keys are the English strings in Sources/Ancla; %@ is text, %lld an integer. */
+
+/* Menus */
+"About Ancla" = "Acerca de Ancla";
+"Settings…" = "Ajustes…";
+"Services" = "Servicios";
+"Hide Ancla" = "Ocultar Ancla";
+"Hide Others" = "Ocultar otras apps";
+"Show All" = "Mostrar todo";
+"Quit Ancla" = "Salir de Ancla";
+"File" = "Archivo";
+"Open Folder…" = "Abrir carpeta…";
+"Quick Open…" = "Apertura rápida…";
+"Save" = "Guardar";
+"Close" = "Cerrar";
+"Edit" = "Edición";
+"Undo" = "Deshacer";
+"Redo" = "Rehacer";
+"Cut" = "Cortar";
+"Copy" = "Copiar";
+"Paste" = "Pegar";
+"Paste and Match Style" = "Pegar con el mismo estilo";
+"Select All" = "Seleccionar todo";
+"Find" = "Buscar";
+"Find…" = "Buscar…";
+"Find Next" = "Buscar siguiente";
+"Find Previous" = "Buscar anterior";
+"Use Selection for Find" = "Usar selección para buscar";
+"Jump to Selection" = "Saltar a la selección";
+"Spelling and Grammar" = "Ortografía y gramática";
+"Show Spelling and Grammar" = "Mostrar ortografía y gramática";
+"Check Document Now" = "Comprobar documento ahora";
+"Check Spelling While Typing" = "Comprobar ortografía mientras se escribe";
+"View" = "Visualización";
+"Note List" = "Lista de notas";
+"Backlinks" = "Enlazan aquí";
+"Actual Size" = "Tamaño real";
+"Bigger" = "Más grande";
+"Smaller" = "Más pequeño";
+"Enter Full Screen" = "Usar pantalla completa";
+"Go" = "Ir";
+"Back" = "Atrás";
+"Forward" = "Adelante";
+"Window" = "Ventana";
+"Minimize" = "Minimizar";
+"Zoom" = "Zoom";
+"Bring All to Front" = "Traer todo al frente";
+"Help" = "Ayuda";
+
+/* Welcome */
+"Open a folder of notes to begin." = "Abre una carpeta de notas para empezar.";
+"This folder has no notes yet." = "Esta carpeta aún no tiene notas.";
+"This folder could not be read." = "No se ha podido leer esta carpeta.";
+"Open" = "Abrir";
+
+/* Editor */
+"Unsaved changes" = "Cambios sin guardar";
+"Saved" = "Guardado";
+"Toggle Task" = "Marcado de tarea";
+"This note is too large to open here." = "Esta nota es demasiado grande para abrirla aquí.";
+"This note could not be read. %@" = "No se ha podido leer esta nota. %@";
+"It holds bytes that are not text." = "Contiene bytes que no son texto.";
+"The path is not valid inside the folder." = "La ruta no es válida dentro de la carpeta.";
+"It is a link, a folder or a special file." = "Es un enlace, una carpeta o un archivo especial.";
+"The file is too large." = "El archivo es demasiado grande.";
+"The file belongs to git." = "El archivo pertenece a git.";
+"The note could not be saved." = "No se ha podido guardar la nota.";
+"Keep Editing" = "Seguir editando";
+"The edits to this note cannot be saved." = "Los cambios de esta nota no se pueden guardar.";
+"The folder is no longer available. Copy the text you want to keep before closing the note." = "La carpeta ya no está disponible. Copia el texto que quieras conservar antes de cerrar la nota.";
+"Keep the Note Open" = "Mantener la nota abierta";
+"Close Without Saving" = "Cerrar sin guardar";
+
+/* Links */
+"No note at this path." = "No hay ninguna nota en esta ruta.";
+"The name differs only in letter case; it breaks on other systems." = "El nombre solo cambia en mayúsculas y minúsculas; falla en otros sistemas.";
+"This link points outside the notes folder." = "Este enlace apunta fuera de la carpeta de notas.";
+"Several notes have this name." = "Hay varias notas con este nombre.";
+"The note has no heading with this anchor." = "La nota no tiene ningún título que coincida con este enlace.";
+"Links of this kind do not open." = "Los enlaces de este tipo no se abren.";
+"Shows the file in Finder." = "Muestra el archivo en el Finder.";
+
+/* Panels */
+"Notes" = "Notas";
+"Pin Panel" = "Fijar panel";
+"Unpin Panel" = "Soltar panel";
+"Expanded" = "Desplegada";
+"Collapsed" = "Plegada";
+"No notes link here." = "Ninguna nota enlaza aquí.";
+"%lld more" = "%lld más";
+
+/* Quick open */
+"Quick Open" = "Apertura rápida";
+"Open a note" = "Abrir una nota";
+"Matching Notes" = "Notas que coinciden";
+"No notes match." = "Ninguna nota coincide.";
+"Return opens · ⌘Return opens in a new window · Esc closes" = "Retorno abre · ⌘Retorno abre en otra ventana · Esc cierra";
+
+/* Notices */
+"This note changed on disk." = "Esta nota ha cambiado en el disco.";
+"Keep My Text" = "Mantener mi texto";
+"Use the File on Disk" = "Usar el archivo del disco";
+"This note is no longer in the folder." = "Esta nota ya no está en la carpeta.";
+"The folder is no longer available." = "La carpeta ya no está disponible.";
+"This note uses another encoding." = "Esta nota usa otra codificación.";
+"UTF-8 with a few bytes that are not UTF-8" = "UTF-8 con algunos bytes que no son UTF-8";
+"Convert to UTF-8" = "Convertir a UTF-8";
+"The note could not be converted." = "No se ha podido convertir la nota.";
+
+/* Settings */
+"Settings" = "Ajustes";
+"Theme" = "Tema";
+"Appearance" = "Aspecto";
+"Text size" = "Tamaño del texto";
+"Typewriter" = "Máquina";
+"Paper" = "Papel";
+"Book" = "Libro";
+"Sans" = "Sans";
+"System" = "Sistema";
+"Day" = "Día";
+"Night" = "Noche";
+"A quiet page for" = "Página tranquila";
+"notes in markdown." = "para tus notas.";

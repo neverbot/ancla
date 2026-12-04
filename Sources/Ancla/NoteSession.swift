@@ -17,7 +17,7 @@ final class NoteSession {
             switch self {
             case .tooLarge: String(localized: "This note is too large to open here.")
             case .otherEncoding: String(localized: "This note uses another encoding.")
-            case .unreadable(let reason): String(localized: "This note could not be read. \(reason)")
+            case .unreadable(let reason): String(format: String(localized: "This note could not be read. %@"), reason)
             }
         }
 

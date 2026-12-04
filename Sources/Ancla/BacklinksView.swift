@@ -62,7 +62,7 @@ struct BacklinksView: View {
                     .accessibilityAddTraits(.isButton)
             }
             if let next = group.nextHiddenLine {
-                Text(String(localized: "\(group.hiddenCount) more"))
+                Text(verbatim: String(format: String(localized: "%lld more"), group.hiddenCount))
                     .font(.system(size: Self.contextSize))
                     .foregroundStyle(colors.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)

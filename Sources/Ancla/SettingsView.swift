@@ -7,10 +7,19 @@ struct SettingsView: View {
     /// Supplies the variant and contrast the miniature pages are drawn in, the same as the notes'.
     let workspace: Workspace
 
+    private static let themeSpacing: CGFloat = 12
+    private static let percentWidth: CGFloat = 44
+    private static let percentSpacing: CGFloat = 10
+    /// The four miniatures side by side; the slider row ends where they end.
+    private static var themeRowWidth: CGFloat {
+        let count = CGFloat(ThemeName.allCases.count)
+        return count * ThemeMiniature.width + (count - 1) * themeSpacing
+    }
+
     var body: some View {
         Form {
             LabeledContent(String(localized: "Theme")) {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: Self.themeSpacing) {
                     ForEach(ThemeName.allCases, id: \.self) { name in
                         ThemeMiniature(
                             theme: .builtIn(name), variant: workspace.variant,
@@ -28,19 +37,20 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             .fixedSize()
             LabeledContent(String(localized: "Text size")) {
-                HStack(spacing: 10) {
+                HStack(spacing: Self.percentSpacing) {
                     Slider(value: textScale, in: TextScale.range, step: TextScale.step)
+                        .frame(width: Self.themeRowWidth - Self.percentWidth - Self.percentSpacing)
                         .accessibilityLabel(Text(verbatim: String(localized: "Text size")))
                         .accessibilityValue(Text(verbatim: percent))
                     Text(verbatim: percent)
                         .monospacedDigit()
-                        .frame(minWidth: 44, alignment: .trailing)
+                        .frame(width: Self.percentWidth, alignment: .trailing)
                 }
             }
         }
         .padding(24)
-        .frame(width: 640)
-        .fixedSize(horizontal: false, vertical: true)
+        // The label column grows with the longest label in the user's language, and the window with it.
+        .fixedSize()
     }
 
     private var appearance: Binding<Appearance> {
