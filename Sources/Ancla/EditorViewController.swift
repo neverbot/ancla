@@ -48,6 +48,17 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.delegate = self
         textView.textStorage?.delegate = self
         textView.taskBoxAt = { [weak self] index in self?.taskBox(at: index) }
+        textView.onMarkedTextEnded = { [weak self] in self?.markedTextEnded() }
+    }
+
+    /// A rendering that arrived while marked text was on the page waits for it to end: styling the text would wipe
+    /// the marked-text highlight of a dead key or an input method.
+    private var renderingWaitsForMarkedText = false
+
+    private func markedTextEnded() {
+        guard renderingWaitsForMarkedText else { return }
+        renderingWaitsForMarkedText = false
+        requestRendering()
     }
 
     /// The task box whose characters hold or border `index`, while it is drawn as a box in the applied rendering.
@@ -200,6 +211,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         guard rendering.version == version, let storage = textView.textStorage,
               storage.length == rendering.utf16Length
         else { return }
+        guard !textView.hasMarkedText() else {
+            renderingWaitsForMarkedText = true
+            return
+        }
         let revealedRanges = currentRevealedLines()
         let revealed = RevealedLines(revealedRanges)
         var ranges: [UTF16Range] = []
@@ -289,9 +304,15 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     /// Markup shows where the selection is: markers whose element touches a selected line are restyled at once
     /// when the applied rendering still matches the text; otherwise the pending rendering does it.
+    /// Typing attributes follow the caret at once, even while a rendering is pending, so text typed after hidden
+    /// markup never takes the hidden style.
     func textViewDidChangeSelection(_ notification: Notification) {
-        guard let storage = textView.textStorage, let rendering = applier.rendering,
-              rendering.version == version, rendering.utf16Length == storage.length
+        guard let storage = textView.textStorage, !textView.hasMarkedText() else { return }
+        defer {
+            textView.typingAttributes = applier.typingAttributes(at: textView.selectedRange().location, in: storage)
+        }
+        guard let rendering = applier.rendering, rendering.version == version,
+              rendering.utf16Length == storage.length
         else { return }
         let revealedRanges = currentRevealedLines()
         let revealed = RevealedLines(revealedRanges)
@@ -300,6 +321,5 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         if !changed.isEmpty {
             applier.apply(rendering, revealed: revealed, ranges: changed, to: storage)
         }
-        textView.typingAttributes = applier.typingAttributes(at: textView.selectedRange().location, in: storage)
     }
 }

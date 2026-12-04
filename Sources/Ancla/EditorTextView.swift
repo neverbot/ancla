@@ -91,6 +91,20 @@ final class EditorTextView: NSTextView {
         selectedRanges = selection
     }
 
+    /// Called when marked text (a dead key, an input method) is committed or abandoned.
+    var onMarkedTextEnded: (() -> Void)?
+
+    override func unmarkText() {
+        super.unmarkText()
+        onMarkedTextEnded?()
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let wasMarked = hasMarkedText()
+        super.insertText(string, replacementRange: replacementRange)
+        if wasMarked, !hasMarkedText() { onMarkedTextEnded?() }
+    }
+
     override func didChangeText() {
         super.didChangeText()
         session?.isEdited = true
