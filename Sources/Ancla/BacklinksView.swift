@@ -89,6 +89,7 @@ struct BacklinksView: View {
     }
 
     private func open(_ path: String, line: Int?) {
+        model.onInteraction?()
         model.onOpen?(path, line, NSEvent.modifierFlags.contains(.command))
     }
 }

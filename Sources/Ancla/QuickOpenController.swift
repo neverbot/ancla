@@ -31,9 +31,12 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         labelWithString: String(localized: "Return opens · ⌘Return opens in a new window · Esc closes"))
     private var scrollHeight: NSLayoutConstraint?
     private var colors = QuickOpenColors()
-    private var allPaths: [String] = []
+    private var candidates: [QuickOpenMatcher.Candidate] = []
     private var matches: [QuickOpenMatcher.Match] = []
     private var mouseMonitor: Any?
+    private var resizeObserver: (any NSObjectProtocol)?
+    /// The field's own editor, so its caret colour never leaks into other fields of the window.
+    private let editor = NSTextView()
 
     var isVisible: Bool { box.superview != nil }
     var query: String { field.stringValue }
@@ -66,9 +69,10 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
                 box.topAnchor.constraint(greaterThanOrEqualTo: host.safeAreaLayoutGuide.topAnchor, constant: Self.margin),
                 host.bottomAnchor.constraint(greaterThanOrEqualTo: box.bottomAnchor, constant: Self.margin),
             ])
-            allPaths = paths()
+            candidates = QuickOpenMatcher.prepare(paths())
             field.stringValue = ""
             update()
+            watchSize(of: host)
             if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 box.alphaValue = 0
                 NSAnimationContext.runAnimationGroup { context in
@@ -82,18 +86,33 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         }
         host.window?.makeFirstResponder(field)
         field.currentEditor()?.selectAll(nil)
-        (field.currentEditor() as? NSTextView)?.insertionPointColor = colors.ink
     }
 
-    /// Removes the box. Returns true when it was showing.
+    /// Removes the box. Returns true when it was showing. With `restoringFocus`, `onClose` runs.
     @discardableResult
-    func close() -> Bool {
+    func close(restoringFocus: Bool = true) -> Bool {
         guard isVisible else { return false }
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
         mouseMonitor = nil
+        if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
+        resizeObserver = nil
         box.removeFromSuperview()
-        onClose?()
+        if restoringFocus { onClose?() }
         return true
+    }
+
+    /// Reads the note paths again, keeping what was typed; for when the folder's index was rebuilt.
+    func reloadPaths() {
+        guard isVisible else { return }
+        let selected = table.selectedRow >= 0 && table.selectedRow < matches.count ? matches[table.selectedRow].path : nil
+        candidates = QuickOpenMatcher.prepare(paths())
+        update()
+        if let selected, let row = matches.firstIndex(where: { $0.path == selected }) { restoreSelection(row) }
+    }
+
+    /// The field editor for `client` when it is the box's field.
+    func fieldEditor(for client: Any?) -> NSTextView? {
+        (client as AnyObject?) === field ? editor : nil
     }
 
     /// Sets the text typed in the field, as if typed, and lists the matches.
@@ -111,7 +130,7 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         field.placeholderAttributedString = NSAttributedString(
             string: String(localized: "Open a note"),
             attributes: [.foregroundColor: colors.muted, .font: field.font ?? NSFont.systemFont(ofSize: 16)])
-        (field.currentEditor() as? NSTextView)?.insertionPointColor = colors.ink
+        editor.insertionPointColor = colors.ink
         empty.textColor = colors.muted
         hint.textColor = colors.muted
         let selected = table.selectedRow
@@ -132,13 +151,34 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         }
     }
 
+    /// The list shows as many whole rows as fit when the window changes size.
+    private func watchSize(of host: NSView) {
+        if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
+        host.postsFrameChangedNotifications = true
+        resizeObserver = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification, object: host, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fitRows() }
+        }
+    }
+
+    /// Sizes the list to whole rows: the matches, at most `visibleRows`, and no more than fit in the window.
+    private func fitRows() {
+        var rows = min(matches.count, Self.visibleRows)
+        if let host = box.superview {
+            let chrome = 12 + field.intrinsicContentSize.height + 12 + 1 + 4 + 6 + hint.intrinsicContentSize.height + 8
+            let room = host.bounds.height - host.safeAreaInsets.top - 2 * Self.margin - chrome
+            rows = min(rows, Int((room / Self.rowHeight).rounded(.down)))
+        }
+        scrollHeight?.constant = CGFloat(max(rows, 1)) * Self.rowHeight
+    }
+
     // MARK: - Results
 
     private func update() {
-        matches = QuickOpenMatcher.rank(field.stringValue, paths: allPaths)
+        matches = QuickOpenMatcher.rank(field.stringValue, candidates: candidates)
         table.reloadData()
-        let rows = min(matches.count, Self.visibleRows)
-        scrollHeight?.constant = CGFloat(max(rows, 1)) * Self.rowHeight
+        fitRows()
         empty.isHidden = !matches.isEmpty
         scroll.isHidden = matches.isEmpty
         restoreSelection(0)
@@ -151,7 +191,8 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         table.scrollRowToVisible(row)
     }
 
-    private func moveSelection(by delta: Int) {
+    /// Selects the row `delta` rows below the selected one (above when negative), as the arrow keys do.
+    func moveSelection(by delta: Int) {
         guard !matches.isEmpty else { return }
         restoreSelection(table.selectedRow + delta)
     }
@@ -178,14 +219,16 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
     // MARK: - NSTextFieldDelegate
 
     func controlTextDidChange(_ obj: Notification) {
+        // A dead key shows its accent as marked text until the next key; the list waits for the composed letter.
+        if (field.currentEditor() as? NSTextView)?.hasMarkedText() == true { return }
         update()
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
-        case #selector(NSResponder.moveUp(_:)):
+        case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.insertBacktab(_:)):
             moveSelection(by: -1)
-        case #selector(NSResponder.moveDown(_:)):
+        case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.insertTab(_:)):
             moveSelection(by: 1)
         case #selector(NSResponder.scrollPageUp(_:)), #selector(NSResponder.pageUp(_:)):
             moveSelection(by: -Self.visibleRows)
@@ -231,6 +274,8 @@ final class QuickOpenController: NSObject, NSTextFieldDelegate, NSTableViewDataS
 
     private func build() {
         box.controller = self
+        editor.isFieldEditor = true
+        editor.isRichText = false
 
         field.isBordered = false
         field.drawsBackground = false
@@ -442,8 +487,8 @@ private final class QuickOpenRowView: NSTableRowView {
 /// The note's name in Ink at the left, its folder in Muted at the right.
 @MainActor
 private final class QuickOpenCell: NSView {
-    private let name = NSTextField(labelWithString: "")
-    private let folder = NSTextField(labelWithString: "")
+    private let name = PlainLabel()
+    private let folder = PlainLabel()
     private var colors = QuickOpenColors()
 
     var isSelected = false {
@@ -486,5 +531,29 @@ private final class QuickOpenCell: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
         setAccessibilityLabel(folder.stringValue.isEmpty ? name.stringValue : "\(name.stringValue), \(folder.stringValue)")
+    }
+}
+
+/// A label whose text keeps its colour and weight on a selected row: it ignores the background style the table
+/// hands down.
+@MainActor
+private final class PlainLabel: NSTextField {
+    init() {
+        super.init(frame: .zero)
+        cell = PlainLabelCell(textCell: "")
+        isEditable = false
+        isSelectable = false
+        isBordered = false
+        drawsBackground = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+}
+
+private final class PlainLabelCell: NSTextFieldCell {
+    override var backgroundStyle: NSView.BackgroundStyle {
+        get { .normal }
+        set {}
     }
 }

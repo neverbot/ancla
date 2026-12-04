@@ -185,6 +185,9 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         NotificationCenter.default.addObserver(
             self, selector: #selector(clipViewDidScroll(_:)), name: NSView.boundsDidChangeNotification,
             object: scrollView.contentView)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowDidEndLiveResize(_:)), name: NSWindow.didEndLiveResizeNotification,
+            object: nil)
 
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
@@ -279,6 +282,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             restyleImages()
         }
         if let appliedColumn, appliedColumn.width == column, appliedColumn.inset == inset { return }
+        let anchor = columnAnchor ?? firstVisibleCharacter()
         appliedColumn = (column, inset)
         textView.textContainerInset = NSSize(width: inset, height: Self.topInset)
         textView.textContainer?.size = NSSize(width: column, height: CGFloat.greatestFiniteMagnitude)
@@ -286,8 +290,42 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let textWidth = max(1, column - 2 * padding)
         if applier.columnWidth != textWidth {
             applier.columnWidth = textWidth
+            imagesNeedRestyle = true
+        }
+        columnAnchor = anchor
+        // During a live resize the column changes at every step: images are styled again, and the top line put
+        // back, once it ends.
+        if !view.inLiveResize { finishColumnChange() }
+    }
+
+    /// The first character visible under the title bar before the column started changing; nil at the top.
+    private var columnAnchor: Int?
+    /// The column width changed since images were last styled for it.
+    private var imagesNeedRestyle = false
+
+    /// Restyles images for the new column and scrolls the line that was at the top back there.
+    private func finishColumnChange() {
+        if imagesNeedRestyle {
+            imagesNeedRestyle = false
             restyleImages()
         }
+        if let anchor = columnAnchor {
+            columnAnchor = nil
+            scrollLine(at: min(anchor, (textView.string as NSString).length), below: 0)
+        }
+    }
+
+    /// The first character at least partly visible under the title bar; nil when the page is at its top.
+    private func firstVisibleCharacter() -> Int? {
+        let clip = scrollView.contentView.bounds
+        let pageTop = clip.minY + scrollView.contentInsets.top
+        guard pageTop > textView.textContainerOrigin.y else { return nil }
+        return textView.characterIndexForInsertion(at: NSPoint(x: textView.textContainerOrigin.x + 1, y: pageTop + 1))
+    }
+
+    @objc private func windowDidEndLiveResize(_ notification: Notification) {
+        guard notification.object as? NSWindow === view.window else { return }
+        finishColumnChange()
     }
 
     // MARK: - Rendering

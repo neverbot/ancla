@@ -237,6 +237,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     func indexDidChange(_ index: RepositoryIndex) {
         editor.index = index
         panels.model.setIndex(index)
+        quickOpen.reloadPaths()
     }
 
     func updateNavigation() {
@@ -250,8 +251,13 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        quickOpen.close(restoringFocus: false)
         if session.isEdited { session.isEdited = false }
         workspace?.noteWindowWillClose(self)
+    }
+
+    func windowWillReturnFieldEditor(_ sender: NSWindow, to client: Any?) -> Any? {
+        quickOpen.fieldEditor(for: client)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {

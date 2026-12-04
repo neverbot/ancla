@@ -51,12 +51,12 @@ public final class Preferences {
 
     private var clampedTextScale: Double
 
-    /// The note list stays beside the page, in every window, instead of floating over it.
+    /// The note list sits beside the page in every window and stays open while typing.
     public var leftPanelPinned: Bool {
         didSet { store(leftPanelPinned, for: Key.leftPanelPinned) }
     }
 
-    /// The backlinks panel stays beside the page, in every window, instead of floating over it.
+    /// The backlinks panel sits beside the page in every window and stays open while typing.
     public var rightPanelPinned: Bool {
         didSet { store(rightPanelPinned, for: Key.rightPanelPinned) }
     }

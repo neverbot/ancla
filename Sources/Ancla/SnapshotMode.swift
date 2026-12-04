@@ -220,6 +220,9 @@ enum SnapshotMode {
             controller.quickOpen.setQuery("")
             print("snapshot: quick open lists first \(controller.quickOpen.resultPaths.prefix(4))")
         },
+        Step(name: "quick-open-second-row", window: { readmeWindow?.window }) {
+            readmeWindow?.quickOpen.moveSelection(by: 1)
+        },
         Step(name: "quick-open-small-window", window: { readmeWindow?.window }) {
             guard let controller = readmeWindow, let window = controller.window else { return }
             window.setContentSize(NSSize(width: 200, height: 200))
@@ -229,6 +232,44 @@ enum SnapshotMode {
         },
         Step(name: "quick-open-closed", snaps: false) {
             readmeWindow?.quickOpen.close()
+        },
+        Step(name: "panels-overflow", window: { setupWindow?.window }) {
+            guard let controller = setupWindow, let window = controller.window else { return }
+            controller.panels.model.onTogglePin?(.left)
+            controller.togglePanel(.left)
+            controller.togglePanel(.right)
+            try? await Task.sleep(for: .milliseconds(400))
+            window.setContentSize(NSSize(width: 700, height: 760))
+            controller.panels.maximumWindowWidth = 700
+            controller.togglePanel(.left)
+            controller.togglePanel(.right)
+            try? await Task.sleep(for: .milliseconds(300))
+            let width = window.contentLayoutRect.width
+            print("snapshot: overflow at width \(width): \(controller.panels.placementSummary)")
+        },
+        Step(name: "panels-overflow-room", window: { setupWindow?.window }) {
+            guard let controller = setupWindow, let window = controller.window else { return }
+            controller.panels.maximumWindowWidth = nil
+            window.setContentSize(NSSize(width: 1000, height: 760))
+            try? await Task.sleep(for: .milliseconds(300))
+            let width = window.contentLayoutRect.width
+            print("snapshot: room at width \(width): \(controller.panels.placementSummary)")
+        },
+        Step(name: "panels-column-keeps-top-line", window: { workspace?.windows["long.md"]?.window }) {
+            guard let workspace else { return }
+            workspace.openNote(path: "long.md")
+            guard let controller = workspace.windows["long.md"] else { return }
+            await settle(controller.editor)
+            let text = controller.editor.textView.string as NSString
+            let middle = text.range(of: "\n", range: NSRange(location: text.length / 2, length: text.length / 2))
+            controller.editor.scroll(to: .location(NoteLocation(
+                path: "long.md", selection: 0, scrollOffset: middle.location + 1)))
+            try? await Task.sleep(for: .milliseconds(200))
+            let before = controller.editor.currentLocation().scrollOffset
+            controller.togglePanel(.left)
+            try? await Task.sleep(for: .milliseconds(600))
+            let after = controller.editor.currentLocation().scrollOffset
+            print("snapshot: first visible character before the column changed \(before), after \(after)")
         },
         Step(name: "perf", snaps: false) {
             guard PerfProbe.isRequested, let output, let workspace else { return }

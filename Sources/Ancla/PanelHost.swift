@@ -8,9 +8,9 @@ import SwiftUI
 /// stays open. The same panel view moves between the two places.
 @MainActor
 final class PanelHost: NSViewController {
-    static let panelWidth: CGFloat = 280
+    static let panelWidth = CGFloat(PanelFit.panelWidth)
     static let floatingInset: CGFloat = 8
-    static let editorMinimumWidth: CGFloat = 360
+    static let editorMinimumWidth = CGFloat(PanelFit.pageMinimumWidth)
     static let minimumHeight: CGFloat = 240
     /// Distance from the window's top to a header below the window buttons, past the title bar.
     static let headerGap: CGFloat = 18
@@ -22,6 +22,7 @@ final class PanelHost: NSViewController {
     }
 
     let model: PanelModel
+    private let editor: EditorViewController
     private let split = NSSplitViewController()
     private let leftSlot = NSViewController()
     private let rightSlot = NSViewController()
@@ -35,9 +36,22 @@ final class PanelHost: NSViewController {
     private var placeConstraints: [PanelSide: [NSLayoutConstraint]] = [:]
     /// For a floating panel, the constraint between its outer edge and the window's, animated to slide it.
     private var slideConstraints: [PanelSide: NSLayoutConstraint] = [:]
+    /// The panels that are visible and pinned, oldest pin first.
+    private var pinOrder: [PanelSide] = []
+    /// Pinned panels that float in this window because it cannot be made wide enough for them.
+    private var overflow: Set<PanelSide> = []
+    /// Watches mouse-downs on the title-bar strip, which never reach the page.
+    private var clickMonitor: Any?
+    private var resizeObserver: NSObjectProtocol?
+    /// The widest the window may grow for pinned panels, besides its screen's width; the snapshot mode sets it to
+    /// stand in for a narrow screen.
+    var maximumWindowWidth: CGFloat?
+    /// A placement update is queued after a resize.
+    private var updateQueued = false
 
     init(editor: EditorViewController, model: PanelModel) {
         self.model = model
+        self.editor = editor
         leftPanel = PanelChromeView(side: .left, content: PanelView(model: model, side: .left))
         rightPanel = PanelChromeView(side: .right, content: PanelView(model: model, side: .right))
         leftSlot.view = NSView()
@@ -51,8 +65,6 @@ final class PanelHost: NSViewController {
             item.maximumThickness = Self.panelWidth
             item.canCollapse = true
             item.isCollapsed = true
-            // The page takes every change of the window's width.
-            item.holdingPriority = NSLayoutConstraint.Priority(NSLayoutConstraint.Priority.defaultLow.rawValue + 10)
         }
         editorItem.minimumThickness = Self.editorMinimumWidth
         split.splitView = HairlessSplitView()
@@ -60,6 +72,13 @@ final class PanelHost: NSViewController {
         split.addSplitViewItem(leftItem)
         split.addSplitViewItem(editorItem)
         split.addSplitViewItem(rightItem)
+        model.onInteraction = { [weak self] in self?.returnKeyboardToText() }
+    }
+
+    /// Clicks in a panel leave the caret in the text, so typing goes on there and closes floating panels.
+    private func returnKeyboardToText() {
+        guard let window = view.window, window.firstResponder !== editor.textView else { return }
+        window.makeFirstResponder(editor.textView)
     }
 
     @available(*, unavailable)
@@ -81,7 +100,65 @@ final class PanelHost: NSViewController {
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        startWatchingWindow()
         update(animated: false)
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        stopWatchingWindow()
+    }
+
+    private func startWatchingWindow() {
+        guard let window = view.window else { return }
+        if clickMonitor == nil {
+            clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                MainActor.assumeIsolated { self?.mouseDownInWindow(event) }
+                return event
+            }
+        }
+        if resizeObserver == nil {
+            resizeObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResizeNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.windowDidResize() }
+            }
+        }
+    }
+
+    private func stopWatchingWindow() {
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = nil
+        if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
+        resizeObserver = nil
+    }
+
+    /// A click on the title-bar strip, outside the panels, closes the floating panels as a click on the page does.
+    private func mouseDownInWindow(_ event: NSEvent) {
+        guard let window = view.window, event.window === window else { return }
+        let point = view.convert(event.locationInWindow, from: nil)
+        let strip = view.bounds.height - view.safeAreaInsets.top
+        let inStrip = view.isFlipped ? point.y < view.safeAreaInsets.top : point.y > strip
+        guard inStrip else { return }
+        for panel in [leftPanel, rightPanel] where panel.superview === view {
+            if panel.frame.contains(panel.superview!.convert(event.locationInWindow, from: nil)) { return }
+        }
+        closeFloating()
+    }
+
+    /// After a resize, pinned panels that had to float come back when there is room, and pinned panels that no
+    /// longer fit float.
+    private func windowDidResize() {
+        guard !updateQueued else { return }
+        let width = view.bounds.width
+        let pinnedNow = [PanelSide.left, .right].filter { placements[$0] == .pinned }.count
+        guard !overflow.isEmpty || width < Self.requiredWidth(pinned: pinnedNow) else { return }
+        updateQueued = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.updateQueued = false
+            self.update(animated: false, growsWindow: false)
+        }
     }
 
     override func viewDidLayout() {
@@ -101,7 +178,7 @@ final class PanelHost: NSViewController {
     @discardableResult
     func closeFloating() -> Bool {
         var closed = false
-        for side in [PanelSide.left, .right] where model.isVisible(side) && !model.isPinned(side) {
+        for side in [PanelSide.left, .right] where placements[side] == .floating {
             model.setVisible(side, false)
             closed = true
         }
@@ -120,16 +197,35 @@ final class PanelHost: NSViewController {
 
     // MARK: - Placement
 
-    private func placement(_ side: PanelSide) -> Placement {
-        guard model.isVisible(side) else { return .hidden }
-        return model.isPinned(side) ? .pinned : .floating
+    /// Where each panel is, for the snapshot log.
+    var placementSummary: String {
+        "left \(placements[.left] ?? .hidden), right \(placements[.right] ?? .hidden)"
     }
 
-    /// Moves each panel to where the model and the preferences want it: hidden, floating or pinned.
-    func update(animated wanted: Bool) {
-        guard isViewLoaded, view.window != nil else { return }
+    private func placement(_ side: PanelSide) -> Placement {
+        guard model.isVisible(side) else { return .hidden }
+        return model.isPinned(side) && !overflow.contains(side) ? .pinned : .floating
+    }
+
+    static func requiredWidth(pinned: Int) -> CGFloat {
+        CGFloat(PanelFit.requiredWidth(pinned: pinned))
+    }
+
+    /// Moves each panel to where the model and the preferences want it: hidden, floating or pinned. Pinned panels
+    /// that do not fit, after the window grew as far as it can (when `growsWindow`), float in this window, the
+    /// newest pin first.
+    func update(animated wanted: Bool, growsWindow: Bool = true) {
+        guard isViewLoaded, let window = view.window else { return }
         let animated = wanted && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        makeRoomForPinnedPanels()
+        let wanted = [PanelSide.left, .right].filter { model.isVisible($0) && model.isPinned($0) }
+        pinOrder = pinOrder.filter(wanted.contains) + wanted.filter { !pinOrder.contains($0) }
+        if growsWindow { grow(window, toFit: pinOrder.count) }
+        let available = window.contentRect(forFrameRect: window.frame).width
+        let fitting = PanelFit.fitting(pinOrder, available: Double(available))
+        overflow = Set(pinOrder).subtracting(fitting)
+        // Lowered before the panels move, raised after, so the window's minimum never exceeds what fits.
+        let minimum = NSSize(width: Self.requiredWidth(pinned: fitting.count), height: Self.minimumHeight)
+        if minimum.width < window.contentMinSize.width { window.contentMinSize = minimum }
         for side in [PanelSide.left, .right] {
             let target = placement(side)
             let current = placements[side] ?? .hidden
@@ -137,6 +233,7 @@ final class PanelHost: NSViewController {
             placements[side] = target
             move(side, from: current, to: target, animated: animated)
         }
+        window.contentMinSize = minimum
         updatePaddings()
     }
 
@@ -150,16 +247,16 @@ final class PanelHost: NSViewController {
         case .pinned:
             attach(side, toSlot: true)
             panel.style = .pinned
-            setCollapsed(side, false, animated: animated && current == .hidden)
+            setCollapsed(side, false)
         case .floating:
-            if current == .pinned { setCollapsed(side, true, animated: false) }
+            if current == .pinned { setCollapsed(side, true) }
             let slides = animated && current == .hidden
             attach(side, toSlot: false, offscreen: slides)
             panel.style = .floating
             if slides { slide(side, onscreen: true) }
         case .hidden:
             if current == .pinned {
-                setCollapsed(side, true, animated: animated)
+                setCollapsed(side, true)
             } else if animated {
                 slide(side, onscreen: false) { [weak self] in
                     guard let self, self.placements[side] == .hidden else { return }
@@ -228,37 +325,28 @@ final class PanelHost: NSViewController {
         }
     }
 
-    private func setCollapsed(_ side: PanelSide, _ collapsed: Bool, animated: Bool) {
+    /// Pinned panels come and go at once. An animated collapse lets the split view resize the window, which
+    /// would undo the width checks made for pinned panels.
+    private func setCollapsed(_ side: PanelSide, _ collapsed: Bool) {
         let item = item(side)
-        guard item.isCollapsed != collapsed else { return }
-        if animated {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = Self.slideDuration
-                context.timingFunction = Self.slideTiming
-                context.allowsImplicitAnimation = true
-                item.animator().isCollapsed = collapsed
-            }
-        } else {
-            item.isCollapsed = collapsed
-        }
+        if item.isCollapsed != collapsed { item.isCollapsed = collapsed }
     }
 
-    /// The window is never narrower than the page's minimum plus the pinned panels: it grows when a panel is
-    /// pinned in a narrow window, and its minimum size follows.
-    private func makeRoomForPinnedPanels() {
-        guard let window = view.window else { return }
-        let pinned = [PanelSide.left, .right].filter { placement($0) == .pinned }.count
-        let width = Self.editorMinimumWidth + CGFloat(pinned) * Self.panelWidth
+    /// Widens `window` toward the width that holds the page and `pinned` panels, as far as its screen allows.
+    /// A window in full screen keeps its size.
+    private func grow(_ window: NSWindow, toFit pinned: Int) {
+        guard !window.styleMask.contains(.fullScreen) else { return }
+        let width = Self.requiredWidth(pinned: pinned)
         let content = window.contentRect(forFrameRect: window.frame)
-        if content.width < width {
-            var frame = window.frameRect(forContentRect: NSRect(
-                x: content.minX, y: content.minY, width: width, height: content.height))
-            if let screen = window.screen?.visibleFrame, frame.maxX > screen.maxX {
-                frame.origin.x = max(screen.minX, screen.maxX - frame.width)
-            }
-            window.setFrame(frame, display: true)
+        guard content.width < width else { return }
+        var frame = window.frameRect(forContentRect: NSRect(
+            x: content.minX, y: content.minY, width: width, height: content.height))
+        if let screen = window.screen?.visibleFrame {
+            frame.size.width = min(frame.width, screen.width)
+            if frame.maxX > screen.maxX { frame.origin.x = max(screen.minX, screen.maxX - frame.width) }
         }
-        window.contentMinSize = NSSize(width: width, height: Self.minimumHeight)
+        if let maximumWindowWidth { frame.size.width = min(frame.width, max(maximumWindowWidth, window.frame.width)) }
+        window.setFrame(frame, display: true)
     }
 
     /// Room above each header: below the window buttons for the left panel and for a pinned right panel, close to
@@ -271,6 +359,12 @@ final class PanelHost: NSViewController {
         if model.leftTopPadding != left { model.leftTopPadding = left }
         if model.rightTopPadding != right { model.rightTopPadding = right }
     }
+}
+
+/// Hosts a panel's content without ever taking the keyboard from the text.
+private final class PanelHostingView: NSHostingView<PanelView> {
+    override var acceptsFirstResponder: Bool { false }
+    override var mouseDownCanMoveWindow: Bool { false }
 }
 
 /// A split view without dividers: the pinned panels draw their own edge.
@@ -295,7 +389,7 @@ final class PanelChromeView: NSView {
     let side: PanelSide
     private let surface = NSView()
     private let edge = NSView()
-    private let hosting: NSHostingView<PanelView>
+    private let hosting: PanelHostingView
     private var paper = NSColor.windowBackgroundColor
     private var sideColor = NSColor.windowBackgroundColor
     private var rule = NSColor.separatorColor
@@ -308,7 +402,7 @@ final class PanelChromeView: NSView {
 
     init(side: PanelSide, content: PanelView) {
         self.side = side
-        hosting = NSHostingView(rootView: content)
+        hosting = PanelHostingView(rootView: content)
         super.init(frame: NSRect(x: 0, y: 0, width: PanelHost.panelWidth, height: 400))
         wantsLayer = true
         layer?.masksToBounds = false
@@ -408,7 +502,10 @@ struct PanelView: View {
             PanelHeader(
                 title: side == .left ? String(localized: "Notes") : String(localized: "Backlinks"),
                 pinned: model.isPinned(side), colors: model.colors
-            ) { model.onTogglePin?(side) }
+            ) {
+                model.onTogglePin?(side)
+                model.onInteraction?()
+            }
             switch side {
             case .left: NoteListView(model: model)
             case .right: BacklinksView(model: model)
@@ -448,6 +545,7 @@ struct PanelHeader: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .focusable(false)
             .help(pinned ? String(localized: "Unpin Panel") : String(localized: "Pin Panel"))
             .accessibilityLabel(pinned ? String(localized: "Unpin Panel") : String(localized: "Pin Panel"))
         }

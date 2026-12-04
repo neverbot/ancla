@@ -52,6 +52,8 @@ final class PanelModel {
     @ObservationIgnored var onOpen: ((String, Int?, Bool) -> Void)?
     /// The pin button of a panel was clicked.
     @ObservationIgnored var onTogglePin: ((PanelSide) -> Void)?
+    /// Something in a panel was clicked; the text keeps the keyboard.
+    @ObservationIgnored var onInteraction: (() -> Void)?
 
     init(current: String, preferences: Preferences, colors: PanelColors) {
         self.current = current
@@ -83,7 +85,8 @@ final class PanelModel {
     func setIndex(_ index: RepositoryIndex?) {
         self.index = index
         hasIndex = index != nil
-        tree = index.map { FolderTree.build($0.snapshot) } ?? []
+        let built = index.map { FolderTree.build($0.snapshot) } ?? []
+        if built != tree { tree = built }
         updateBacklinks()
     }
 
@@ -106,6 +109,7 @@ final class PanelModel {
     }
 
     private func updateBacklinks() {
-        backlinks = index.map { BacklinkGroups.build($0, target: current) } ?? []
+        let built = index.map { BacklinkGroups.build($0, target: current) } ?? []
+        if built != backlinks { backlinks = built }
     }
 }

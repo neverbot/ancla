@@ -52,6 +52,7 @@ struct NoteListView: View {
         .frame(height: Self.rowHeight)
         .contentShape(Rectangle())
         .onTapGesture {
+            defer { model.onInteraction?() }
             if node.isFolder {
                 let animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 withAnimation(animated ? .easeOut(duration: 0.15) : nil) { model.toggleFolder(node.path) }

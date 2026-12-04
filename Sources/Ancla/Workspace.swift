@@ -19,7 +19,7 @@ final class Workspace {
     /// Open note windows by repository-relative path; a note is open in at most one window.
     private(set) var windows: [String: NoteWindowController] = [:]
 
-    /// Notes opened since the folder was, the latest first, at most `recentLimit`.
+    /// Notes opened since the folder was opened, the latest first, at most `recentLimit`.
     @ObservationIgnored private(set) var recentPaths: [String] = []
     static let recentLimit = 20
 
@@ -225,15 +225,11 @@ final class Workspace {
         if recentPaths.count > Self.recentLimit { recentPaths.removeLast(recentPaths.count - Self.recentLimit) }
     }
 
-    /// The notes quick open lists before anything is typed: the recently opened ones, latest first, without
-    /// `current`, then every other note by path.
+    /// The notes quick open searches, in the order listed before anything is typed: the recently opened ones,
+    /// latest first, then every other note by path; never `current`.
     func quickOpenPaths(excluding current: String) -> [String] {
         guard let index else { return [] }
-        let notes = Set(index.notes.keys)
-        let recent = recentPaths.filter { $0 != current && notes.contains($0) }
-        let shown = Set(recent)
-        let rest = notes.filter { !shown.contains($0) }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        return recent + rest
+        return QuickOpenList.paths(notes: index.notes.keys, recent: recentPaths, current: current)
     }
 
     /// A panel was pinned or let float: every window moves its panels.
