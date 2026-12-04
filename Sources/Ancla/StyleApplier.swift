@@ -217,7 +217,8 @@ final class StyleApplier {
     // MARK: Blocks
 
     /// The image to draw for `plan.images[position]`, or nil while it shows as text: it is not alone on its line,
-    /// is not a local raster file, its line is revealed, or it is not decoded yet (the cache then starts loading it).
+    /// is not a local raster file, its line is revealed, its header is not read yet (the cache then starts loading
+    /// it), or the cache refuses it.
     private func drawableImage(
         _ position: Int, rendering: EditorRendering, revealed: RevealedLines
     ) -> ImageDecoration? {
@@ -225,13 +226,10 @@ final class StyleApplier {
         guard image.isAlone, position < rendering.imagePaths.count, let path = rendering.imagePaths[position],
               !revealed.intersects(image.range), let images
         else { return nil }
-        let pixels = Int((max(columnWidth, Self.maxImageHeight) * pixelScale).rounded(.up))
-        guard let cached = images.image(for: path, maxPixelSize: pixels) else { return nil }
-        let natural = cached.naturalSize
-        guard natural.width > 0, natural.height > 0 else { return nil }
-        let factor = min(1, columnWidth / natural.width, Self.maxImageHeight / natural.height)
-        let size = CGSize(width: (natural.width * factor).rounded(), height: (natural.height * factor).rounded())
-        return ImageDecoration(image: cached.image, size: size)
+        guard let placement = images.placement(
+            for: path, columnWidth: columnWidth, maxHeight: Self.maxImageHeight, scale: pixelScale)
+        else { return nil }
+        return ImageDecoration(path: path, size: placement.size, version: placement.version, cache: images)
     }
 
     /// Marks each line of the code block `run` inside `range`. The block's first and last drawn lines have room

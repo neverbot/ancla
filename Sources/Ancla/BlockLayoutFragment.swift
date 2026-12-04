@@ -79,25 +79,32 @@ final class RuleDecoration: NSObject {
 }
 
 /// An image drawn in the room its line leaves above itself (the line's spacing before), at the text's left edge.
+/// It names the image by path and fetches it from the cache when drawn, so text attributes never keep a decoded
+/// image alive; a line whose image was dropped keeps its height and draws it again once it is decoded.
 final class ImageDecoration: NSObject {
     /// Space between the image and the text above and below it, included in the line's spacing before.
     static let margin: CGFloat = 4
 
-    let image: CGImage
+    let path: String
     /// The size drawn, in points.
     let size: CGSize
+    /// Changes with every decode of the image, so a new decode draws the line again.
+    let version: Int
+    weak var cache: ImageCache?
 
-    init(image: CGImage, size: CGSize) {
-        self.image = image
+    init(path: String, size: CGSize, version: Int, cache: ImageCache) {
+        self.path = path
         self.size = size
+        self.version = version
+        self.cache = cache
     }
 
     override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? ImageDecoration else { return false }
-        return image === other.image && size == other.size
+        return path == other.path && size == other.size && version == other.version && cache === other.cache
     }
 
-    override var hash: Int { size.width.hashValue ^ size.height.hashValue }
+    override var hash: Int { path.hashValue ^ version }
 }
 
 /// A task box drawn over its three characters.
@@ -262,6 +269,11 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
     }
 
     private func drawImage(_ decoration: ImageDecoration, in context: CGContext) {
+        // Layout fragments draw on the main thread, where the cache lives.
+        let cache = decoration.cache
+        let path = decoration.path
+        let image = MainActor.assumeIsolated { cache?.image(for: path) }
+        guard let image else { return }
         let padding = textLayoutManager?.textContainer?.lineFragmentPadding ?? 0
         let rect = CGRect(x: columnRect.minX + padding, y: ImageDecoration.margin,
                           width: decoration.size.width, height: decoration.size.height)
@@ -270,7 +282,7 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         context.translateBy(x: 0, y: rect.maxY)
         context.scaleBy(x: 1, y: -1)
         context.interpolationQuality = .high
-        context.draw(decoration.image, in: CGRect(x: rect.minX, y: 0, width: rect.width, height: rect.height))
+        context.draw(image, in: CGRect(x: rect.minX, y: 0, width: rect.width, height: rect.height))
         context.restoreGState()
     }
 

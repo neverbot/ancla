@@ -1,85 +1,172 @@
 import AnclaEditor
 import AppKit
-import ImageIO
 
-/// A decoded image, downsampled for the page.
-struct CachedImage: Sendable {
-    let image: CGImage
-    /// The image's size in points at its natural resolution: half its pixel size, as for a picture taken on a
-    /// high-resolution screen.
-    let naturalSize: CGSize
-}
-
-/// Images of the open folder, read through `RepositoryFiles` (no symbolic links, size cap), decoded and downsampled
-/// off the main thread, kept by path and modification date. Holds at most `capacity` images, dropping the least
-/// recently used. Posts `didLoad` with the path when an image is ready, so windows showing it style it again.
+/// Images of the open folder, read through `RepositoryFiles` (no symbolic links, size cap) and decoded off the main
+/// thread by `ImageDecoder`, which refuses anything but the inline raster formats and sizes within its limits.
+/// Each image is decoded at the size it is drawn, times the screen's scale. Decoded images take at most
+/// `byteLimit` bytes, the least recently drawn dropped first, and all of them are dropped under memory pressure;
+/// a dropped image is decoded again when it is next drawn. Headers (an image's size) are kept, so a line keeps its
+/// height while its image reloads. Posts `didLoad` with the path when an image is ready.
 @MainActor
 final class ImageCache {
     static let didLoad = Notification.Name("ImageCacheDidLoad")
     static let pathKey = "path"
-    static let capacity = 64
+    static let byteLimit = 64 << 20
+    /// Headers kept, decoded or not.
+    static let headerLimit = 2048
+
+    /// How a line shows an image: its drawn size, and a number that changes whenever a new decode is ready, so
+    /// the line is drawn again.
+    struct Placement: Equatable {
+        let size: CGSize
+        let version: Int
+    }
 
     private struct Entry {
         let modified: Date
-        /// Nil when the file could not be read or decoded; it is tried again when its date changes.
-        let image: CachedImage?
-        /// The largest side the decode was asked for, and whether the source was larger than that.
-        let pixelLimit: Int
-        let wasReduced: Bool
+        /// Nil when the file cannot be decoded (refused, unreadable, not an image); retried when its date changes.
+        let header: ImageHeader?
+        var image: CGImage?
+        /// The longest side the image was decoded at.
+        var decodedPixels = 0
+        /// The longest side asked for when it was last placed.
+        var wantedPixels = 0
+        var version = 0
+        var bytes: Int { image.map { $0.bytesPerRow * $0.height } ?? 0 }
     }
 
     private let files: RepositoryFiles
     private var entries: [String: Entry] = [:]
     /// Paths by use, least recent first.
     private var recent: [String] = []
-    /// Paths being decoded, with the limit asked for.
+    private var bytes = 0
+    /// Paths being decoded, with the size asked for.
     private var loading: [String: Int] = [:]
+    private var generation = 0
+    private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
 
     init(files: RepositoryFiles) {
         self.files = files
+        pressure.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.dropImages() }
+        }
+        pressure.activate()
     }
 
-    /// The image at `path` when it is decoded for at least `maxPixelSize` pixels on its longest side; otherwise
-    /// starts a load and returns nil. A file whose date changed is decoded again.
-    func image(for path: String, maxPixelSize: Int) -> CachedImage? {
+    deinit {
+        pressure.cancel()
+    }
+
+    /// Where the image at `path` goes on a column `columnWidth` wide, or nil while it shows as text: not read yet
+    /// (a load starts), or refused. A load also starts when the decoded image is smaller than the drawn size needs.
+    func placement(for path: String, columnWidth: CGFloat, maxHeight: CGFloat, scale: CGFloat) -> Placement? {
         guard let modified = try? files.modificationDate(path) else {
             forget(path)
             return nil
         }
-        // Rounded up, so small changes of the column width do not decode the image again.
-        let limit = max(256, (maxPixelSize + 255) / 256 * 256)
-        if let entry = entries[path], entry.modified == modified {
-            touch(path)
-            if entry.image == nil || !entry.wasReduced || entry.pixelLimit >= limit { return entry.image }
-            load(path, limit: limit)
-            return entry.image
+        guard var entry = entries[path], entry.modified == modified else {
+            load(path, columnWidth: columnWidth, maxHeight: maxHeight, scale: scale)
+            return nil
         }
-        load(path, limit: limit)
+        guard let header = entry.header else { return nil }
+        let size = ImageSizing.drawnSize(
+            pixelWidth: header.pixelWidth, pixelHeight: header.pixelHeight, columnWidth: columnWidth,
+            maxHeight: maxHeight)
+        let wanted = ImageSizing.decodePixels(
+            pixelWidth: header.pixelWidth, pixelHeight: header.pixelHeight, drawn: size, scale: scale)
+        entry.wantedPixels = wanted
+        entries[path] = entry
+        touch(path)
+        if entry.image == nil || entry.decodedPixels < wanted {
+            load(path, columnWidth: columnWidth, maxHeight: maxHeight, scale: scale)
+        }
+        return Placement(size: size, version: entry.version)
+    }
+
+    /// The decoded image to draw for `path`, at whatever size it was decoded. When it was dropped, a decode starts
+    /// and the line is drawn again when it is ready.
+    func image(for path: String) -> CGImage? {
+        guard let entry = entries[path] else { return nil }
+        touch(path)
+        if let image = entry.image { return image }
+        if entry.header != nil, entry.wantedPixels > 0 { load(path, pixels: entry.wantedPixels) }
         return nil
     }
 
-    private func load(_ path: String, limit: Int) {
-        if let pending = loading[path], pending >= limit { return }
-        loading[path] = limit
-        let files = files
-        Task.detached(priority: .userInitiated) {
-            let result = Self.decode(path, files: files, limit: limit)
-            await self.finish(path, limit: limit, result: result)
+    private func load(_ path: String, columnWidth: CGFloat, maxHeight: CGFloat, scale: CGFloat) {
+        load(path) { header in
+            let size = ImageSizing.drawnSize(
+                pixelWidth: header.pixelWidth, pixelHeight: header.pixelHeight, columnWidth: columnWidth,
+                maxHeight: maxHeight)
+            return ImageSizing.decodePixels(
+                pixelWidth: header.pixelWidth, pixelHeight: header.pixelHeight, drawn: size, scale: scale)
         }
     }
 
-    private func finish(_ path: String, limit: Int, result: (modified: Date, image: CachedImage?, reduced: Bool)?) {
-        guard loading[path] == limit else { return }
+    private func load(_ path: String, pixels: Int) {
+        load(path) { _ in pixels }
+    }
+
+    /// Reads and decodes `path` off the main thread at the size `pixels` gives for its header.
+    private func load(_ path: String, pixels: @escaping @Sendable (ImageHeader) -> Int) {
+        guard loading[path] == nil else { return }
+        loading[path] = 1
+        let files = files
+        let generation = generation
+        Task.detached(priority: .userInitiated) {
+            let result = Self.decode(path, files: files, pixels: pixels)
+            await self.finish(path, generation: generation, result: result)
+        }
+    }
+
+    private func finish(
+        _ path: String, generation: Int, result: (modified: Date, header: ImageHeader?, image: CGImage?, pixels: Int)?
+    ) {
         loading[path] = nil
         guard let result else {
             forget(path)
             return
         }
-        entries[path] = Entry(modified: result.modified, image: result.image, pixelLimit: limit,
-                              wasReduced: result.reduced)
+        let old = entries[path]
+        // An image decoded before a memory warning is not kept.
+        let image = generation == self.generation ? result.image : nil
+        var entry = Entry(modified: result.modified, header: result.header, image: image,
+                          decodedPixels: image == nil ? 0 : result.pixels)
+        entry.wantedPixels = old?.wantedPixels ?? 0
+        entry.version = (old?.version ?? 0) + 1
+        bytes += entry.bytes - (old?.bytes ?? 0)
+        entries[path] = entry
         touch(path)
-        while recent.count > Self.capacity { entries[recent.removeFirst()] = nil }
+        trim(keeping: path)
         NotificationCenter.default.post(name: Self.didLoad, object: self, userInfo: [Self.pathKey: path])
+    }
+
+    /// Drops the least recently used images until they fit in `byteLimit`, and the oldest headers past
+    /// `headerLimit`. The image just decoded stays.
+    private func trim(keeping path: String) {
+        var index = 0
+        while bytes > Self.byteLimit, index < recent.count {
+            let candidate = recent[index]
+            index += 1
+            guard candidate != path, var entry = entries[candidate], entry.image != nil else { continue }
+            bytes -= entry.bytes
+            entry.image = nil
+            entry.decodedPixels = 0
+            entries[candidate] = entry
+        }
+        while entries.count > Self.headerLimit, let oldest = recent.first, oldest != path {
+            forget(oldest)
+        }
+    }
+
+    private func dropImages() {
+        generation += 1
+        for (path, var entry) in entries where entry.image != nil {
+            entry.image = nil
+            entry.decodedPixels = 0
+            entries[path] = entry
+        }
+        bytes = 0
     }
 
     private func touch(_ path: String) {
@@ -88,37 +175,20 @@ final class ImageCache {
     }
 
     private func forget(_ path: String) {
-        entries[path] = nil
+        if let entry = entries.removeValue(forKey: path) { bytes -= entry.bytes }
         recent.removeAll { $0 == path }
     }
 
-    /// Reads and decodes `path`. Nil when the file cannot be reached at all; a nil image when it was read but is not
-    /// an image this system can decode, or is too large.
+    /// Nil when the file cannot be reached at all; a nil header when it was read but may not be decoded.
     private nonisolated static func decode(
-        _ path: String, files: RepositoryFiles, limit: Int
-    ) -> (modified: Date, image: CachedImage?, reduced: Bool)? {
+        _ path: String, files: RepositoryFiles, pixels: (ImageHeader) -> Int
+    ) -> (modified: Date, header: ImageHeader?, image: CGImage?, pixels: Int)? {
         guard let modified = try? files.modificationDate(path) else { return nil }
         guard let data = try? files.read(path, maxSize: ImageSource.maxBytes),
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
-              CGImageSourceGetCount(source) > 0
-        else { return (modified, nil, false) }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: limit,
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return (modified, nil, false)
-        }
-        // The source's longest side, to size the downsampled image as the original would be.
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        let sourceWidth = properties?[kCGImagePropertyPixelWidth] as? Int ?? image.width
-        let sourceHeight = properties?[kCGImagePropertyPixelHeight] as? Int ?? image.height
-        let sourceLongest = CGFloat(max(sourceWidth, sourceHeight, 1))
-        let decodedLongest = CGFloat(max(image.width, image.height, 1))
-        let factor = max(sourceLongest, decodedLongest) / decodedLongest / 2
-        let size = CGSize(width: CGFloat(image.width) * factor, height: CGFloat(image.height) * factor)
-        return (modified, CachedImage(image: image, naturalSize: size), sourceLongest > decodedLongest)
+              let header = ImageDecoder.header(of: data)
+        else { return (modified, nil, nil, 0) }
+        let wanted = pixels(header)
+        guard let image = ImageDecoder.decode(data, maxPixelSize: wanted) else { return (modified, nil, nil, 0) }
+        return (modified, header, image, wanted)
     }
 }
