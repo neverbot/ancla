@@ -239,13 +239,19 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             old: old.plan.markers, new: new.plan.markers, oldLength: old.utf16Length, newLength: new.utf16Length) {
             ranges.append(markers)
         }
-        if old.linkChecks.count == new.linkChecks.count, new.plan.links.count == new.linkChecks.count {
-            for (position, check) in new.linkChecks.enumerated()
-            where (check?.problem == nil) != (old.linkChecks[position]?.problem == nil) {
-                ranges.append(new.plan.links[position].textRange)
-            }
-        }
+        ranges += RenderingDiff.changedLinks(
+            old: Self.linkStates(old), new: Self.linkStates(new), edits: pendingEdits,
+            delta: new.utf16Length - old.utf16Length)
         return ranges
+    }
+
+    private static func linkStates(_ rendering: EditorRendering) -> [LinkState] {
+        let links = rendering.plan.links
+        let checks = rendering.linkChecks
+        return links.indices.map { position in
+            let broken = position < checks.count && checks[position]?.problem != nil
+            return LinkState(textRange: links[position].textRange, isBroken: broken)
+        }
     }
 
     /// The lines covered by each selected range.

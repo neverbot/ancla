@@ -62,4 +62,34 @@ public enum RenderingDiff {
         let upper = min(max(end, lower), newLength)
         return UTF16Range(location: lower, length: upper - lower)
     }
+
+    /// The text ranges, in the new text, of links whose check result changed between two renderings. Old links are
+    /// moved through `edits` (every edit since the old rendering, as one range of the new text) and `delta` (the
+    /// change in length) and matched by text range; with as many links on both sides they are matched by position
+    /// too. Links inside the edits are not reported: their characters are styled again anyway.
+    public static func changedLinks(old: [LinkState], new: [LinkState], edits: UTF16Range?, delta: Int) -> [UTF16Range] {
+        var oldByRange: [UTF16Range: Bool] = [:]
+        for link in old {
+            let moved = edits.map { link.textRange.adjusted(forEdit: $0, delta: delta) } ?? link.textRange
+            oldByRange[moved] = link.isBroken
+        }
+        var changed: [UTF16Range] = []
+        for (position, link) in new.enumerated() {
+            let byRange = oldByRange[link.textRange].map { $0 != link.isBroken } ?? false
+            let byPosition = old.count == new.count && old[position].isBroken != link.isBroken
+            if byRange || byPosition { changed.append(link.textRange) }
+        }
+        return changed
+    }
+}
+
+/// A link's visible text and whether its check found a problem: what decides how the link is drawn.
+public struct LinkState: Equatable, Sendable {
+    public let textRange: UTF16Range
+    public let isBroken: Bool
+
+    public init(textRange: UTF16Range, isBroken: Bool) {
+        self.textRange = textRange
+        self.isBroken = isBroken
+    }
 }

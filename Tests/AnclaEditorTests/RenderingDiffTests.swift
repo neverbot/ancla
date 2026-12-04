@@ -65,4 +65,39 @@ import Testing
         #expect(same == nil)
         #expect(changed == UTF16Range(location: 10, length: 2))
     }
+
+    func link(_ location: Int, _ length: Int, broken: Bool) -> LinkState {
+        LinkState(textRange: UTF16Range(location: location, length: length), isBroken: broken)
+    }
+
+    @Test func linkChecksThatChangedInPlace() {
+        let changed = RenderingDiff.changedLinks(
+            old: [link(0, 3, broken: false), link(10, 3, broken: false)],
+            new: [link(0, 3, broken: false), link(10, 3, broken: true)], edits: nil, delta: 0)
+        #expect(changed == [UTF16Range(location: 10, length: 3)])
+    }
+
+    @Test func linkChecksMatchByRangeWhenALinkIsAdded() {
+        // A link typed at 5..<8 (three characters): the link at 10 moved to 13 and its target now exists.
+        let changed = RenderingDiff.changedLinks(
+            old: [link(0, 3, broken: false), link(10, 3, broken: true)],
+            new: [link(0, 3, broken: false), link(5, 3, broken: false), link(13, 3, broken: false)],
+            edits: UTF16Range(location: 5, length: 3), delta: 3)
+        #expect(changed == [UTF16Range(location: 13, length: 3)])
+    }
+
+    @Test func linkChecksMatchByRangeWhenALinkIsRemoved() {
+        // Characters 0..<4 deleted, with the first link: the link at 10 now sits at 6 and broke.
+        let changed = RenderingDiff.changedLinks(
+            old: [link(0, 3, broken: false), link(10, 3, broken: false)],
+            new: [link(6, 3, broken: true)], edits: UTF16Range(location: 0, length: 0), delta: -4)
+        #expect(changed == [UTF16Range(location: 6, length: 3)])
+    }
+
+    @Test func unchangedLinksAreNotRestyled() {
+        let changed = RenderingDiff.changedLinks(
+            old: [link(10, 3, broken: true)], new: [link(2, 1, broken: false), link(11, 3, broken: true)],
+            edits: UTF16Range(location: 2, length: 1), delta: 1)
+        #expect(changed.isEmpty)
+    }
 }
