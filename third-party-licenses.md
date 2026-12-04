@@ -16,3 +16,5 @@ The sources live unmodified in `Sources/CTreeSitter`, `Sources/CTreeSitterMarkdo
 The heading anchor table in `Sources/AnclaCore/Document/SlugRemovedScalars.swift` is derived from the `regex.js` of github-slugger; `scripts/generate-slug-table.mjs` regenerates it.
 
 The fonts ship unmodified in `packaging/fonts`. `scripts/fetch-fonts.sh` replaces them from the pinned releases and checks the SHA-256 of each download.
+
+The app bundle carries these licence texts, with the licence of ancla, in `Ancla.app/Contents/Resources/licenses`.
