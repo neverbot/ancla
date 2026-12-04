@@ -312,6 +312,22 @@ final class StyleApplier {
                 return (NSRange(location: start, length: max(end - start, 0)), before?.location)
             })
         }
+        // The delimiter row is lined up with the others, so it matches them while the caret reveals it. Hidden, its
+        // characters are next to nothing wide and do not widen a column.
+        var delimiterRow: Int?
+        if let header = table.cells.first?.first,
+           let delimiter = Self.delimiterSegments(after: header.location, columns: table.cells[0].count, in: table,
+                                                  text: text),
+           let first = delimiter.first {
+            delimiterRow = min(1, segments.count)
+            segments.insert(delimiter, at: min(1, segments.count))
+            // Revealed, it is set in the table's font; hidden characters keep the hidden font.
+            let line = text.paragraphRange(for: NSRange(location: first.range.location, length: 0))
+            storage.enumerateAttribute(.font, in: line) { value, part, _ in
+                guard (value as? NSFont)?.pointSize ?? 0 >= 1 else { return }
+                storage.addAttribute(.font, value: theme.codeFont, range: part)
+            }
+        }
         let widths = segments.map { row in
             row.map { Double(storage.attributedSubstring(from: $0.range).size().width) }
         }
@@ -319,7 +335,9 @@ final class StyleApplier {
         var kerning: [Int: Double] = [:]
         for (row, cells) in segments.enumerated() {
             for (column, segment) in cells.enumerated() {
-                let pad = padding[row][column]
+                var pad = padding[row][column]
+                // Dashes fill their cell from the left, whatever the column's alignment.
+                if row == delimiterRow { pad = CellPadding(before: 0, after: pad.before + pad.after) }
                 var after = pad.after
                 if let pipe = segment.pipeBefore {
                     kerning[pipe, default: 0] += pad.before
@@ -350,6 +368,49 @@ final class StyleApplier {
                 isHeader: row == 0, tableWidth: tableWidth.rounded(.up), fill: theme.code, rule: theme.rule)
             storage.addAttribute(.anclaBlock, value: decoration, range: line)
         }
+    }
+
+    /// The cells of a table's delimiter row, the line after the header line, as segments between its pipes with the
+    /// pipe before each. Nil when that line is not a delimiter row.
+    private static func delimiterSegments(
+        after headerLocation: Int, columns: Int, in table: PlannedTable, text: NSString
+    ) -> [(range: NSRange, pipeBefore: Int?)]? {
+        let header = text.paragraphRange(for: NSRange(location: headerLocation, length: 0))
+        let line = text.paragraphRange(for: NSRange(location: NSMaxRange(header), length: 0))
+        guard line.location == NSMaxRange(header), line.length > 0, NSMaxRange(line) <= table.range.end else {
+            return nil
+        }
+        var end = NSMaxRange(line)
+        while end > line.location, [10, 13].contains(text.character(at: end - 1)) { end -= 1 }
+        let pipe = unichar(UInt8(ascii: "|"))
+        let allowed: Set<unichar> = [pipe, unichar(UInt8(ascii: "-")), unichar(UInt8(ascii: ":")),
+                                     unichar(UInt8(ascii: " ")), unichar(UInt8(ascii: "\t"))]
+        var pipes: [Int] = []
+        for location in line.location..<end {
+            let character = text.character(at: location)
+            guard allowed.contains(character) else { return nil }
+            if character == pipe { pipes.append(location) }
+        }
+        var start = line.location
+        while start < end, [32, 9].contains(text.character(at: start)) { start += 1 }
+        var segments: [(range: NSRange, pipeBefore: Int?)] = []
+        var segmentStart = start
+        var pipeBefore: Int?
+        for location in pipes {
+            if location == start {
+                segmentStart = location + 1
+                pipeBefore = location
+                continue
+            }
+            segments.append((NSRange(location: segmentStart, length: location - segmentStart), pipeBefore))
+            segmentStart = location + 1
+            pipeBefore = location
+        }
+        if segmentStart < end {
+            segments.append((NSRange(location: segmentStart, length: end - segmentStart), pipeBefore))
+        }
+        guard !segments.isEmpty else { return nil }
+        return Array(segments.prefix(columns))
     }
 
     private func styleRun(_ run: StyleRun, part: NSRange, rendering: EditorRendering, storage: NSTextStorage) {

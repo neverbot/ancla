@@ -68,6 +68,12 @@ enum SnapshotMode {
             let code = (editor.textView.string as NSString).range(of: "for bed")
             editor.textView.setSelectedRange(NSRange(location: code.location + 2, length: 0))
         },
+        Step(name: "blocks-caret-in-table", window: { blocksEditor?.view.window }) {
+            guard let editor = blocksEditor else { return }
+            let cell = (editor.textView.string as NSString).range(of: "Roses and")
+            editor.textView.setSelectedRange(NSRange(location: cell.location + 2, length: 0))
+            await settle(editor)
+        },
         Step(name: "blocks-task-clicked", window: { blocksEditor?.view.window }) {
             guard let editor = blocksEditor else { return }
             caretAtEnd(editor)
