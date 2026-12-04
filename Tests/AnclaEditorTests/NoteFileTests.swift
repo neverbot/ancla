@@ -24,9 +24,11 @@ import Testing
         #expect(note.text == "")
     }
 
-    @Test func marksBytesThatAreNotUTF8() {
+    @Test func readsANoteInAnotherEncoding() {
         let note = NoteFile(onDisk: Data([0x63, 0x61, 0x66, 0xE9, 0x0A]))
-        #expect(note.problem == .notUTF8)
+        #expect(note.problem == .otherEncoding(.other(.windowsCP1252)))
+        #expect(note.text == "café\n")
+        #expect(note.lineEnding == .lf)
     }
 
     @Test func savingUnchangedTextLeavesTheFileUntouched() throws {
@@ -109,5 +111,45 @@ extension NoteFileTests {
         #expect(try files.read("a.md") == Data("one\n".utf8))
         let again = try note.save(text: "one\n", to: "a.md", in: files)
         #expect(again == nil)
+    }
+}
+
+extension NoteFileTests {
+    static let macRoman = Data([0x61, 0x96, 0x6F, 0x0D, 0x0A, 0x8E, 0x0D, 0x0A])   // año, é, CRLF
+
+    @Test func neverSavesANoteInAnotherEncoding() throws {
+        let folder = try TemporaryFolder(files: [:])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        try files.write(Self.macRoman, to: "a.md")
+        var note = try NoteFile.load("a.md", from: files)
+        let written = try note.save(text: "changed", to: "a.md", in: files)
+        let back = try files.read("a.md")
+        #expect(written == nil)
+        #expect(back == Self.macRoman)
+    }
+
+    @Test func convertsANoteToUTF8() throws {
+        let folder = try TemporaryFolder(files: [:])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        try files.write(Self.macRoman, to: "a.md")
+        let note = try NoteFile.load("a.md", from: files)
+        let converted = try note.convertedToUTF8(at: "a.md", in: files)
+        let back = try files.read("a.md")
+        #expect(back == Data("año\r\né\r\n".utf8))
+        #expect(converted.problem == nil)
+        #expect(converted.onDisk == back)
+        #expect(converted.lineEnding == .crlf)
+    }
+
+    @Test func convertingDropsTheByteOrderMarkOfUTF16() throws {
+        let folder = try TemporaryFolder(files: [:])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        try files.write(Data([0xFF, 0xFE, 0x68, 0x00, 0x69, 0x00]), to: "a.md")
+        let note = try NoteFile.load("a.md", from: files)
+        _ = try note.convertedToUTF8(at: "a.md", in: files)
+        #expect(try files.read("a.md") == Data("hi".utf8))
     }
 }

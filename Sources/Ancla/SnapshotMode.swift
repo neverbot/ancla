@@ -370,6 +370,31 @@ enum SnapshotMode {
             let editable = controller.editor.textView.isEditable
             print("snapshot: folder back: notice \(controller.session.diskNotice?.text ?? "none"), editable \(editable)")
         },
+        Step(name: "other-encoding", window: { legacyWindow?.window }) {
+            guard let workspace else { return }
+            workspace.openNote(path: "legacy.md")
+            guard let controller = legacyWindow else { return }
+            await settle(controller.editor)
+            let editable = controller.editor.textView.isEditable
+            let shows = controller.editor.textView.string.contains("señora’s shed: 5 €")
+            print("snapshot: other encoding: notice \(controller.session.notice?.text ?? "none"), editable \(editable), text decoded \(shows), buttons \(controller.editor.noticeBar.actionTitles)")
+            // Saving a note in another encoding never writes it.
+            let before = try? workspace.files?.read("legacy.md")
+            controller.save()
+            let after = try? workspace.files?.read("legacy.md")
+            print("snapshot: saving left the file untouched \(before == after)")
+        },
+        Step(name: "other-encoding-converted", window: { legacyWindow?.window }) {
+            guard let controller = legacyWindow, let files = workspace?.files else { return }
+            let shown = controller.editor.textView.string
+            controller.editor.noticeBar.press(String(localized: "Convert to UTF-8"))
+            await settle(controller.editor)
+            let disk = try? files.read("legacy.md")
+            let utf8 = disk == Data(shown.utf8)
+            let editable = controller.editor.textView.isEditable
+            let bar = controller.editor.noticeBar.isHidden ? "hidden" : "shown"
+            print("snapshot: converted: file is the shown text in UTF-8 \(utf8), editable \(editable), bar \(bar)")
+        },
         Step(name: "perf", snaps: false) {
             guard PerfProbe.isRequested, let output, let workspace else { return }
             // The table runs twice: typing that widens a column every key, and typing in a cell that stays
@@ -396,6 +421,7 @@ enum SnapshotMode {
     private static var imagesEditor: EditorViewController? { workspace?.windows["images.md"]?.editor }
     private static var linksEditor: EditorViewController? { workspace?.windows["links.md"]?.editor }
     private static var readmeWindow: NoteWindowController? { workspace?.windows["readme.md"] }
+    private static var legacyWindow: NoteWindowController? { workspace?.windows["legacy.md"] }
     private static var setupWindow: NoteWindowController? { workspace?.windows["guides/setup.md"] }
     private static var setupEditor: EditorViewController? { workspace?.windows["guides/setup.md"]?.editor }
 

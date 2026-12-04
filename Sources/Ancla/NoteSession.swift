@@ -8,21 +8,24 @@ final class NoteSession {
     enum Notice: Equatable {
         /// The file is over the size limit; the page stays empty.
         case tooLarge
-        /// The file is not UTF-8 text; it is shown read-only.
-        case notUTF8
+        /// The file is not UTF-8 text; it is shown read-only, in a bar that offers to convert it.
+        case otherEncoding(NoteEncoding)
         /// The file could not be read; the page stays empty.
         case unreadable(String)
 
         var text: String {
             switch self {
             case .tooLarge: String(localized: "This note is too large to open here.")
-            case .notUTF8: String(localized: "This note is not UTF-8 text. It opens read-only.")
+            case .otherEncoding: String(localized: "This note uses another encoding.")
             case .unreadable(let reason): String(localized: "This note could not be read. \(reason)")
             }
         }
 
         /// True when the page shows nothing but the notice.
-        var hidesText: Bool { self != .notUTF8 }
+        var hidesText: Bool {
+            if case .otherEncoding = self { return false }
+            return true
+        }
     }
 
     /// What happened to the file on disk outside the editor, shown in a bar under the title bar.
@@ -107,11 +110,17 @@ final class NoteSession {
         file = loaded
         switch loaded.problem {
         case .tooLarge: notice = .tooLarge
-        case .notUTF8: notice = .notUTF8
+        case .otherEncoding(let encoding): notice = .otherEncoding(encoding)
         case nil: notice = nil
         }
         isEdited = false
         diskNotice = nil
+    }
+
+    /// Rewrites a note in another encoding as UTF-8 and shows it, editable. Does nothing for any other note.
+    func convertToUTF8() throws {
+        guard let file, case .otherEncoding = file.problem else { return }
+        adopt(try file.convertedToUTF8(at: path, in: files))
     }
 
     /// The file is gone or holds other bytes than the ones last seen; the unsaved text stays.

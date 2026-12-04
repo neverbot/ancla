@@ -62,6 +62,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             self?.navigate(to: path, fragment: fragment, newWindow: newWindow)
         }
         editor.onKeyDown = { [weak self] in self?.navigation.conceal() }
+        editor.onConvertToUTF8 = { [weak self] in self?.convertToUTF8() }
 
         model.onOpen = { [weak self] path, line, newWindow in
             self?.open(path, scrollingTo: line.map { .line($0) }, newWindow: newWindow)
@@ -113,6 +114,20 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             showSaveError(error)
             return false
         }
+    }
+
+    /// Rewrites a note in another encoding as UTF-8 and shows it, editable, where the page was. On failure shows an
+    /// alert on the window and the note stays read-only.
+    func convertToUTF8() {
+        let previous = session.notice
+        do {
+            try session.convertToUTF8()
+        } catch {
+            showError(String(localized: "The note could not be converted."), error)
+            return
+        }
+        editor.reloadKeepingPlace(previousNotice: previous)
+        if let workspace, workspace.files?.root == session.files.root { workspace.rebuildIndex() }
     }
 
     /// Saves only when the note has unsaved edits. While the folder is unavailable nothing can be saved: the user
@@ -202,10 +217,14 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func showSaveError(_ error: any Error) {
+        showError(String(localized: "The note could not be saved."), error)
+    }
+
+    private func showError(_ message: String, _ error: any Error) {
         guard let window else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = String(localized: "The note could not be saved.")
+        alert.messageText = message
         alert.informativeText = NoteSession.describe(error)
         alert.addButton(withTitle: String(localized: "Keep Editing"))
         window.makeKeyAndOrderFront(nil)

@@ -1,7 +1,7 @@
 import AppKit
 
-/// A quiet bar under the title bar: one sentence about the note and, when there is something to choose, a few
-/// buttons. Drawn on the theme's Code colour with a rule below.
+/// A quiet bar under the title bar: one sentence about the note (changed on disk, removed, in another encoding)
+/// and, when there is something to choose, a few buttons. Drawn on the theme's Code colour with a rule below.
 @MainActor
 final class NoticeBar: NSView {
     struct Action {
@@ -49,10 +49,12 @@ final class NoticeBar: NSView {
 
     override var mouseDownCanMoveWindow: Bool { false }
 
-    /// Shows `message` with a button per action, in the order given.
-    func show(_ message: String, actions: [Action]) {
+    /// Shows `message` with a button per action, in the order given; `detail`, when given, is the message's tooltip.
+    func show(_ message: String, detail: String? = nil, actions: [Action]) {
         label.stringValue = message
+        label.toolTip = detail
         setAccessibilityLabel(message)
+        setAccessibilityHelp(detail)
         self.actions = actions
         for view in buttons.arrangedSubviews {
             buttons.removeArrangedSubview(view)

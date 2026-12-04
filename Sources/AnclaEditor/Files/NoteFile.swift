@@ -1,13 +1,14 @@
 import Foundation
 
-/// A note as read from disk: the bytes and the line ending typed into it. Saving writes only when the text's UTF-8
-/// differs from the bytes last read or written, so an unedited note is never rewritten.
+/// A note as read from disk: the bytes, their text and the line ending typed into it. Saving writes only when the
+/// text's UTF-8 differs from the bytes last read or written, so an unedited note is never rewritten. A note in another
+/// encoding is never saved: it can only be converted to UTF-8 as a whole.
 public struct NoteFile: Sendable {
     public enum Problem: Equatable, Sendable {
         /// Larger than `RepositoryFiles.defaultMaxSize`: nothing is shown.
         case tooLarge
-        /// The bytes are not valid UTF-8: the text shown is lossy and must not be saved.
-        case notUTF8
+        /// The bytes are not valid UTF-8: the text is the best reading of them and is never saved as it is.
+        case otherEncoding(NoteEncoding)
     }
 
     /// The bytes last read or written, or last seen on disk after a change made outside the editor.
@@ -16,23 +17,32 @@ public struct NoteFile: Sendable {
     public private(set) var isOnDisk = true
     public let lineEnding: LineEnding
     public let problem: Problem?
+    /// The text of the bytes last read or written. For a UTF-8 note it is decoded on each call; for a note in
+    /// another encoding it is the text read when the note was loaded.
+    public var text: String { otherText ?? String(decoding: onDisk, as: UTF8.self) }
+    private let otherText: String?
 
-    /// Decodes `onDisk` as UTF-8, byte order mark included in the text.
+    /// Decodes `onDisk`: UTF-8 byte for byte (byte order mark included in the text), or the best guess at another
+    /// encoding, with `problem == .otherEncoding`.
     public init(onDisk: Data) {
         self.onDisk = onDisk
-        let text = String(decoding: onDisk, as: UTF8.self)
-        lineEnding = .dominant(in: text)
-        problem = Data(text.utf8) == onDisk ? nil : .notUTF8
+        let decoded = EncodingGuess.decode(onDisk)
+        lineEnding = .dominant(in: decoded.text)
+        if decoded.encoding == .utf8 {
+            problem = nil
+            otherText = nil
+        } else {
+            problem = .otherEncoding(decoded.encoding)
+            otherText = decoded.text
+        }
     }
 
     private init(tooLarge: Void) {
         onDisk = Data()
         lineEnding = .lf
         problem = .tooLarge
+        otherText = nil
     }
-
-    /// The text of the bytes last read or written, decoded on each call; lossy when `problem == .notUTF8`.
-    public var text: String { String(decoding: onDisk, as: UTF8.self) }
 
     /// Reads the note at `path`. A note over `maxSize` comes back empty with `problem == .tooLarge`; any other
     /// failure to read is thrown.
@@ -47,8 +57,9 @@ public struct NoteFile: Sendable {
     }
 
     /// Writes `text` to `path` when its bytes differ from `onDisk` or the file was removed, and returns what was
-    /// written; nil when nothing needed writing.
+    /// written; nil when nothing needed writing. A note with a problem is never written.
     public mutating func save(text: String, to path: String, in files: RepositoryFiles) throws -> Data? {
+        guard problem == nil else { return nil }
         let bytes: Data
         if let changed = NoteBytes.toWrite(text: text, onDisk: onDisk) {
             bytes = changed
@@ -61,6 +72,14 @@ public struct NoteFile: Sendable {
         onDisk = bytes
         isOnDisk = true
         return bytes
+    }
+
+    /// Writes the text as UTF-8 to `path` and returns the note as now on disk. The text is the one shown, so a UTF-16
+    /// byte order mark is dropped and line endings stay as they were.
+    public func convertedToUTF8(at path: String, in files: RepositoryFiles) throws -> NoteFile {
+        let bytes = Data(text.utf8)
+        try files.write(bytes, to: path)
+        return NoteFile(onDisk: bytes)
     }
 
     /// Records the bytes found on disk after a change made outside the editor; nil when the file is gone, which keeps

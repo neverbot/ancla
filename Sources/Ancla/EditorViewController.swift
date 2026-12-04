@@ -54,7 +54,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.textStorage?.delegate = self
         textView.taskBoxAt = { [weak self] index in self?.taskBox(at: index) }
         textView.onMarkedTextEnded = { [weak self] in self?.markedTextEnded() }
-        session.onDiskNoticeChange = { [weak self] in self?.showDiskNotice() }
+        session.onDiskNoticeChange = { [weak self] in self?.showNoticeBar() }
         textView.linkAt = { [weak self] point in self?.link(at: point) }
         textView.followLink = { [weak self] hit, command in self?.follow(hit, newWindow: command) }
         textView.onHover = { [weak self] point, modifiers in self?.hover(at: point, modifiers: modifiers) }
@@ -235,19 +235,23 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         // Undo never reaches back into the note shown before.
         textView.undoManager?.removeAllActions()
         scrollView.isHidden = session.notice?.hidesText == true
-        noticeLabel.stringValue = session.notice?.text ?? ""
-        noticeLabel.isHidden = session.notice == nil
+        let pageNotice = session.notice.flatMap { $0.hidesText ? $0 : nil }
+        noticeLabel.stringValue = pageNotice?.text ?? ""
+        noticeLabel.isHidden = pageNotice == nil
         indicator.isEdited = session.isEdited
-        showDiskNotice()
+        showNoticeBar()
         scrollView.contentView.scroll(to: NSPoint(x: 0, y: -scrollView.contentInsets.top))
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
-    // MARK: - Changes on disk
+    // MARK: - Notice bar and changes on disk
 
-    /// Shows the session's notice about the file on disk, or hides the bar, and makes the text read-only while the
-    /// folder is unavailable.
-    func showDiskNotice() {
+    /// Called when the user asks to convert a note in another encoding to UTF-8.
+    var onConvertToUTF8: (() -> Void)?
+
+    /// Shows the session's notice about the file on disk, else the one about a note in another encoding, or hides
+    /// the bar; and makes the text read-only while the note cannot be saved.
+    func showNoticeBar() {
         textView.isEditable = !session.isReadOnly
         let wasHidden = noticeBar.isHidden
         if let notice = session.diskNotice {
@@ -264,6 +268,11 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
                 }
             }
             noticeBar.show(notice.text, actions: actions)
+        } else if case .otherEncoding(let encoding) = session.notice {
+            let convert = NoticeBar.Action(title: String(localized: "Convert to UTF-8")) { [weak self] in
+                self?.onConvertToUTF8?()
+            }
+            noticeBar.show(session.notice?.text ?? "", detail: Localized.encodingName(encoding), actions: [convert])
         } else {
             noticeBar.isHidden = true
         }

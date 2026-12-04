@@ -125,10 +125,27 @@ enum SnapshotFixtures {
         ])
         let folder = directory.appendingPathComponent("fixture", isDirectory: true)
         try shapesPNG().write(to: folder.appendingPathComponent("img/shapes.png"))
+        try legacyNote().write(to: folder.appendingPathComponent("legacy.md"))
         // A symbolic link is never read, even to a file inside the folder.
         try FileManager.default.createSymbolicLink(
             atPath: folder.appendingPathComponent("img/linked.png").path, withDestinationPath: "shapes.png")
         return folder
+    }
+
+    /// An invented note saved in Windows Latin 1 by an older editor, with CRLF line endings.
+    static func legacyNote() throws -> Data {
+        let text = """
+            # Café garden\r
+            \r
+            The “old” seed list from the señora’s shed: 5 € a packet, ¿why not?\r
+            \r
+            - Jalapeño\r
+            - Piñon\r
+            - Crème fraîche for the soup\r
+
+            """
+        guard let data = text.data(using: .windowsCP1252) else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
+        return data
     }
 
     /// An invented picture: a few coloured shapes on a light ground, 960 × 480 pixels.

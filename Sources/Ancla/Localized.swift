@@ -22,4 +22,13 @@ enum Localized {
         case .unsupportedScheme: String(localized: "Links of this kind do not open.")
         }
     }
+
+    /// The name of the encoding a note was read in.
+    static func encodingName(_ encoding: NoteEncoding) -> String {
+        switch encoding {
+        case .utf8: String.localizedName(of: .utf8)
+        case .utf8WithStrayBytes: String(localized: "UTF-8 with a few bytes that are not UTF-8")
+        case .other(let other): String.localizedName(of: other)
+        }
+    }
 }
