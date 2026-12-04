@@ -22,6 +22,30 @@ public struct RepositoryIndex: Sendable {
         /// The source line where the link starts, without its line break, trimmed of surrounding whitespace and cut
         /// to `contextLength` characters plus "…" when longer.
         public let context: String
+        /// Where the link starts in its source line, in UTF-16 code units from the line's start.
+        public let column: Int
+        /// The source line around the link.
+        public let excerpt: LinkExcerpt
+    }
+
+    /// Part of a source line around a link: the whole line when it is short, else a window of at most
+    /// `excerptRadius` UTF-8 bytes on each side of the link.
+    public struct LinkExcerpt: Sendable, Equatable {
+        /// The line's text in the window, without its line break.
+        public let text: String
+        /// The link's markup in `text`, in UTF-16 offsets.
+        public let link: Range<Int>
+        /// The line goes on before `text`.
+        public let isCutBefore: Bool
+        /// The line goes on after `text`.
+        public let isCutAfter: Bool
+
+        public init(text: String, link: Range<Int>, isCutBefore: Bool, isCutAfter: Bool) {
+            self.text = text
+            self.link = link
+            self.isCutBefore = isCutBefore
+            self.isCutAfter = isCutAfter
+        }
     }
 
     /// What `check(_:from:)` finds for a link.
@@ -60,6 +84,8 @@ public struct RepositoryIndex: Sendable {
 
     /// Context lines longer than this many characters are cut.
     public static let contextLength = 160
+    /// The most UTF-8 bytes an excerpt keeps on each side of its link, and of a link's own markup.
+    public static let excerptRadius = 400
 
     public let snapshot: RepositorySnapshot
     /// Markdown files read and parsed, by path.
@@ -112,7 +138,7 @@ public struct RepositoryIndex: Sendable {
         let clock = ContinuousClock()
         let resolver = LinkResolver(snapshot: snapshot)
         var notes: [String: Note] = [:]
-        var contexts: [String: [String]] = [:]
+        var contexts: [String: [LinkContext]] = [:]
         var unreadable: [UnreadableFile] = []
         for path in snapshot.files where LinkResolver.isMarkdown(path) {
             let data: Data
@@ -144,10 +170,11 @@ public struct RepositoryIndex: Sendable {
             let noteContexts = contexts[path] ?? []
             for (position, link) in summary.links.enumerated() {
                 let resolution = resolver.resolve(link, from: path)
+                let context = noteContexts[position]
                 links.append(ResolvedLink(
                     source: path, link: link, line: summary.line(ofByte: link.range.start),
                     resolution: resolution, problem: problem(resolution, link: link, notes: notes),
-                    context: noteContexts[position]))
+                    context: context.line, column: context.column, excerpt: context.excerpt))
             }
         }
         unreadable.sort { $0.path < $1.path }
@@ -165,23 +192,71 @@ public struct RepositoryIndex: Sendable {
         return LinkCheck(resolution: resolution, problem: Self.problem(resolution, link: link, notes: notes))
     }
 
-    /// The context line of each link of `document`, in the order of its links. Each line is read once, however many
-    /// links start on it.
-    static func contextLines(of document: MarkdownDocument) -> [String] {
+    struct LinkContext {
+        let line: String
+        let column: Int
+        let excerpt: LinkExcerpt
+    }
+
+    /// The context of each link of `document`, in the order of its links: its line, its column and an excerpt
+    /// around it. Each line is read once, however many links start on it, and columns are counted forward from the
+    /// previous link of the same line when it starts earlier.
+    static func contextLines(of document: MarkdownDocument) -> [LinkContext] {
         let bytes = document.text.bytes
-        var byLine: [Int: String] = [:]
+        var byLine: [Int: (start: Int, end: Int, context: String)] = [:]
+        var lastColumn: [Int: (byte: Int, column: Int)] = [:]
         return document.links.map { link in
-            let line = document.text.line(ofByte: link.range.start)
-            if let context = byLine[line] { return context }
-            var start = link.range.start
-            while start > 0, !isLineBreak(bytes[start - 1]) { start -= 1 }
-            var end = link.range.start
-            while end < bytes.count, !isLineBreak(bytes[end]) { end += 1 }
-            let trimmed = String(decoding: bytes[start..<end], as: UTF8.self).trimmingCharacters(in: .whitespaces)
-            let context = trimmed.count > contextLength ? trimmed.prefix(contextLength) + "…" : trimmed
-            byLine[line] = context
-            return context
+            let lineNumber = document.text.line(ofByte: link.range.start)
+            let line: (start: Int, end: Int, context: String)
+            if let known = byLine[lineNumber] {
+                line = known
+            } else {
+                var start = link.range.start
+                while start > 0, !isLineBreak(bytes[start - 1]) { start -= 1 }
+                var end = link.range.start
+                while end < bytes.count, !isLineBreak(bytes[end]) { end += 1 }
+                let trimmed = String(decoding: bytes[start..<end], as: UTF8.self).trimmingCharacters(in: .whitespaces)
+                let context = trimmed.count > contextLength ? trimmed.prefix(contextLength) + "…" : trimmed
+                line = (start, end, context)
+                byLine[lineNumber] = line
+            }
+            var from = (byte: line.start, column: 0)
+            if let last = lastColumn[lineNumber], last.byte <= link.range.start { from = last }
+            let column = from.column + utf16Count(bytes[from.byte..<link.range.start])
+            lastColumn[lineNumber] = (link.range.start, column)
+            return LinkContext(
+                line: line.context, column: column,
+                excerpt: excerpt(of: link.range, in: bytes, lineStart: line.start, lineEnd: line.end))
         }
+    }
+
+    /// The window of the line `lineStart..<lineEnd` around `link`, cut on character boundaries.
+    static func excerpt(of link: ByteRange, in bytes: [UInt8], lineStart: Int, lineEnd: Int) -> LinkExcerpt {
+        let linkEnd = min(link.end, lineEnd, link.start + excerptRadius)
+        var start = max(lineStart, link.start - excerptRadius)
+        while start < link.start, isContinuation(bytes[start]) { start += 1 }
+        var end = min(lineEnd, linkEnd + excerptRadius)
+        while end > linkEnd, end < lineEnd, isContinuation(bytes[end]) { end -= 1 }
+        var cutLinkEnd = linkEnd
+        while cutLinkEnd > link.start, cutLinkEnd < lineEnd, isContinuation(bytes[cutLinkEnd]) { cutLinkEnd -= 1 }
+        let lower = utf16Count(bytes[start..<link.start])
+        let upper = lower + utf16Count(bytes[link.start..<cutLinkEnd])
+        return LinkExcerpt(
+            text: String(decoding: bytes[start..<end], as: UTF8.self), link: lower..<upper,
+            isCutBefore: start > lineStart, isCutAfter: end < lineEnd)
+    }
+
+    private static func isContinuation(_ byte: UInt8) -> Bool {
+        byte & 0xC0 == 0x80
+    }
+
+    /// UTF-16 code units of valid UTF-8 `bytes`: one per scalar, two for scalars of four bytes.
+    private static func utf16Count(_ bytes: ArraySlice<UInt8>) -> Int {
+        var count = 0
+        for byte in bytes where !isContinuation(byte) {
+            count += byte >= 0xF0 ? 2 : 1
+        }
+        return count
     }
 
     private static func isLineBreak(_ byte: UInt8) -> Bool {

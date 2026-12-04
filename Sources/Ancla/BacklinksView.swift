@@ -50,8 +50,8 @@ struct BacklinksView: View {
             .onTapGesture { open(group.source, line: group.entries.first?.line) }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-            ForEach(group.entries, id: \.line) { entry in
-                Text(verbatim: entry.context)
+            ForEach(group.shown, id: \.line) { entry in
+                Text(Self.attributed(entry.context, underline: colors.muted))
                     .font(.system(size: Self.contextSize))
                     .foregroundStyle(colors.muted)
                     .lineLimit(2)
@@ -61,7 +61,31 @@ struct BacklinksView: View {
                     .onTapGesture { open(group.source, line: entry.line) }
                     .accessibilityAddTraits(.isButton)
             }
+            if let next = group.nextHiddenLine {
+                Text(String(localized: "\(group.hiddenCount) more"))
+                    .font(.system(size: Self.contextSize))
+                    .foregroundStyle(colors.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { open(group.source, line: next) }
+                    .accessibilityAddTraits(.isButton)
+            }
         }
+    }
+
+    /// `context` with the link to the note underlined.
+    static func attributed(_ context: BacklinkContext, underline color: Color) -> AttributedString {
+        var result = AttributedString(context.text)
+        guard let range = context.underline else { return result }
+        let utf16 = context.text.utf16
+        let lower = String.Index(utf16Offset: range.lowerBound, in: context.text)
+        let upper = String.Index(utf16Offset: range.upperBound, in: context.text)
+        guard lower < upper, upper <= utf16.endIndex,
+              let start = AttributedString.Index(lower, within: result),
+              let end = AttributedString.Index(upper, within: result)
+        else { return result }
+        result[start..<end].underlineStyle = Text.LineStyle(pattern: .solid, color: color)
+        return result
     }
 
     private func open(_ path: String, line: Int?) {

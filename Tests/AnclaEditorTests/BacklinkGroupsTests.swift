@@ -22,8 +22,8 @@ import Testing
     @Test func contextLines() {
         let built = index(["t.md": "# T\n", "z.md": "Intro\n  see [the target](t.md) here\n"])
         let groups = BacklinkGroups.build(built, target: "t.md")
-        let contexts = groups.flatMap { $0.entries.map(\.context) }
-        #expect(contexts == ["see [the target](t.md) here"])
+        let contexts = groups.flatMap { $0.entries.map(\.context.text) }
+        #expect(contexts == ["see the target here"])
     }
 
     @Test func linksToItselfAreLeftOut() {
@@ -34,13 +34,36 @@ import Testing
 
     @Test func byteOrderMarkIsStrippedFromContext() {
         let built = index(["t.md": "# T\n", "z.md": "\u{FEFF}[t](t.md) first\n"])
-        let contexts = BacklinkGroups.build(built, target: "t.md").flatMap { $0.entries.map(\.context) }
-        #expect(contexts == ["[t](t.md) first"])
+        let contexts = BacklinkGroups.build(built, target: "t.md").flatMap { $0.entries.map(\.context.text) }
+        #expect(contexts == ["t first"])
     }
 
     @Test func noLinks() {
         let built = index(["t.md": "# T\n", "z.md": "nothing\n"])
         let groups = BacklinkGroups.build(built, target: "t.md")
         #expect(groups.isEmpty)
+    }
+
+    @Test func identicalContextsCountOnce() {
+        let built = index(["t.md": "# T\n", "z.md": "- [t](t.md)\n- [t](t.md)\n* [t](t.md)\nother [t](t.md)\n"])
+        let lines = BacklinkGroups.build(built, target: "t.md").flatMap { $0.entries.map(\.line) }
+        #expect(lines == [1, 4])
+    }
+
+    @Test func atMostThreeShownThenTheRest() {
+        let text = (1...5).map { "line \($0) [t](t.md)" }.joined(separator: "\n")
+        let built = index(["t.md": "# T\n", "z.md": text])
+        let group = BacklinkGroups.build(built, target: "t.md")[0]
+        let shown = group.shown.map(\.line)
+        #expect(shown == [1, 2, 3])
+        #expect(group.hiddenCount == 2)
+        #expect(group.nextHiddenLine == 4)
+    }
+
+    @Test func fewEntriesHideNothing() {
+        let built = index(["t.md": "# T\n", "z.md": "[t](t.md)\n"])
+        let group = BacklinkGroups.build(built, target: "t.md")[0]
+        #expect(group.hiddenCount == 0)
+        #expect(group.nextHiddenLine == nil)
     }
 }

@@ -242,4 +242,49 @@ import Testing
         #expect(length == 161)
         #expect(context.hasSuffix("…"))
     }
+
+    @Test func linksCarryTheirColumnAndExcerpt() {
+        let links = index().backlinks(to: "guides/setup.md")
+        let columns = links.map(\.column)
+        let texts = links.map(\.excerpt.text)
+        let marked = links.map { link in
+            let utf16 = Array(link.excerpt.text.utf16)
+            return String(decoding: utf16[link.excerpt.link], as: UTF16.self)
+        }
+        let line = "See [setup](guides/setup.md#install), [gone](gone.md) and [[Setup#Nope]]."
+        #expect(columns == [29, 4, 58])
+        #expect(texts == ["Back [home](../readme.md) or [here](#install).", line, line])
+        #expect(marked == ["[here](#install)", "[setup](guides/setup.md#install)", "[[Setup#Nope]]"])
+        let cut = links.map { $0.excerpt.isCutBefore || $0.excerpt.isCutAfter }
+        #expect(cut == [false, false, false])
+    }
+
+    @Test func columnsCountUTF16AfterAnyLineBreak() {
+        let snapshot = RepositorySnapshot(files: ["a.md", "b.md"], directories: [])
+        let text = "x\r\n  🌱é [x](b.md) and [y](b.md)"
+        let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "a.md" ? text : "").utf8) }
+        let columns = index.links.map(\.column)
+        let ranges = index.links.map(\.excerpt.link)
+        #expect(columns == [6, 20])
+        #expect(ranges == [6..<15, 20..<29])
+    }
+
+    @Test func excerptsOfLongLinesAreWindowsAroundTheLink() {
+        let before = String(repeating: "a", count: 1000)
+        let after = String(repeating: "é", count: 1000)
+        let snapshot = RepositorySnapshot(files: ["a.md", "b.md"], directories: [])
+        let text = before + " [x](b.md) " + after
+        let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "a.md" ? text : "").utf8) }
+        let link = index.links[0]
+        let excerpt = link.excerpt
+        let utf16 = Array(excerpt.text.utf16)
+        let marked = String(decoding: utf16[excerpt.link], as: UTF16.self)
+        let length = excerpt.text.utf8.count
+        #expect(link.column == 1001)
+        #expect(marked == "[x](b.md)")
+        #expect(excerpt.isCutBefore)
+        #expect(excerpt.isCutAfter)
+        #expect(length <= 2 * RepositoryIndex.excerptRadius + 9)
+        #expect(!excerpt.text.contains("\u{FFFD}"))
+    }
 }
