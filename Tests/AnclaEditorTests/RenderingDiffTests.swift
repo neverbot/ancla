@@ -66,6 +66,37 @@ import Testing
         #expect(changed == UTF16Range(location: 10, length: 2))
     }
 
+    func pipe(_ location: Int, owner: UTF16Range) -> Marker {
+        Marker(kind: .tablePipe, range: UTF16Range(location: location, length: 1), owner: owner, offCaret: .hidden)
+    }
+
+    @Test func markersOfAnOwnerThatGrewAroundTheEditAreNotChanges() {
+        // A character typed at 10 inside a table owning 0..<30, with the caret's line revealed: its pipes keep
+        // their places and their look.
+        let old = [pipe(0, owner: UTF16Range(location: 0, length: 30)), pipe(20, owner: UTF16Range(location: 0, length: 30))]
+        let new = [pipe(0, owner: UTF16Range(location: 0, length: 31)), pipe(21, owner: UTF16Range(location: 0, length: 31))]
+        let revealed = RevealedLines([UTF16Range(location: 8, length: 5)])
+        let changed = RenderingDiff.changedMarkerRange(
+            old: old, oldRevealed: revealed, new: new, newRevealed: revealed, oldLength: 40, newLength: 41)
+        #expect(changed == nil)
+    }
+
+    @Test func markersThatMovedOrChangedLookAreChanges() {
+        let old = [pipe(0, owner: UTF16Range(location: 0, length: 30)), pipe(20, owner: UTF16Range(location: 0, length: 30))]
+        let grown = [Marker(kind: .tablePipe, range: UTF16Range(location: 0, length: 2),
+                            owner: UTF16Range(location: 0, length: 31), offCaret: .hidden),
+                     pipe(21, owner: UTF16Range(location: 0, length: 31))]
+        // The owner of the second pipe no longer reaches the revealed line, so it hides.
+        let split = [pipe(0, owner: UTF16Range(location: 0, length: 31)), pipe(21, owner: UTF16Range(location: 15, length: 16))]
+        let revealed = RevealedLines([UTF16Range(location: 8, length: 5)])
+        let moved = RenderingDiff.changedMarkerRange(
+            old: old, oldRevealed: revealed, new: grown, newRevealed: revealed, oldLength: 40, newLength: 41)
+        let hidden = RenderingDiff.changedMarkerRange(
+            old: old, oldRevealed: revealed, new: split, newRevealed: revealed, oldLength: 40, newLength: 41)
+        #expect(moved == UTF16Range(location: 0, length: 2))
+        #expect(hidden == UTF16Range(location: 20, length: 2))
+    }
+
     func link(_ location: Int, _ length: Int, broken: Bool) -> LinkState {
         LinkState(textRange: UTF16Range(location: location, length: length), isBroken: broken)
     }

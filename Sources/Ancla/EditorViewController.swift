@@ -272,7 +272,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         if needsFullApply || applier.rendering == nil {
             ranges = [UTF16Range(location: 0, length: storage.length)]
         } else if let old = applier.rendering {
-            ranges = changedRanges(from: old, to: rendering)
+            ranges = changedRanges(from: old, to: rendering, revealed: revealed)
             // Markers and images that the selection revealed or hid since the last pass.
             ranges += StyleApplier.revealChanges(in: rendering, from: RevealedLines(appliedRevealed), to: revealed)
             let loaded = loadedImagePaths
@@ -290,17 +290,20 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         onApply?(rendering.version)
     }
 
-    /// What differs between the applied rendering and `new`: changed runs and markers, links whose check changed,
-    /// and the characters edited in between.
-    private func changedRanges(from old: EditorRendering, to new: EditorRendering) -> [UTF16Range] {
+    /// What differs between the applied rendering and `new`: changed runs, markers that moved or change their look,
+    /// links whose check changed, and the characters edited in between.
+    private func changedRanges(
+        from old: EditorRendering, to new: EditorRendering, revealed: RevealedLines
+    ) -> [UTF16Range] {
         var ranges: [UTF16Range] = []
         if let edits = pendingEdits { ranges.append(edits) }
         if let runs = RenderingDiff.changedRange(
             old: old.plan.runs, new: new.plan.runs, oldLength: old.utf16Length, newLength: new.utf16Length) {
             ranges.append(runs)
         }
-        if let markers = RenderingDiff.changedRange(
-            old: old.plan.markers, new: new.plan.markers, oldLength: old.utf16Length, newLength: new.utf16Length) {
+        if let markers = RenderingDiff.changedMarkerRange(
+            old: old.plan.markers, oldRevealed: RevealedLines(appliedRevealed), new: new.plan.markers,
+            newRevealed: revealed, oldLength: old.utf16Length, newLength: new.utf16Length) {
             ranges.append(markers)
         }
         ranges += RenderingDiff.changedLinks(

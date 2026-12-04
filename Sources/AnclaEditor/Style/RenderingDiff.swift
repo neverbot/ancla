@@ -63,6 +63,19 @@ public enum RenderingDiff {
         return UTF16Range(location: lower, length: upper - lower)
     }
 
+    /// The smallest range of the new text covering every marker whose place or look differs between two renderings,
+    /// or nil when none does. A marker's look is its visibility under the lines revealed when it was styled
+    /// (`oldRevealed`, moved to the new text) or will be (`newRevealed`). Owners are compared only through that look:
+    /// typing inside a table or a code block lengthens the owner of all its markers without changing any of them.
+    public static func changedMarkerRange(
+        old: [Marker], oldRevealed: RevealedLines, new: [Marker], newRevealed: RevealedLines, oldLength: Int,
+        newLength: Int
+    ) -> UTF16Range? {
+        let before = old.map { MarkerLook(marker: $0, revealed: oldRevealed) }
+        let after = new.map { MarkerLook(marker: $0, revealed: newRevealed) }
+        return changedRange(old: before, new: after, oldLength: oldLength, newLength: newLength)
+    }
+
     /// The text ranges, in the new text, of links whose check result changed between two renderings. Old links are
     /// moved through `edits` (every edit since the old rendering, as one range of the new text) and `delta` (the
     /// change in length) and matched by text range; with as many links on both sides they are matched by position
@@ -91,5 +104,30 @@ public struct LinkState: Equatable, Sendable {
     public init(textRange: UTF16Range, isBroken: Bool) {
         self.textRange = textRange
         self.isBroken = isBroken
+    }
+}
+
+/// A marker as the editor draws it: where, what kind, and how visible.
+struct MarkerLook: Shiftable {
+    let kind: Marker.Kind
+    let range: UTF16Range
+    let visibility: Visibility
+
+    init(marker: Marker, revealed: RevealedLines) {
+        kind = marker.kind
+        range = marker.range
+        visibility = MarkerVisibility.visibility(of: marker, revealed: revealed)
+    }
+
+    private init(kind: Marker.Kind, range: UTF16Range, visibility: Visibility) {
+        self.kind = kind
+        self.range = range
+        self.visibility = visibility
+    }
+
+    var span: UTF16Range { range }
+
+    func shifted(by delta: Int) -> MarkerLook {
+        MarkerLook(kind: kind, range: range.shifted(by: delta), visibility: visibility)
     }
 }
