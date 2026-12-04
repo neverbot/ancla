@@ -1,0 +1,42 @@
+import AnclaCore
+import Foundation
+
+/// A note's text to render, with what its links are checked against.
+public struct RenderRequest: Sendable {
+    /// Grows with every change of the text; only the newest announced version is rendered.
+    public let version: Int
+    public let text: String
+    /// The note's path in the folder, as the index spells it.
+    public let notePath: String
+    /// Links are checked against it; nil while the folder has no index.
+    public let index: RepositoryIndex?
+    public let hidesHeadingMarkers: Bool
+
+    public init(version: Int, text: String, notePath: String, index: RepositoryIndex?, hidesHeadingMarkers: Bool) {
+        self.version = version
+        self.text = text
+        self.notePath = notePath
+        self.index = index
+        self.hidesHeadingMarkers = hidesHeadingMarkers
+    }
+}
+
+/// The styling of one version of a note's text, handed to the main thread.
+public struct EditorRendering: Sendable {
+    public let version: Int
+    public let utf16Length: Int
+    public let plan: StylePlan
+    /// Parallel to `plan.links`; nil while no index is available.
+    public let linkChecks: [RepositoryIndex.LinkCheck?]
+    public let duration: Duration
+
+    public init(
+        version: Int, utf16Length: Int, plan: StylePlan, linkChecks: [RepositoryIndex.LinkCheck?], duration: Duration
+    ) {
+        self.version = version
+        self.utf16Length = utf16Length
+        self.plan = plan
+        self.linkChecks = linkChecks
+        self.duration = duration
+    }
+}
