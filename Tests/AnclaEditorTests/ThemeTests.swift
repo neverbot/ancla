@@ -14,6 +14,22 @@ import Testing
     }
 
     @Test(arguments: ThemeName.allCases, [Variant.day, .night])
+    func mutedOnCodeIsReadable(theme: ThemeName, variant: Variant) {
+        for increasedContrast in [false, true] {
+            let palette = Theme.builtIn(theme).palette(variant, increasedContrast: increasedContrast)
+            let contrast = RGB.contrast(palette.mutedOnCode, palette.code)
+            #expect(contrast >= 4.5)
+        }
+    }
+
+    @Test func mutedOnCodeKeepsMutedWhenItIsEnough() {
+        let palette = Theme.builtIn(.typewriter).palette(.night, increasedContrast: false)
+        let enough = RGB.contrast(palette.muted, palette.code) >= 4.5
+        #expect(enough)
+        #expect(palette.mutedOnCode == palette.muted)
+    }
+
+    @Test(arguments: ThemeName.allCases, [Variant.day, .night])
     func increasedContrastDarkensMuted(theme: ThemeName, variant: Variant) {
         let palette = Theme.builtIn(theme).palette(variant, increasedContrast: true)
         let muted = RGB.contrast(palette.muted, palette.paper)

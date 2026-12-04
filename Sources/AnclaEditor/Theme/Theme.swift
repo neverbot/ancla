@@ -39,6 +39,18 @@ public struct Palette: Equatable, Sendable {
 
     /// Background of a pinned panel: paper mixed 55 % toward code.
     public var side: RGB { paper.mixed(toward: code, fraction: 0.55) }
+
+    /// Muted for small text on the Code background (a code block's language): Muted moved toward Ink in steps of
+    /// 5 % until it reaches 4.5:1 against Code.
+    public var mutedOnCode: RGB {
+        var fraction = 0.0
+        var result = muted
+        while RGB.contrast(result, code) < 4.5, fraction < 1 {
+            fraction = min(fraction + 0.05, 1)
+            result = muted.mixed(toward: ink, fraction: fraction)
+        }
+        return result
+    }
 }
 
 public struct Typography: Equatable, Sendable {
