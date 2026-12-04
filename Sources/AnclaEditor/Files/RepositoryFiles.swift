@@ -60,6 +60,16 @@ public struct RepositoryFiles: Sendable {
         return Date(timeIntervalSince1970: TimeInterval(time.tv_sec) + TimeInterval(time.tv_nsec) / 1_000_000_000)
     }
 
+    /// True when the regular file at `path` has any execute bit set, found with the same walk as `read`.
+    public func isExecutable(_ path: String) throws -> Bool {
+        let (folder, name) = try openParent(of: path)
+        defer { close(folder) }
+        var info = stat()
+        guard fstatat(folder, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw Self.error(errno) }
+        guard info.st_mode & S_IFMT == S_IFREG else { throw RepositoryFileError.notARegularFile }
+        return info.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH) != 0
+    }
+
     /// Saves by replacing the file with a renamed temporary file, so extended attributes, ACLs and Finder tags of the
     /// previous file are not kept. The data reaches the disk (`F_FULLFSYNC`) before the rename.
     public func write(_ data: Data, to path: String) throws {

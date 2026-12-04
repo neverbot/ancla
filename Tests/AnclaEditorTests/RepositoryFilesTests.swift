@@ -221,3 +221,29 @@ import Testing
         #expect(throws: RepositoryFileError.notARegularFile) { try files.modificationDate("real") }
     }
 }
+
+@Suite struct RepositoryFilesExecutableTests {
+    @Test func tellsExecutableFiles() throws {
+        let folder = try TemporaryFolder(files: ["tool": "x", "doc.txt": "x"])
+        defer { folder.remove() }
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o744], ofItemAtPath: folder.url.appendingPathComponent("tool").path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o644], ofItemAtPath: folder.url.appendingPathComponent("doc.txt").path)
+        let files = RepositoryFiles(root: folder.url)
+        let tool = try files.isExecutable("tool")
+        let doc = try files.isExecutable("doc.txt")
+        #expect(tool)
+        #expect(!doc)
+    }
+
+    @Test func refusesLinksAndFolders() throws {
+        let folder = try TemporaryFolder(files: ["doc.txt": "x", "sub/a.md": "x"])
+        defer { folder.remove() }
+        try FileManager.default.createSymbolicLink(
+            atPath: folder.url.appendingPathComponent("link.txt").path, withDestinationPath: "doc.txt")
+        let files = RepositoryFiles(root: folder.url)
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.isExecutable("link.txt") }
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.isExecutable("sub") }
+    }
+}
