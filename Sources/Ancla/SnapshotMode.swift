@@ -2,18 +2,44 @@ import AppKit
 
 /// Development aid: with `ANCLA_SNAPSHOT=<dir>` set, the app runs each step in `steps`, waits for the window to
 /// settle, writes `<dir>/<NN>-<name>.png` of the key window, and quits. Lets the interface be checked without
-/// screen-recording permission.
+/// screen-recording permission. The run never reads the saved preferences: it opens fixture folders written under
+/// `<dir>`.
 @MainActor
 enum SnapshotMode {
     /// A named change to the interface, photographed after it settles.
     struct Step {
         let name: String
+        /// False for a step that only changes state, photographed by the steps after it.
+        var snaps = true
         let setup: @MainActor () async -> Void
     }
 
     static var steps: [Step] = [
-        Step(name: "empty", setup: {})
+        Step(name: "welcome", setup: {}),
+        Step(name: "welcome-no-notes") {
+            await open { try SnapshotFixtures.makeEmptyFolder(in: $0) }
+        },
+        Step(name: "open-fixture", snaps: false) {
+            await open { try SnapshotFixtures.makeFolder(in: $0) }
+        },
     ]
+
+    private static var workspace: Workspace? { (NSApp.delegate as? AppDelegate)?.workspace }
+
+    /// Writes a folder with `make` under the output folder, opens it and waits for its index.
+    private static func open(_ make: (URL) throws -> URL) async {
+        guard let output, let workspace else { return }
+        do {
+            workspace.open(folder: try make(output))
+        } catch {
+            print("snapshot: cannot write the fixture: \(error.localizedDescription)")
+            return
+        }
+        for _ in 0..<100 where workspace.index == nil || workspace.isIndexing {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        print("snapshot: indexed \(workspace.index?.notes.count ?? 0) notes, showing \(workspace.preferences.lastNotePath ?? "none")")
+    }
 
     /// The folder named by `ANCLA_SNAPSHOT`; an empty value counts as unset.
     static var directory: String? {
@@ -37,10 +63,13 @@ enum SnapshotMode {
         }
         output = url
         Task { @MainActor in
-            for (index, step) in steps.enumerated() {
+            var number = 0
+            for step in steps {
                 await step.setup()
+                guard step.snaps else { continue }
+                number += 1
                 try? await Task.sleep(for: .milliseconds(800))
-                snap(String(format: "%02d-%@", index + 1, step.name), window: nil)
+                snap(String(format: "%02d-%@", number, step.name), window: nil)
             }
             NSApp.terminate(nil)
         }

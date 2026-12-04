@@ -1,8 +1,19 @@
+import AnclaEditor
 import AppKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
-    private(set) var window: NSWindow?
+    let workspace = Workspace(preferences: AppDelegate.makePreferences())
+
+    /// The user's defaults; in snapshot mode a private domain emptied at each launch, so runs never depend on
+    /// what the user saved.
+    private static func makePreferences() -> Preferences {
+        guard SnapshotMode.isActive else { return Preferences() }
+        let name = "com.neverbot.ancla.snapshot"
+        let defaults = UserDefaults(suiteName: name) ?? .standard
+        defaults.removePersistentDomain(forName: name)
+        return Preferences(defaults: defaults)
+    }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -10,9 +21,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        showWindow()
+        if SnapshotMode.isActive {
+            workspace.showWelcome(.start)
+        } else {
+            workspace.restore()
+        }
         NSApp.activate()
         SnapshotMode.runIfRequested()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { workspace.showWelcomeIfNoWindow() }
+        return true
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -21,23 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         .terminateNow
     }
 
-    private func showWindow() {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered, defer: false)
-        window.title = "Ancla"
-        window.titlebarAppearsTransparent = true
-        window.isReleasedWhenClosed = false
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        self.window = window
-    }
-
     // MARK: - Menu actions
 
     @objc func showSettings(_ sender: Any?) {}
-    @objc func openFolder(_ sender: Any?) {}
+    @objc func openFolder(_ sender: Any?) {
+        workspace.presentOpenPanel()
+    }
     @objc func quickOpen(_ sender: Any?) {}
     @objc func saveNote(_ sender: Any?) {}
     @objc func toggleNoteList(_ sender: Any?) {}
@@ -50,7 +59,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(showSettings(_:)), #selector(openFolder(_:)), #selector(quickOpen(_:)),
+        case #selector(openFolder(_:)):
+            return true
+        case #selector(showSettings(_:)), #selector(quickOpen(_:)),
             #selector(saveNote(_:)), #selector(toggleNoteList(_:)), #selector(toggleBacklinks(_:)),
             #selector(actualSize(_:)), #selector(makeTextBigger(_:)), #selector(makeTextSmaller(_:)),
             #selector(goBack(_:)), #selector(goForward(_:)):
