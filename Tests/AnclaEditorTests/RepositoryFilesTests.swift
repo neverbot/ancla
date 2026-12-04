@@ -122,6 +122,32 @@ import Testing
         }
     }
 
+    @Test func refusesTheGitFolderInAnyCase() throws {
+        let folder = try TemporaryFolder(files: [".git/config": "x", "a/.git/HEAD": "x", "sub/.gitignore": "x"])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        for path in [".git/config", ".GIT/config", ".Git/hooks/pre-commit", "a/.git/HEAD", "a/.gIt/new", ".git"] {
+            #expect(throws: RepositoryFileError.gitMetadata) { try files.read(path) }
+            #expect(throws: RepositoryFileError.gitMetadata) { try files.write(Data("y".utf8), to: path) }
+        }
+        let config = try String(contentsOf: folder.url.appendingPathComponent(".git/config"), encoding: .utf8)
+        #expect(config == "x")
+        let hooks = FileManager.default.fileExists(atPath: folder.url.appendingPathComponent(".git/hooks").path)
+        #expect(hooks == false)
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.url.appendingPathComponent(".git").path)
+        #expect(names == ["config"])
+    }
+
+    @Test func allowsNamesThatOnlyStartWithGit() throws {
+        let folder = try TemporaryFolder(files: ["sub/.gitignore": "x"])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        try files.write(Data("y".utf8), to: "sub/.gitignore")
+        try files.write(Data("z".utf8), to: ".github.md")
+        let back = try files.read("sub/.gitignore")
+        #expect(back == Data("y".utf8))
+    }
+
     @Test func refusesFoldersFifosAndLargeFiles() throws {
         let folder = try TemporaryFolder(files: ["dir/x.md": "x", "big.md": String(repeating: "a", count: 100)])
         defer { folder.remove() }

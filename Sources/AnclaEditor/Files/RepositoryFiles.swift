@@ -7,13 +7,15 @@ public enum RepositoryFileError: Error, Equatable, Sendable {
     /// (a symbolic link included) on the way to it.
     case notARegularFile
     case tooLarge
+    /// A path inside the repository's `.git` folder, in any letter case. Its files belong to git, never to the editor.
+    case gitMetadata
     case system(Int32)
 }
 
 /// Reads and writes files of a notes folder by repository-relative path. Every folder on the way is opened from the
 /// root with `O_NOFOLLOW | O_DIRECTORY` and the file itself with `O_NOFOLLOW`, so a symbolic link anywhere in the
 /// path is refused, even one that appeared after the folder was listed. Writes go to a temporary file in the same
-/// folder that is renamed over the target, keeping its permission bits.
+/// folder that is renamed over the target, keeping its permission bits. Paths inside `.git` are refused.
 public struct RepositoryFiles: Sendable {
     public static let defaultMaxSize = 8 << 20
     public let root: URL
@@ -47,6 +49,8 @@ public struct RepositoryFiles: Sendable {
         return data
     }
 
+    /// Saves by replacing the file with a renamed temporary file, so extended attributes, ACLs and Finder tags of the
+    /// previous file are not kept. The data reaches the disk (`F_FULLFSYNC`) before the rename.
     public func write(_ data: Data, to path: String) throws {
         let (folder, name) = try openParent(of: path)
         defer { close(folder) }
@@ -67,7 +71,9 @@ public struct RepositoryFiles: Sendable {
         do {
             try writeAll(data, to: file)
             // fchmod: the umask may have narrowed the mode given to openat.
-            guard fchmod(file, mode) == 0, fsync(file) == 0 else { throw RepositoryFileError.system(errno) }
+            guard fchmod(file, mode) == 0 else { throw RepositoryFileError.system(errno) }
+            // fsync alone leaves the data in the drive's cache; F_FULLFSYNC is refused by some file systems.
+            if fcntl(file, F_FULLFSYNC) != 0, fsync(file) != 0 { throw RepositoryFileError.system(errno) }
             close(file)
         } catch {
             close(file)
@@ -76,6 +82,8 @@ public struct RepositoryFiles: Sendable {
         // renameat replaces whatever entry has the name, a symbolic link included, and never follows it.
         guard renameat(folder, temporary, folder, name) == 0 else { throw Self.error(errno) }
         renamed = true
+        // Makes the rename itself durable. Best effort: the file is already in place.
+        _ = fsync(folder)
     }
 
     /// A hidden name next to the target, under the 255-byte name limit whatever the target's length.
@@ -99,6 +107,7 @@ public struct RepositoryFiles: Sendable {
         guard let last = components.last, !path.unicodeScalars.contains("\0"),
               components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." })
         else { throw RepositoryFileError.invalidPath }
+        guard !components.contains(where: { $0.lowercased() == ".git" }) else { throw RepositoryFileError.gitMetadata }
         var folder = open(root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard folder >= 0 else { throw RepositoryFileError.system(errno) }
         for component in components.dropLast() {
