@@ -76,8 +76,39 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         }
         let ranges = StyleApplier.imageRanges(in: rendering) { $0 == path }
         guard !ranges.isEmpty else { return }
+        restyleKeepingFirstVisibleLine(rendering, ranges: ranges, storage: storage)
+    }
+
+    /// Styles `ranges` again, outside an edit, so that the line at the top of the page stays where it is: an image
+    /// that loads or changes size above it would otherwise push the text the user is reading.
+    private func restyleKeepingFirstVisibleLine(
+        _ rendering: EditorRendering, ranges: [UTF16Range], storage: NSTextStorage
+    ) {
+        let anchor = firstVisibleLine()
         applier.apply(rendering, revealed: RevealedLines(currentRevealedLines()), ranges: ranges, to: storage)
+        if let anchor, let layout = textView.textLayoutManager {
+            // Lines above the anchor are laid out so its new place is exact.
+            layout.ensureLayout(for: NSTextRange(location: layout.documentRange.location, end: anchor.end)
+                ?? layout.documentRange)
+            if let top = layout.textLayoutFragment(for: anchor.location)?.layoutFragmentFrame.minY, top != anchor.top {
+                let clip = scrollView.contentView
+                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + top - anchor.top))
+                scrollView.reflectScrolledClipView(clip)
+            }
+        }
         relayOutViewport()
+    }
+
+    /// The first line at least partly below the top of the page, with its top in the text container; nil when the
+    /// page is scrolled to the top, where nothing above can push it.
+    private func firstVisibleLine() -> (location: NSTextLocation, end: NSTextLocation, top: CGFloat)? {
+        guard let layout = textView.textLayoutManager else { return nil }
+        let clip = scrollView.contentView.bounds
+        let pageTop = clip.minY + scrollView.contentInsets.top
+        guard pageTop > 0 else { return nil }
+        let point = CGPoint(x: 0, y: pageTop - textView.textContainerOrigin.y)
+        guard let fragment = layout.textLayoutFragment(for: point) else { return nil }
+        return (fragment.rangeInElement.location, fragment.rangeInElement.endLocation, fragment.layoutFragmentFrame.minY)
     }
 
     /// Lays out the visible fragments again at once. An attribute change made outside an edit (an image that
@@ -94,8 +125,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         else { return }
         let ranges = StyleApplier.imageRanges(in: rendering)
         guard !ranges.isEmpty else { return }
-        applier.apply(rendering, revealed: RevealedLines(currentRevealedLines()), ranges: ranges, to: storage)
-        relayOutViewport()
+        restyleKeepingFirstVisibleLine(rendering, ranges: ranges, storage: storage)
     }
 
     /// A rendering that arrived while marked text was on the page waits for it to end: styling the text would wipe
