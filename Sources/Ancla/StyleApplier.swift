@@ -40,7 +40,7 @@ final class StyleApplier {
             guard case .codeBlock = run.role, ranges.contains(where: { $0.intersects(run.range) }) else { continue }
             covered.append(run.range)
         }
-        let paragraphs = Self.paragraphs(covering: covered, in: text)
+        let paragraphs = ParagraphRanges.covering(covered, in: text)
         guard !paragraphs.isEmpty else { return }
         storage.beginEditing()
         for paragraph in paragraphs {
@@ -368,25 +368,6 @@ final class StyleApplier {
     }
 
     // MARK: Ranges
-
-    /// `ranges` expanded to whole paragraphs, sorted and merged.
-    static func paragraphs(covering ranges: [UTF16Range], in text: NSString) -> [NSRange] {
-        let length = text.length
-        let expanded = ranges.map { range -> NSRange in
-            let location = min(max(range.location, 0), length)
-            let end = min(max(range.end, location), length)
-            return text.paragraphRange(for: NSRange(location: location, length: end - location))
-        }
-        var merged: [NSRange] = []
-        for range in expanded.sorted(by: { $0.location < $1.location }) where range.length > 0 {
-            if let last = merged.last, range.location <= NSMaxRange(last) {
-                merged[merged.count - 1] = NSUnionRange(last, range)
-            } else {
-                merged.append(range)
-            }
-        }
-        return merged
-    }
 
     /// The part of `range` inside `bounds`, or nil when they share no character.
     static func clip(_ range: UTF16Range, to bounds: NSRange) -> NSRange? {

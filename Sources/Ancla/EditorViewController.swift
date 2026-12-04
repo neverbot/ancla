@@ -273,28 +273,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     private func charactersDidChange(in edited: UTF16Range, delta: Int) {
         version += 1
-        let moved = pendingEdits.map { Self.adjust($0, edited: edited, delta: delta) }
-        pendingEdits = moved.map { Self.union($0, edited) } ?? edited
-        appliedRevealed = appliedRevealed.map { Self.adjust($0, edited: edited, delta: delta) }
+        let moved = pendingEdits?.adjusted(forEdit: edited, delta: delta)
+        pendingEdits = moved?.union(edited) ?? edited
+        appliedRevealed = appliedRevealed.map { $0.adjusted(forEdit: edited, delta: delta) }
         requestRendering()
-    }
-
-    /// `range` of the text before an edit, in the text after it: moved when after the edit, stretched over the
-    /// edit when it overlaps it.
-    static func adjust(_ range: UTF16Range, edited: UTF16Range, delta: Int) -> UTF16Range {
-        let oldEditEnd = edited.end - delta
-        if range.location >= oldEditEnd {
-            return UTF16Range(location: range.location + delta, length: range.length)
-        }
-        if range.end <= edited.location { return range }
-        let start = min(range.location, edited.location)
-        let end = max(range.end + delta, edited.end)
-        return UTF16Range(location: start, length: max(end - start, 0))
-    }
-
-    static func union(_ a: UTF16Range, _ b: UTF16Range) -> UTF16Range {
-        let start = min(a.location, b.location)
-        return UTF16Range(location: start, length: max(a.end, b.end) - start)
     }
 
     // MARK: - NSTextViewDelegate

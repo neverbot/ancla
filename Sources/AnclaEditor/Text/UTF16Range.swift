@@ -24,4 +24,45 @@ public struct UTF16Range: Hashable, Sendable {
         if other.length == 0 { return location <= other.location && other.location <= end }
         return location < other.end && other.location < end
     }
+
+    /// This range of the text before an edit, in the text after it. `edited` is the edit's range in the new text and
+    /// `delta` the change in length. A range after the edit moves, a range before it stays, and a range that
+    /// overlaps it stretches over it.
+    public func adjusted(forEdit edited: UTF16Range, delta: Int) -> UTF16Range {
+        let oldEditEnd = edited.end - delta
+        if location >= oldEditEnd {
+            return UTF16Range(location: location + delta, length: length)
+        }
+        if end <= edited.location { return self }
+        let start = min(location, edited.location)
+        let newEnd = max(end + delta, edited.end)
+        return UTF16Range(location: start, length: max(newEnd - start, 0))
+    }
+
+    /// The smallest range covering both.
+    public func union(_ other: UTF16Range) -> UTF16Range {
+        let start = min(location, other.location)
+        return UTF16Range(location: start, length: max(end, other.end) - start)
+    }
+}
+
+public enum ParagraphRanges {
+    /// `ranges` expanded to whole paragraphs of `text` (line break included), clamped to the text, sorted and merged.
+    public static func covering(_ ranges: [UTF16Range], in text: NSString) -> [NSRange] {
+        let length = text.length
+        let expanded = ranges.map { range -> NSRange in
+            let location = min(max(range.location, 0), length)
+            let end = min(max(range.end, location), length)
+            return text.paragraphRange(for: NSRange(location: location, length: end - location))
+        }
+        var merged: [NSRange] = []
+        for range in expanded.sorted(by: { $0.location < $1.location }) where range.length > 0 {
+            if let last = merged.last, range.location <= NSMaxRange(last) {
+                merged[merged.count - 1] = NSUnionRange(last, range)
+            } else {
+                merged.append(range)
+            }
+        }
+        return merged
+    }
 }
