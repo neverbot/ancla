@@ -49,12 +49,14 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: - Saving
 
-    /// Saves the text when it differs from the file. On failure shows an alert on the window and returns false.
+    /// Saves the text, into the folder the note was read from, when it differs from the file. On failure shows an
+    /// alert on the window and returns false.
     @discardableResult
     func save() -> Bool {
-        guard let workspace, let files = workspace.files else { return false }
         do {
-            if try session.save(text: editor.textView.string, files: files) {
+            if try session.save(text: editor.textView.string), let workspace,
+                workspace.files?.root == session.files.root
+            {
                 workspace.rebuildIndex()
             }
             return true

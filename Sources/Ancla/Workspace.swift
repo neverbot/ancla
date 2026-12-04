@@ -61,7 +61,7 @@ final class Workspace {
         do {
             preferences.folderBookmark = try FolderAccess.bookmark(for: folder)
         } catch {
-            Self.log.error("No bookmark for the open folder: \(error.localizedDescription, privacy: .public)")
+            Self.log.error("No bookmark for the open folder: \(error.localizedDescription, privacy: .private)")
         }
     }
 
@@ -171,8 +171,8 @@ final class Workspace {
             open.showWindow(nil)
             return
         }
-        let session = NoteSession(path: path)
-        session.load(from: files)
+        let session = NoteSession(path: path, files: files)
+        session.load()
         let previous = (NSApp.keyWindow?.windowController as? NoteWindowController)?.window
             ?? windows.values.first?.window
         let controller = NoteWindowController(session: session, workspace: self, cascadeFrom: previous)

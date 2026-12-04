@@ -26,6 +26,8 @@ final class NoteSession {
     }
 
     let path: String
+    /// The folder the note was read from; saves always go back to it.
+    let files: RepositoryFiles
     private(set) var file: NoteFile?
     var notice: Notice?
 
@@ -39,14 +41,16 @@ final class NoteSession {
     @ObservationIgnored var onEditedChange: ((Bool) -> Void)?
 
     var lineEnding: LineEnding { file?.lineEnding ?? .lf }
+    /// The text of the file as last read or written.
     var text: String { file?.text ?? "" }
     var isReadOnly: Bool { notice != nil }
 
-    init(path: String) {
+    init(path: String, files: RepositoryFiles) {
         self.path = path
+        self.files = files
     }
 
-    func load(from files: RepositoryFiles) {
+    func load() {
         do {
             let loaded = try NoteFile.load(path, from: files)
             file = loaded
@@ -63,7 +67,7 @@ final class NoteSession {
     }
 
     /// Writes `text` when it differs from the file on disk. Returns true when the file was written.
-    func save(text: String, files: RepositoryFiles) throws -> Bool {
+    func save(text: String) throws -> Bool {
         guard !isReadOnly, var file else { return false }
         let written = try file.save(text: text, to: path, in: files)
         self.file = file

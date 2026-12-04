@@ -73,3 +73,14 @@ import Testing
         #expect(usesTextKit2)
     }
 }
+
+extension NoteFileTests {
+    @Test func textFollowsTheLastSave() throws {
+        let folder = try TemporaryFolder(files: ["a.md": "old\n"])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        var note = try NoteFile.load("a.md", from: files)
+        _ = try note.save(text: "new\n", to: "a.md", in: files)
+        #expect(note.text == "new\n")
+    }
+}

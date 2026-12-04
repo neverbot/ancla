@@ -1,7 +1,7 @@
 import Foundation
 
-/// A note as read from disk: the bytes, the text shown for them and the line ending typed into it. Saving writes
-/// only when the text's UTF-8 differs from the bytes last read or written, so an unedited note is never rewritten.
+/// A note as read from disk: the bytes and the line ending typed into it. Saving writes only when the text's UTF-8
+/// differs from the bytes last read or written, so an unedited note is never rewritten.
 public struct NoteFile: Sendable {
     public enum Problem: Equatable, Sendable {
         /// Larger than `RepositoryFiles.defaultMaxSize`: nothing is shown.
@@ -12,7 +12,6 @@ public struct NoteFile: Sendable {
 
     /// The bytes last read or written.
     public private(set) var onDisk: Data
-    public let text: String
     public let lineEnding: LineEnding
     public let problem: Problem?
 
@@ -20,17 +19,18 @@ public struct NoteFile: Sendable {
     public init(onDisk: Data) {
         self.onDisk = onDisk
         let text = String(decoding: onDisk, as: UTF8.self)
-        self.text = text
         lineEnding = .dominant(in: text)
         problem = Data(text.utf8) == onDisk ? nil : .notUTF8
     }
 
     private init(tooLarge: Void) {
         onDisk = Data()
-        text = ""
         lineEnding = .lf
         problem = .tooLarge
     }
+
+    /// The text of the bytes last read or written, decoded on each call; lossy when `problem == .notUTF8`.
+    public var text: String { String(decoding: onDisk, as: UTF8.self) }
 
     /// Reads the note at `path`. A note over `maxSize` comes back empty with `problem == .tooLarge`; any other
     /// failure to read is thrown.
