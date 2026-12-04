@@ -13,7 +13,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         self.session = session
         self.workspace = workspace
         editor = EditorViewController(
-            session: session, theme: .current(workspace.preferences), index: workspace.index)
+            session: session, theme: .current(workspace.preferences), index: workspace.index,
+            images: workspace.images)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],

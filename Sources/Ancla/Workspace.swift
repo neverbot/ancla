@@ -12,6 +12,8 @@ final class Workspace {
     let preferences: Preferences
     private(set) var root: URL?
     private(set) var files: RepositoryFiles?
+    /// Images of the open folder, decoded for the note windows.
+    @ObservationIgnored private(set) var images: ImageCache?
     private(set) var index: RepositoryIndex?
     private(set) var isIndexing = false
     /// Open note windows by repository-relative path; a note is open in at most one window.
@@ -73,6 +75,7 @@ final class Workspace {
         if folder.startAccessingSecurityScopedResource() { accessedFolder = folder }
         root = folder
         files = RepositoryFiles(root: folder)
+        images = ImageCache(files: RepositoryFiles(root: folder))
         index = nil
         generation += 1
         buildTask?.cancel()

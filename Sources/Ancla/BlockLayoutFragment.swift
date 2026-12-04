@@ -1,8 +1,8 @@
 import AppKit
 
 extension NSAttributedString.Key {
-    /// On every character of a paragraph drawn as part of a block: a `CodeBlockDecoration`, `TableRowDecoration` or
-    /// `RuleDecoration`.
+    /// On every character of a paragraph drawn as part of a block: a `CodeBlockDecoration`, `TableRowDecoration`,
+    /// `RuleDecoration` or `ImageDecoration`.
     static let anclaBlock = NSAttributedString.Key("anclaBlock")
     /// On the three characters of a task box while it is drawn as a box: a `TaskBoxDecoration`.
     static let anclaTaskBox = NSAttributedString.Key("anclaTaskBox")
@@ -76,6 +76,28 @@ final class RuleDecoration: NSObject {
     }
 
     override var hash: Int { color.hash }
+}
+
+/// An image drawn in the room its line leaves above itself (the line's spacing before), at the text's left edge.
+final class ImageDecoration: NSObject {
+    /// Space between the image and the text above and below it, included in the line's spacing before.
+    static let margin: CGFloat = 4
+
+    let image: CGImage
+    /// The size drawn, in points.
+    let size: CGSize
+
+    init(image: CGImage, size: CGSize) {
+        self.image = image
+        self.size = size
+    }
+
+    override func isEqual(_ object: Any?) -> Bool {
+        guard let other = object as? ImageDecoration else { return false }
+        return image === other.image && size == other.size
+    }
+
+    override var hash: Int { size.width.hashValue ^ size.height.hashValue }
 }
 
 /// A task box drawn over its three characters.
@@ -178,6 +200,8 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
             drawCodeBlock(code, in: context)
         case let row as TableRowDecoration:
             drawTableRow(row, in: context)
+        case let image as ImageDecoration:
+            drawImage(image, in: context)
         default:
             break
         }
@@ -235,6 +259,19 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         }
         context.setFillColor(row.rule.cgColor)
         context.fill(CGRect(x: rect.minX, y: rect.maxY - 1, width: rect.width, height: 1))
+    }
+
+    private func drawImage(_ decoration: ImageDecoration, in context: CGContext) {
+        let padding = textLayoutManager?.textContainer?.lineFragmentPadding ?? 0
+        let rect = CGRect(x: columnRect.minX + padding, y: ImageDecoration.margin,
+                          width: decoration.size.width, height: decoration.size.height)
+        context.saveGState()
+        // Flipped coordinates: CGContext.draw puts the image's first row at the bottom unless flipped back.
+        context.translateBy(x: 0, y: rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.interpolationQuality = .high
+        context.draw(decoration.image, in: CGRect(x: rect.minX, y: 0, width: rect.width, height: rect.height))
+        context.restoreGState()
     }
 
     private func drawCodeSpans(in context: CGContext) {

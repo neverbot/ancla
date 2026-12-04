@@ -26,8 +26,11 @@ public actor BackgroundRenderer {
         let plan = StylePlanner(hidesHeadingMarkers: request.hidesHeadingMarkers).plan(document, tree: tree)
         // Links to the note itself are checked against the headings it has now, saved or not.
         let checks = plan.links.map { request.index?.check($0.link, from: request.notePath, current: document.summary) }
+        let imagePaths = plan.images.map { image in
+            request.index.flatMap { ImageSource.loadablePath($0.check(image.link, from: request.notePath).resolution) }
+        }
         return EditorRendering(
             version: request.version, utf16Length: request.text.utf16.count, plan: plan, linkChecks: checks,
-            duration: clock.now - start)
+            imagePaths: imagePaths, duration: clock.now - start)
     }
 }

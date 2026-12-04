@@ -38,17 +38,57 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     private var needsFullApply = true
     /// Called after each rendering is applied, with its version (perf probe and snapshots).
     var onApply: ((Int) -> Void)?
+    /// Images decoded while a rendering was pending: the next rendering restyles their lines.
+    private var loadedImagePaths: Set<String> = []
 
-    init(session: NoteSession, theme: ThemeAttributes, index: RepositoryIndex?) {
+    init(session: NoteSession, theme: ThemeAttributes, index: RepositoryIndex?, images: ImageCache?) {
         self.session = session
         self.index = index
         applier = StyleApplier(theme: theme)
+        applier.images = images
         textView = TextKitSetup.makeTextView(columnWidth: 600, theme: theme)
         super.init(nibName: nil, bundle: nil)
         textView.delegate = self
         textView.textStorage?.delegate = self
         textView.taskBoxAt = { [weak self] index in self?.taskBox(at: index) }
         textView.onMarkedTextEnded = { [weak self] in self?.markedTextEnded() }
+        if let images {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(imageDidLoad(_:)), name: ImageCache.didLoad, object: images)
+        }
+    }
+
+    /// Styles again the lines of the images read from the path just decoded.
+    @objc private func imageDidLoad(_ notification: Notification) {
+        guard let path = notification.userInfo?[ImageCache.pathKey] as? String else { return }
+        guard let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
+              rendering.utf16Length == storage.length, !textView.hasMarkedText()
+        else {
+            loadedImagePaths.insert(path)
+            return
+        }
+        let ranges = StyleApplier.imageRanges(in: rendering) { $0 == path }
+        guard !ranges.isEmpty else { return }
+        applier.apply(rendering, revealed: RevealedLines(currentRevealedLines()), ranges: ranges, to: storage)
+        relayOutViewport()
+    }
+
+    /// Lays out the visible fragments again at once. An attribute change made outside an edit (an image that
+    /// finished decoding) moves the lines below it, and the visible fragments otherwise keep their old places until
+    /// the next edit or scroll.
+    private func relayOutViewport() {
+        textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
+    }
+
+    /// Styles every image line again, after the column width or the screen's resolution changed.
+    private func restyleImages() {
+        guard let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
+              rendering.utf16Length == storage.length, !textView.hasMarkedText()
+        else { return }
+        let ranges = StyleApplier.imageRanges(in: rendering)
+        guard !ranges.isEmpty else { return }
+        applier.apply(rendering, revealed: RevealedLines(currentRevealedLines()), ranges: ranges, to: storage)
+        relayOutViewport()
     }
 
     /// A rendering that arrived while marked text was on the page waits for it to end: styling the text would wipe
@@ -178,10 +218,21 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let digit = ("0" as NSString).size(withAttributes: [.font: applier.theme.bodyFont]).width
         let column = max(80, min((Self.columnCharacters * digit).rounded(), width - 2 * Self.minimumMargin))
         let inset = max(0, ((width - column) / 2).rounded(.down))
+        let scale = view.window?.backingScaleFactor ?? 2
+        if applier.pixelScale != scale {
+            applier.pixelScale = scale
+            restyleImages()
+        }
         if let appliedColumn, appliedColumn.width == column, appliedColumn.inset == inset { return }
         appliedColumn = (column, inset)
         textView.textContainerInset = NSSize(width: inset, height: Self.topInset)
         textView.textContainer?.size = NSSize(width: column, height: CGFloat.greatestFiniteMagnitude)
+        let padding = textView.textContainer?.lineFragmentPadding ?? 0
+        let textWidth = max(1, column - 2 * padding)
+        if applier.columnWidth != textWidth {
+            applier.columnWidth = textWidth
+            restyleImages()
+        }
     }
 
     // MARK: - Rendering
@@ -222,14 +273,12 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             ranges = [UTF16Range(location: 0, length: storage.length)]
         } else if let old = applier.rendering {
             ranges = changedRanges(from: old, to: rendering)
-            // Markers that the selection revealed or hid since the last pass.
-            let before = RevealedLines(appliedRevealed)
-            for marker in rendering.plan.markers {
-                let was = MarkerVisibility.visibility(of: marker, revealed: before)
-                let now = MarkerVisibility.visibility(of: marker, revealed: revealed)
-                if was != now { ranges.append(marker.range) }
-            }
+            // Markers and images that the selection revealed or hid since the last pass.
+            ranges += StyleApplier.revealChanges(in: rendering, from: RevealedLines(appliedRevealed), to: revealed)
+            let loaded = loadedImagePaths
+            if !loaded.isEmpty { ranges += StyleApplier.imageRanges(in: rendering) { loaded.contains($0) } }
         }
+        loadedImagePaths = []
         let clock = ContinuousClock()
         let start = clock.now
         applier.apply(rendering, revealed: revealed, ranges: ranges, to: storage)

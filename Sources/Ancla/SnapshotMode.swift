@@ -77,6 +77,20 @@ enum SnapshotMode {
             click(editor.textView, at: NSRange(location: box.location + 1, length: 1))
             await settle(editor)
         },
+        Step(name: "image", window: { imagesEditor?.view.window }) {
+            guard let workspace else { return }
+            workspace.openNote(path: "images.md")
+            guard let editor = imagesEditor else { return }
+            caretAtEnd(editor)
+            await settle(editor)
+            // The decode finishes after the first rendering; its lines are styled again when it does.
+            try? await Task.sleep(for: .milliseconds(500))
+        },
+        Step(name: "image-caret-on-line", window: { imagesEditor?.view.window }) {
+            guard let editor = imagesEditor else { return }
+            let image = (editor.textView.string as NSString).range(of: "Beds seen")
+            editor.textView.setSelectedRange(NSRange(location: image.location + 2, length: 0))
+        },
         Step(name: "perf", snaps: false) {
             guard PerfProbe.isRequested, let output, let workspace else { return }
             workspace.openNote(path: "long.md")
@@ -91,6 +105,7 @@ enum SnapshotMode {
 
     private static var readmeEditor: EditorViewController? { workspace?.windows["readme.md"]?.editor }
     private static var blocksEditor: EditorViewController? { workspace?.windows["blocks.md"]?.editor }
+    private static var imagesEditor: EditorViewController? { workspace?.windows["images.md"]?.editor }
 
     /// Sends a single click to the middle of the characters `range` of `textView`.
     private static func click(_ textView: NSTextView, at range: NSRange) {

@@ -197,4 +197,27 @@ import Testing
         let back = try files.read(name)
         #expect(back == Data("z".utf8))
     }
+
+    @Test func readsTheModificationDate() throws {
+        let folder = try TemporaryFolder(files: ["img/a.png": "x"])
+        defer { folder.remove() }
+        let url = folder.url.appendingPathComponent("img/a.png")
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        let read = try RepositoryFiles(root: folder.url).modificationDate("img/a.png")
+        #expect(read == date)
+    }
+
+    @Test func refusesTheModificationDateOfASymbolicLink() throws {
+        let folder = try TemporaryFolder(files: ["real/a.png": "x"])
+        defer { folder.remove() }
+        try FileManager.default.createSymbolicLink(
+            atPath: folder.url.appendingPathComponent("link.png").path, withDestinationPath: "real/a.png")
+        try FileManager.default.createSymbolicLink(
+            atPath: folder.url.appendingPathComponent("away").path, withDestinationPath: "real")
+        let files = RepositoryFiles(root: folder.url)
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.modificationDate("link.png") }
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.modificationDate("away/a.png") }
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.modificationDate("real") }
+    }
 }

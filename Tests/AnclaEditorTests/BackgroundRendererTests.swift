@@ -29,6 +29,17 @@ import Testing
         #expect(problems == [nil, .missingAnchor])
     }
 
+    @Test func resolvesLoadableImagePaths() async {
+        let renderer = BackgroundRenderer()
+        let snapshot = RepositorySnapshot(files: ["a.md", "img/a.png", "img/b.svg"], directories: ["img"])
+        let index = RepositoryIndex.build(snapshot: snapshot) { _ in Data() }
+        let text = "![a](img/a.png)\n![b](img/b.svg)\n![c](https://example.org/c.png)\n![d](img/d.png)\n"
+        let request = RenderRequest(version: 1, text: text, notePath: "a.md", index: index, hidesHeadingMarkers: true)
+        let rendering = await renderer.render(request)
+        let paths = rendering?.imagePaths
+        #expect(paths == ["img/a.png", nil, nil, nil])
+    }
+
     @Test func noChecksWithoutAnIndex() async {
         let renderer = BackgroundRenderer()
         let request = RenderRequest(version: 1, text: "[b](b.md)\n", notePath: "a.md", index: nil,

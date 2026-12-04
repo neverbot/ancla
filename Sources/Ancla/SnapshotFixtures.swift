@@ -1,10 +1,10 @@
-import Foundation
+import AppKit
 
 /// Invented notes written to disk for snapshot mode.
 enum SnapshotFixtures {
     /// Writes a small notes folder at `<directory>/fixture`, replacing any earlier one, and returns it.
     static func makeFolder(in directory: URL) throws -> URL {
-        try make(at: directory.appendingPathComponent("fixture", isDirectory: true), notes: [
+        _ = try make(at: directory.appendingPathComponent("fixture", isDirectory: true), notes: [
             "readme.md": """
                 # Garden diary
 
@@ -70,7 +70,61 @@ enum SnapshotFixtures {
 
                 """,
             "long.md": longNote(kilobytes: 50),
+            "images.md": """
+                # Images
+
+                A drawing of the beds, from the shapes folder:
+
+                ![Beds seen from above](img/shapes.png)
+
+                The same drawing ![inline](img/shapes.png) inside a sentence stays text.
+
+                ![A remote picture](https://example.com/garden.png)
+
+                ![A vector plan](img/plan.svg)
+
+                ![A linked copy](img/linked.png)
+
+                The end.
+
+                """,
+            "img/plan.svg": """
+                <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>
+
+                """,
         ])
+        let folder = directory.appendingPathComponent("fixture", isDirectory: true)
+        try shapesPNG().write(to: folder.appendingPathComponent("img/shapes.png"))
+        // A symbolic link is never read, even to a file inside the folder.
+        try FileManager.default.createSymbolicLink(
+            atPath: folder.appendingPathComponent("img/linked.png").path, withDestinationPath: "shapes.png")
+        return folder
+    }
+
+    /// An invented picture: a few coloured shapes on a light ground, 960 × 480 pixels.
+    static func shapesPNG() throws -> Data {
+        let width = 960
+        let height = 480
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw CocoaError(.fileWriteUnknown) }
+        context.setFillColor(CGColor(srgbRed: 0.93, green: 0.90, blue: 0.82, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(CGColor(srgbRed: 0.36, green: 0.55, blue: 0.38, alpha: 1))
+        context.fillEllipse(in: CGRect(x: 80, y: 120, width: 260, height: 260))
+        context.setFillColor(CGColor(srgbRed: 0.80, green: 0.42, blue: 0.30, alpha: 1))
+        context.fill(CGRect(x: 400, y: 80, width: 200, height: 320))
+        context.setFillColor(CGColor(srgbRed: 0.25, green: 0.40, blue: 0.65, alpha: 1))
+        context.move(to: CGPoint(x: 680, y: 80))
+        context.addLine(to: CGPoint(x: 900, y: 80))
+        context.addLine(to: CGPoint(x: 790, y: 400))
+        context.closePath()
+        context.fillPath()
+        guard let image = context.makeImage(),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        else { throw CocoaError(.fileWriteUnknown) }
+        return png
     }
 
     /// Synthetic sections (a heading, a paragraph with emphasis, strong, a code span and two links, a list with a

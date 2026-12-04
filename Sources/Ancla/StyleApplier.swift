@@ -11,6 +11,15 @@ final class StyleApplier {
     private var codeBlockParagraph: NSParagraphStyle
     /// The rendering whose attributes are on the text, for the parts applied so far.
     private(set) var rendering: EditorRendering?
+    /// Where images come from; without it every image shows its alternative text.
+    var images: ImageCache?
+    /// The width of the text in the column, which an image never exceeds.
+    var columnWidth: CGFloat = 600
+    /// Pixels per point of the window's screen.
+    var pixelScale: CGFloat = 2
+
+    /// The tallest an image is drawn, in points.
+    static let maxImageHeight: CGFloat = 800
 
     init(theme: ThemeAttributes) {
         self.theme = theme
@@ -52,10 +61,32 @@ final class StyleApplier {
     /// The ranges of the markers whose look differs between two sets of revealed lines.
     func markersChanging(from old: RevealedLines, to new: RevealedLines) -> [UTF16Range] {
         guard let rendering else { return [] }
-        return rendering.plan.markers.compactMap { marker in
+        return Self.revealChanges(in: rendering, from: old, to: new)
+    }
+
+    /// The ranges of `rendering`'s markers whose look differs between two sets of revealed lines, and of the images
+    /// that may be drawn whose lines were revealed or hidden: an image shows as text while its line is revealed.
+    static func revealChanges(
+        in rendering: EditorRendering, from old: RevealedLines, to new: RevealedLines
+    ) -> [UTF16Range] {
+        var ranges = rendering.plan.markers.compactMap { marker in
             let before = MarkerVisibility.visibility(of: marker, revealed: old)
             let after = MarkerVisibility.visibility(of: marker, revealed: new)
             return before == after ? nil : marker.range
+        }
+        for (position, image) in rendering.plan.images.enumerated()
+        where image.isAlone && position < rendering.imagePaths.count && rendering.imagePaths[position] != nil {
+            if old.intersects(image.range) != new.intersects(image.range) { ranges.append(image.range) }
+        }
+        return ranges
+    }
+
+    /// The ranges of the images of `rendering` that may be drawn and whose path passes `filter`.
+    static func imageRanges(in rendering: EditorRendering, where filter: (String) -> Bool = { _ in true }) -> [UTF16Range] {
+        rendering.plan.images.indices.compactMap { position in
+            guard position < rendering.imagePaths.count, let path = rendering.imagePaths[position], filter(path)
+            else { return nil }
+            return rendering.plan.images[position].range
         }
     }
 
@@ -88,6 +119,7 @@ final class StyleApplier {
         var codeBlocks: [(run: UTF16Range, language: String?)] = []
         var tables: Set<Int> = []
         var taskBoxes: [Int: Bool] = [:]
+        var images: [Int] = []
         for run in plan.runs {
             guard let part = Self.clip(run.range, to: range) else { continue }
             switch run.role {
@@ -101,6 +133,8 @@ final class StyleApplier {
                 styleRun(run, part: part, rendering: rendering, storage: storage)
             case .taskBox(let done):
                 taskBoxes[run.range.location] = done
+            case .image(let image):
+                images.append(image)
             default:
                 styleRun(run, part: part, rendering: rendering, storage: storage)
             }
@@ -120,7 +154,27 @@ final class StyleApplier {
                 replaced.append((marker, part))
             }
         }
+        var drawnImages: [(line: NSRange, decoration: ImageDecoration)] = []
+        for position in images where position < plan.images.count {
+            let image = plan.images[position]
+            if let decoration = drawableImage(position, rendering: rendering, revealed: revealed),
+               image.range.end <= text.length {
+                // The line holds only the image and blanks: all of it hides, and the image is drawn in its place.
+                let line = text.paragraphRange(for: image.range.nsRange)
+                storage.addAttributes([.font: theme.hiddenFont, .foregroundColor: NSColor.clear], range: line)
+                hidden.append(line)
+                drawnImages.append((line, decoration))
+            } else if let alt = Self.clip(image.altRange, to: range) {
+                storage.addAttribute(.foregroundColor, value: theme.muted, range: alt)
+                convertFonts(in: alt, storage: storage, trait: .italicFontMask)
+            }
+        }
         collapseHiddenLines(hidden, text: text, storage: storage)
+        for (line, decoration) in drawnImages {
+            let style = theme.collapsedParagraph.mutableCopy() as! NSMutableParagraphStyle
+            style.paragraphSpacingBefore = decoration.size.height + 2 * ImageDecoration.margin
+            storage.addAttributes([.paragraphStyle: style, .anclaBlock: decoration], range: line)
+        }
         // Measured once the markers are styled, so a hidden quote marker in the prefix takes no room.
         for (prefix, part) in listItems where prefix.length > 0 && prefix.end <= text.length {
             let width = storage.attributedSubstring(from: prefix.nsRange).size().width
@@ -150,6 +204,24 @@ final class StyleApplier {
     }
 
     // MARK: Blocks
+
+    /// The image to draw for `plan.images[position]`, or nil while it shows as text: it is not alone on its line,
+    /// is not a local raster file, its line is revealed, or it is not decoded yet (the cache then starts loading it).
+    private func drawableImage(
+        _ position: Int, rendering: EditorRendering, revealed: RevealedLines
+    ) -> ImageDecoration? {
+        let image = rendering.plan.images[position]
+        guard image.isAlone, position < rendering.imagePaths.count, let path = rendering.imagePaths[position],
+              !revealed.intersects(image.range), let images
+        else { return nil }
+        let pixels = Int((max(columnWidth, Self.maxImageHeight) * pixelScale).rounded(.up))
+        guard let cached = images.image(for: path, maxPixelSize: pixels) else { return nil }
+        let natural = cached.naturalSize
+        guard natural.width > 0, natural.height > 0 else { return nil }
+        let factor = min(1, columnWidth / natural.width, Self.maxImageHeight / natural.height)
+        let size = CGSize(width: (natural.width * factor).rounded(), height: (natural.height * factor).rounded())
+        return ImageDecoration(image: cached.image, size: size)
+    }
 
     /// Marks each line of the code block `run` inside `range`. The block's first and last drawn lines have room
     /// above and below; a hidden fence line is not drawn, so the room goes to the line next to it. The language

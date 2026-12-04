@@ -49,6 +49,17 @@ public struct RepositoryFiles: Sendable {
         return data
     }
 
+    /// The modification date of the regular file at `path`, found with the same walk as `read`.
+    public func modificationDate(_ path: String) throws -> Date {
+        let (folder, name) = try openParent(of: path)
+        defer { close(folder) }
+        var info = stat()
+        guard fstatat(folder, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw Self.error(errno) }
+        guard info.st_mode & S_IFMT == S_IFREG else { throw RepositoryFileError.notARegularFile }
+        let time = info.st_mtimespec
+        return Date(timeIntervalSince1970: TimeInterval(time.tv_sec) + TimeInterval(time.tv_nsec) / 1_000_000_000)
+    }
+
     /// Saves by replacing the file with a renamed temporary file, so extended attributes, ACLs and Finder tags of the
     /// previous file are not kept. The data reaches the disk (`F_FULLFSYNC`) before the rename.
     public func write(_ data: Data, to path: String) throws {

@@ -28,15 +28,20 @@ public struct EditorRendering: Sendable {
     public let plan: StylePlan
     /// Parallel to `plan.links`; nil while no index is available.
     public let linkChecks: [RepositoryIndex.LinkCheck?]
+    /// Parallel to `plan.images`: the path to read for each image that may be drawn (`ImageSource.loadablePath`),
+    /// nil for the others and while no index is available.
+    public let imagePaths: [String?]
     public let duration: Duration
 
     public init(
-        version: Int, utf16Length: Int, plan: StylePlan, linkChecks: [RepositoryIndex.LinkCheck?], duration: Duration
+        version: Int, utf16Length: Int, plan: StylePlan, linkChecks: [RepositoryIndex.LinkCheck?],
+        imagePaths: [String?] = [], duration: Duration
     ) {
         self.version = version
         self.utf16Length = utf16Length
         self.plan = plan
         self.linkChecks = linkChecks
+        self.imagePaths = imagePaths
         self.duration = duration
     }
 }
