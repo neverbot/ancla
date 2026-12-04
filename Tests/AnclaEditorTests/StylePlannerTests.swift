@@ -65,6 +65,15 @@ import Testing
         #expect(texts == ["*b*", "**c**", "d", "`e`"])
     }
 
+    @Test func linkReferenceDefinitionIsDimmed() {
+        let (plan, text) = plan("See [log].\n\n[log]: https://example.org/log \"Log\"\n\nAfter.\n")
+        let definitions = plan.markers.filter { $0.kind == .definition }
+        let lines = strings(definitions.map(\.range), in: text)
+        let visibility = definitions.map(\.offCaret)
+        #expect(lines == ["[log]: https://example.org/log \"Log\""])
+        #expect(visibility == [.dimmed])
+    }
+
     @Test func strikethroughLeavesItsDelimitersUnstruck() {
         let (plan, text) = plan("~~a *b* c~~ and ~d~\n")
         let struck = strings(plan.runs.filter { $0.role == .strikethrough }.map(\.range), in: text)
@@ -92,7 +101,7 @@ import Testing
         let visible = strings(plan.links.map(\.textRange), in: text)
         let markers = strings(plan.markers.map(\.range), in: text)
         #expect(visible == ["x"])
-        #expect(markers == ["[", "][r]"])
+        #expect(markers == ["[", "][r]", "[r]: b.md"])
     }
 
     @Test func collapsedAndShortcutReferences() {
@@ -100,7 +109,7 @@ import Testing
         let visible = strings(plan.links.map(\.textRange), in: text)
         let markers = strings(plan.markers.map(\.range), in: text)
         #expect(visible == ["c", "c"])
-        #expect(markers == ["[", "][]", "[", "]"])
+        #expect(markers == ["[", "][]", "[", "]", "[c]: d.md"])
     }
 
     @Test func autolinkAndWikiLink() {

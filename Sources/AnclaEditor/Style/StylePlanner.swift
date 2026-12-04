@@ -116,7 +116,12 @@ private struct PlanBuilder {
         case "latex_block":
             run(.math, node.range)
             return false
-        case "link_reference_definition", "link_destination", "link_title", "link_label":
+        case "link_reference_definition":
+            // A definition is markup through and through: the whole of it shows in Muted.
+            let line = withoutLineBreak(withoutTrailingBlankLines(node.range))
+            marker(.definition, line, owner: line, .dimmed)
+            return false
+        case "link_destination", "link_title", "link_label":
             // Their escapes are part of a destination or label that hides as a whole.
             return false
         default:

@@ -14,7 +14,7 @@ public enum Visibility: Equatable, Hashable, Sendable {
 public struct Marker: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         case heading, emphasis, code, link, image, autolink, wiki, quote, list, task, fence, tablePipe, tableDelimiter,
-             thematicBreak, escape, frontMatter
+             thematicBreak, escape, frontMatter, definition
     }
 
     public let kind: Kind
