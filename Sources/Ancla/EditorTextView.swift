@@ -1,7 +1,8 @@
 import AnclaEditor
 import AppKit
 
-/// The note's text view. New lines and pasted text use the note's line ending; every edit marks the session edited.
+/// The note's text view. Line breaks typed, pasted, dropped or received from a service use the note's line ending;
+/// every edit marks the session edited.
 @MainActor
 final class EditorTextView: NSTextView {
     weak var session: NoteSession?
@@ -9,7 +10,24 @@ final class EditorTextView: NSTextView {
     private var lineEnding: LineEnding { session?.lineEnding ?? .lf }
 
     override func insertNewline(_ sender: Any?) {
-        insertText(lineEnding.rawValue, replacementRange: selectedRange())
+        breakLine(#selector(insertNewline(_:)))
+    }
+
+    override func insertNewlineIgnoringFieldEditor(_ sender: Any?) {
+        breakLine(#selector(insertNewlineIgnoringFieldEditor(_:)))
+    }
+
+    override func insertParagraphSeparator(_ sender: Any?) {
+        breakLine(#selector(insertParagraphSeparator(_:)))
+    }
+
+    override func insertLineBreak(_ sender: Any?) {
+        breakLine(#selector(insertLineBreak(_:)))
+    }
+
+    private func breakLine(_ command: Selector) {
+        let text = LineBreakCommand.text(for: NSStringFromSelector(command), in: lineEnding) ?? lineEnding.rawValue
+        insertText(text, replacementRange: selectedRange())
     }
 
     override func paste(_ sender: Any?) {
@@ -27,6 +45,16 @@ final class EditorTextView: NSTextView {
             return
         }
         insertText(lineEnding.normalize(text), replacementRange: selectedRange())
+    }
+
+    /// Drops and services hand over plain text here; it is inserted with the note's line ending.
+    override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard type == .string, let text = pboard.string(forType: .string) else {
+            return super.readSelection(from: pboard, type: type)
+        }
+        guard isEditable else { return false }
+        insertText(lineEnding.normalize(text), replacementRange: rangeForUserTextChange)
+        return true
     }
 
     override func didChangeText() {
