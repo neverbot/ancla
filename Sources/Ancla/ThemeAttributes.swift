@@ -112,6 +112,11 @@ struct ThemeAttributes {
         NSColor(srgbRed: CGFloat(rgb.red) / 255, green: CGFloat(rgb.green) / 255, blue: CGFloat(rgb.blue) / 255, alpha: 1)
     }
 
+    /// Same theme, variant, scale and colours: restyling with `other` would change nothing.
+    func looksLike(_ other: ThemeAttributes) -> Bool {
+        theme == other.theme && variant == other.variant && scale == other.scale && palette == other.palette
+    }
+
     /// The variant `appearance` asks for, reading the system's for `.system`.
     static func variant(for appearance: Appearance) -> Variant {
         switch appearance {

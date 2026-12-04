@@ -314,6 +314,67 @@ final class Workspace {
         }
     }
 
+    // MARK: - Look
+
+    /// The variant the notes show: the appearance setting, or the system's when it follows the system.
+    private(set) var variant: Variant = .day
+    /// The system asks for more contrast (Accessibility ▸ Display ▸ Increase contrast).
+    private(set) var increasedContrast = false
+    @ObservationIgnored private var appearanceObservation: NSKeyValueObservation?
+    @ObservationIgnored private var contrastObserver: (any NSObjectProtocol)?
+
+    /// Applies the appearance setting and keeps every note window in step with the theme, appearance and text size
+    /// settings, the system's appearance and its contrast setting.
+    func followLook() {
+        applyAppearance()
+        restyle()
+        observeLookPreferences()
+        appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.restyle() }
+        }
+        contrastObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.restyle() }
+        }
+    }
+
+    /// Re-armed after each change: observation reports one change and stops.
+    private func observeLookPreferences() {
+        withObservationTracking {
+            _ = preferences.theme
+            _ = preferences.appearance
+            _ = preferences.textScale
+        } onChange: { [weak self] in
+            // Called before the new value is stored.
+            Task { @MainActor in
+                self?.applyAppearance()
+                self?.restyle()
+                self?.observeLookPreferences()
+            }
+        }
+    }
+
+    private func applyAppearance() {
+        let wanted: NSAppearance? = switch preferences.appearance {
+        case .system: nil
+        case .day: NSAppearance(named: .aqua)
+        case .night: NSAppearance(named: .darkAqua)
+        }
+        if NSApp.appearance?.name != wanted?.name { NSApp.appearance = wanted }
+    }
+
+    /// Restyles every note window whose look differs from the settings'.
+    func restyle() {
+        let theme = ThemeAttributes.current(preferences)
+        if variant != theme.variant { variant = theme.variant }
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        if increasedContrast != contrast { increasedContrast = contrast }
+        for controller in windows.values where !controller.editor.applier.theme.looksLike(theme) {
+            controller.editor.setTheme(theme)
+        }
+    }
+
     // MARK: - Welcome page
 
     func showWelcome(_ message: WelcomeViewController.Message) {

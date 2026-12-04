@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // One note per window: no window tabs and no tab items in the menus.
         NSWindow.allowsAutomaticWindowTabbing = false
         NSApp.mainMenu = MainMenu.build(target: self)
+        workspace.followLook()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -52,7 +53,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: - Menu actions
 
-    @objc func showSettings(_ sender: Any?) {}
+    private(set) var settings: SettingsWindowController?
+
+    @objc func showSettings(_ sender: Any?) {
+        if settings == nil { settings = SettingsWindowController(workspace: workspace) }
+        settings?.showWindow(nil)
+    }
     @objc func openFolder(_ sender: Any?) {
         workspace.presentOpenPanel()
     }
@@ -68,9 +74,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func toggleBacklinks(_ sender: Any?) {
         keyNoteWindow?.togglePanel(.right)
     }
-    @objc func actualSize(_ sender: Any?) {}
-    @objc func makeTextBigger(_ sender: Any?) {}
-    @objc func makeTextSmaller(_ sender: Any?) {}
+    @objc func actualSize(_ sender: Any?) {
+        workspace.preferences.textScale = TextScale.standard
+    }
+    @objc func makeTextBigger(_ sender: Any?) {
+        workspace.preferences.textScale = TextScale.bigger(workspace.preferences.textScale)
+    }
+    @objc func makeTextSmaller(_ sender: Any?) {
+        workspace.preferences.textScale = TextScale.smaller(workspace.preferences.textScale)
+    }
     @objc func goBack(_ sender: Any?) {
         keyNoteWindow?.goBack()
     }
@@ -92,9 +104,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return keyNoteWindow != nil
         case #selector(quickOpen(_:)):
             return keyNoteWindow?.canLeaveNote ?? false
-        case #selector(showSettings(_:)),
-            #selector(actualSize(_:)), #selector(makeTextBigger(_:)), #selector(makeTextSmaller(_:)):
-            return false
+        case #selector(showSettings(_:)):
+            return true
+        case #selector(actualSize(_:)):
+            return workspace.preferences.textScale != TextScale.standard
+        case #selector(makeTextBigger(_:)):
+            return workspace.preferences.textScale < TextScale.range.upperBound
+        case #selector(makeTextSmaller(_:)):
+            return workspace.preferences.textScale > TextScale.range.lowerBound
         case #selector(goBack(_:)):
             return keyNoteWindow.map { $0.canLeaveNote && $0.session.history.canGoBack } ?? false
         case #selector(goForward(_:)):

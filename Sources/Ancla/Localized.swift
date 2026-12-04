@@ -31,4 +31,23 @@ enum Localized {
         case .other(let other): String.localizedName(of: other)
         }
     }
+
+    /// The name of a built-in theme.
+    static func themeName(_ name: ThemeName) -> String {
+        switch name {
+        case .typewriter: String(localized: "Typewriter")
+        case .paper: String(localized: "Paper")
+        case .book: String(localized: "Book")
+        case .sans: String(localized: "Sans")
+        }
+    }
+
+    /// The name of an appearance choice.
+    static func appearanceName(_ appearance: Appearance) -> String {
+        switch appearance {
+        case .system: String(localized: "System")
+        case .day: String(localized: "Day")
+        case .night: String(localized: "Night")
+        }
+    }
 }

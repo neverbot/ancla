@@ -438,6 +438,45 @@ enum SnapshotMode {
             let bar = controller.editor.noticeBar.isHidden ? "hidden" : "shown"
             print("snapshot: converted: file is the shown text in UTF-8 \(utf8), editable \(editable), bar \(bar)")
         },
+        Step(name: "settings-day", window: { appDelegate?.settings?.window }) {
+            guard let workspace else { return }
+            workspace.preferences.appearance = .day
+            appDelegate?.showSettings(nil)
+            try? await Task.sleep(for: .milliseconds(400))
+        },
+        Step(name: "settings-night", window: { appDelegate?.settings?.window }) {
+            workspace?.preferences.appearance = .night
+            try? await Task.sleep(for: .milliseconds(400))
+        },
+    ] + ThemeName.allCases.flatMap { name in
+        [Variant.day, .night].map { variant in
+            Step(name: "theme-\(name.rawValue)-\(variant.rawValue)", window: { blocksEditor?.view.window }) {
+                guard let workspace else { return }
+                workspace.preferences.theme = name
+                workspace.preferences.appearance = variant == .day ? .day : .night
+                await restyled()
+            }
+        }
+    } + [
+        Step(name: "text-scale-200", window: { blocksEditor?.view.window }) {
+            guard let workspace, let appDelegate else { return }
+            workspace.preferences.theme = .typewriter
+            workspace.preferences.appearance = .day
+            for _ in 0..<15 { appDelegate.makeTextBigger(nil) }
+            await restyled()
+        },
+        Step(name: "text-scale-80", window: { blocksEditor?.view.window }) {
+            guard let appDelegate else { return }
+            for _ in 0..<15 { appDelegate.makeTextSmaller(nil) }
+            await restyled()
+        },
+        Step(name: "look-reset", snaps: false) {
+            guard let workspace, let appDelegate else { return }
+            appDelegate.actualSize(nil)
+            workspace.preferences.appearance = .system
+            await restyled()
+            appDelegate.settings?.close()
+        },
         Step(name: "perf", snaps: false) {
             guard PerfProbe.isRequested, let output, let workspace else { return }
             // The table runs twice: typing that widens a column every key, and typing in a cell that stays
@@ -550,6 +589,20 @@ enum SnapshotMode {
         for _ in 0..<100 where editor.applier.rendering?.version != editor.version {
             try? await Task.sleep(for: .milliseconds(20))
         }
+    }
+
+    private static var appDelegate: AppDelegate? { NSApp.delegate as? AppDelegate }
+
+    /// Waits until every note window shows the settings' look, and says whether it does.
+    private static func restyled() async {
+        guard let workspace else { return }
+        try? await Task.sleep(for: .milliseconds(100))
+        for controller in workspace.windows.values { await settle(controller.editor) }
+        let wanted = ThemeAttributes.current(workspace.preferences)
+        let windows = workspace.windows.values
+        let matching = windows.filter { $0.editor.applier.theme.looksLike(wanted) }.count
+        let colours = windows.filter { $0.navigation.tint == wanted.muted }.count
+        print("snapshot: look \(wanted.theme.name.rawValue) \(wanted.variant.rawValue) \(wanted.scale): \(matching) of \(windows.count) windows restyled, \(colours) arrows tinted")
     }
 
     private static var workspace: Workspace? { (NSApp.delegate as? AppDelegate)?.workspace }
