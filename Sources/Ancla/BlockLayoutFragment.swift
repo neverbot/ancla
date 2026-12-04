@@ -179,6 +179,12 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         CGRect(x: -layoutFragmentFrame.minX, y: 0, width: containerWidth, height: layoutFragmentFrame.height)
     }
 
+    /// The column less the line fragment padding: where the text of a line starts and ends.
+    private var textColumnRect: CGRect {
+        let padding = textLayoutManager?.textContainer?.lineFragmentPadding ?? 0
+        return columnRect.insetBy(dx: padding, dy: 0)
+    }
+
     override var renderingSurfaceBounds: CGRect {
         var column = columnRect
         column.size.height += 1
@@ -225,7 +231,7 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
     }
 
     private func drawCodeBlock(_ code: CodeBlockDecoration, in context: CGContext) {
-        var rect = columnRect
+        var rect = textColumnRect
         // Reaches into the next line's fragment, which paints over it, so no seam shows between lines.
         if !code.isLast { rect.size.height += 1 }
         let radius = Self.codeCornerRadius
@@ -283,8 +289,7 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         let path = decoration.path
         let image = MainActor.assumeIsolated { cache?.image(for: path) }
         guard let image else { return }
-        let padding = textLayoutManager?.textContainer?.lineFragmentPadding ?? 0
-        let rect = CGRect(x: columnRect.minX + padding, y: ImageDecoration.margin,
+        let rect = CGRect(x: textColumnRect.minX, y: ImageDecoration.margin,
                           width: decoration.size.width, height: decoration.size.height)
         context.saveGState()
         // Flipped coordinates: CGContext.draw puts the image's first row at the bottom unless flipped back.
@@ -317,7 +322,7 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
 
     private func drawForeground(in context: CGContext) {
         if let rule = block as? RuleDecoration {
-            let rect = columnRect
+            let rect = textColumnRect
             context.setFillColor(rule.color.cgColor)
             context.fill(CGRect(x: rect.minX, y: (rect.midY - 0.5).rounded(), width: rect.width, height: 1))
         }
