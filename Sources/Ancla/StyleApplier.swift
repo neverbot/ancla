@@ -439,8 +439,9 @@ final class StyleApplier {
     }
 
     /// Rows measured in their styled text, by their characters and the place and visibility of their markers: what
-    /// their width depends on. A reference link whose definition appears or goes changes its markers, so its row is
-    /// measured again. Typing in one cell measures that row only.
+    /// their width depends on. The table's own markup is part of it: every pipe and the delimiter row are markers of
+    /// their row's line, so revealing the table changes the key. A reference link whose definition appears or goes
+    /// changes its markers, so its row is measured again. Typing in one cell measures that row only.
     private var rowMeasures: [String: RowMeasure] = [:]
     private static let rowMeasureLimit = 20_000
 

@@ -235,6 +235,19 @@ import Testing
         #expect(rows == [0, 1])
     }
 
+    /// The editor measures a table row by its line and the markers starting on it, so every pipe and the
+    /// delimiter row must be markers of their own line.
+    @Test func tableMarkersLieOnTheirRowLines() {
+        let (plan, text) = plan("| a | b |\n|---|:-:|\n| 1 | 22 |\n")
+        let tableMarkers = plan.markers.filter { $0.kind == .tablePipe || $0.kind == .tableDelimiter }
+        let lines = tableMarkers.map { text.lineRange(for: NSRange(location: $0.range.location, length: 0)) }
+        let inside = zip(tableMarkers, lines).allSatisfy { NSMaxRange($0.0.range.nsRange) <= NSMaxRange($0.1) }
+        let pipes = plan.markers.filter { $0.kind == .tablePipe }.map(\.range)
+        let planned = plan.tables[0].pipes.flatMap { $0 }
+        #expect(inside)
+        #expect(pipes == planned)
+    }
+
     @Test func escapedPipesAreNotSeparators() {
         let (plan, _) = plan("| a | b |\n|---|--:|\n| \\| | c |\n")
         let table = plan.tables[0]
