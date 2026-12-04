@@ -9,7 +9,9 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "AnclaCore", targets: ["AnclaCore"]),
+        .library(name: "AnclaEditor", targets: ["AnclaEditor"]),
         .executable(name: "ancla-cli", targets: ["ancla-cli"]),
+        .executable(name: "Ancla", targets: ["Ancla"]),
     ],
     targets: [
         // `lib.c` includes every other runtime source file.
@@ -41,7 +43,10 @@ let package = Package(
         ),
         .target(name: "AnclaCLI", dependencies: ["AnclaCore"]),
         .executableTarget(name: "ancla-cli", dependencies: ["AnclaCLI"]),
+        .target(name: "AnclaEditor", dependencies: ["AnclaCore"]),
+        .executableTarget(name: "Ancla", dependencies: ["AnclaCore", "AnclaEditor"]),
         .testTarget(name: "AnclaCoreTests", dependencies: ["AnclaCore", "AnclaCLI"]),
+        .testTarget(name: "AnclaEditorTests", dependencies: ["AnclaEditor", "AnclaCore"]),
     ],
     cLanguageStandard: .c11
 )
