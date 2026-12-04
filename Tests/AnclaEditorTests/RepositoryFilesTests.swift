@@ -1,0 +1,174 @@
+import Darwin
+import Foundation
+import Testing
+@testable import AnclaEditor
+
+@Suite struct RepositoryFilesTests {
+    @Test func writesAndReadsBack() throws {
+        let folder = try TemporaryFolder(files: ["a/note.md": "old"])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        try files.write(Data("new\r\n".utf8), to: "a/note.md")
+        let back = try files.read("a/note.md")
+        #expect(back == Data("new\r\n".utf8))
+    }
+
+    @Test func readsAnEmptyFile() throws {
+        let folder = try TemporaryFolder(files: ["empty.md": ""])
+        defer { folder.remove() }
+        let back = try RepositoryFiles(root: folder.url).read("empty.md")
+        #expect(back == Data())
+    }
+
+    @Test func keepsPermissions() throws {
+        let folder = try TemporaryFolder(files: ["note.md": "x", "script.md": "x"])
+        defer { folder.remove() }
+        let note = folder.url.appendingPathComponent("note.md")
+        let script = folder.url.appendingPathComponent("script.md")
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: note.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let files = RepositoryFiles(root: folder.url)
+        try files.write(Data("y".utf8), to: "note.md")
+        try files.write(Data("y".utf8), to: "script.md")
+        let noteMode = try FileManager.default.attributesOfItem(atPath: note.path)[.posixPermissions] as? Int
+        let scriptMode = try FileManager.default.attributesOfItem(atPath: script.path)[.posixPermissions] as? Int
+        #expect(noteMode == 0o600)
+        #expect(scriptMode == 0o755)
+    }
+
+    @Test func writesAFileThatIsNotReadable() throws {
+        let folder = try TemporaryFolder(files: ["note.md": "x"])
+        defer { folder.remove() }
+        let url = folder.url.appendingPathComponent("note.md")
+        try FileManager.default.setAttributes([.posixPermissions: 0o200], ofItemAtPath: url.path)
+        try RepositoryFiles(root: folder.url).write(Data("y".utf8), to: "note.md")
+        let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+        #expect(mode == 0o200)
+    }
+
+    @Test func refusesASymbolicLinkAsTheFile() throws {
+        let folder = try TemporaryFolder(files: ["real.md": "x"])
+        defer { folder.remove() }
+        let link = folder.url.appendingPathComponent("link.md")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "real.md")
+        let files = RepositoryFiles(root: folder.url)
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.read("link.md") }
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.write(Data(), to: "link.md") }
+        let untouched = try String(contentsOf: folder.url.appendingPathComponent("real.md"), encoding: .utf8)
+        #expect(untouched == "x")
+        let destination = try FileManager.default.destinationOfSymbolicLink(atPath: link.path)
+        #expect(destination == "real.md")
+    }
+
+    @Test func refusesASymbolicLinkThatLeavesTheFolder() throws {
+        let outside = try TemporaryFolder(files: ["secret.md": "outside"])
+        defer { outside.remove() }
+        let folder = try TemporaryFolder(files: [:])
+        defer { folder.remove() }
+        let target = outside.url.appendingPathComponent("secret.md").path
+        try FileManager.default.createSymbolicLink(
+            atPath: folder.url.appendingPathComponent("note.md").path, withDestinationPath: target)
+        try FileManager.default.createSymbolicLink(
+            atPath: folder.url.appendingPathComponent("away").path, withDestinationPath: outside.url.path)
+        let files = RepositoryFiles(root: folder.url)
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.read("note.md") }
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.write(Data("y".utf8), to: "note.md") }
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.read("away/secret.md") }
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.write(Data("y".utf8), to: "away/secret.md") }
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.write(Data("y".utf8), to: "away/new.md") }
+        let untouched = try String(contentsOfFile: target, encoding: .utf8)
+        #expect(untouched == "outside")
+        let names = try FileManager.default.contentsOfDirectory(atPath: outside.url.path)
+        #expect(names == ["secret.md"])
+    }
+
+    @Test func refusesASymbolicLinkOnTheWay() throws {
+        let folder = try TemporaryFolder(files: ["real/note.md": "x"])
+        defer { folder.remove() }
+        try FileManager.default.createSymbolicLink(
+            atPath: folder.url.appendingPathComponent("link").path, withDestinationPath: "real")
+        let files = RepositoryFiles(root: folder.url)
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.write(Data("y".utf8), to: "link/note.md") }
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.read("link/note.md") }
+        let untouched = try String(contentsOf: folder.url.appendingPathComponent("real/note.md"), encoding: .utf8)
+        #expect(untouched == "x")
+    }
+
+    @Test func refusesASymbolicLinkDeeperOnTheWay() throws {
+        let folder = try TemporaryFolder(files: ["a/real/note.md": "x"])
+        defer { folder.remove() }
+        try FileManager.default.createSymbolicLink(
+            atPath: folder.url.appendingPathComponent("a/link").path, withDestinationPath: "real")
+        let files = RepositoryFiles(root: folder.url)
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.read("a/link/note.md") }
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.write(Data("y".utf8), to: "a/link/note.md") }
+    }
+
+    @Test func refusesAFileOnTheWay() throws {
+        let folder = try TemporaryFolder(files: ["a.md": "x"])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.read("a.md/b.md") }
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.write(Data("y".utf8), to: "a.md/b.md") }
+    }
+
+    @Test func refusesPathsThatLeaveTheFolder() throws {
+        let folder = try TemporaryFolder(files: [:])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        for path in ["../x.md", "a/../../x.md", "/etc/hosts", "", "a//b.md", "./x.md", "a/", "..", "x\0.md"] {
+            #expect(throws: RepositoryFileError.invalidPath) { try files.read(path) }
+            #expect(throws: RepositoryFileError.invalidPath) { try files.write(Data("y".utf8), to: path) }
+        }
+    }
+
+    @Test func refusesFoldersFifosAndLargeFiles() throws {
+        let folder = try TemporaryFolder(files: ["dir/x.md": "x", "big.md": String(repeating: "a", count: 100)])
+        defer { folder.remove() }
+        let made = mkfifo(folder.url.appendingPathComponent("pipe.md").path, 0o644)
+        #expect(made == 0)
+        let files = RepositoryFiles(root: folder.url)
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.read("dir") }
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.read("pipe.md") }
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.write(Data("y".utf8), to: "dir") }
+        #expect(throws: RepositoryFileError.notARegularFile) { try files.write(Data("y".utf8), to: "pipe.md") }
+        #expect(throws: RepositoryFileError.tooLarge) { try files.read("big.md", maxSize: 10) }
+        let exact = try files.read("big.md", maxSize: 100)
+        #expect(exact.count == 100)
+    }
+
+    @Test func reportsAMissingFile() throws {
+        let folder = try TemporaryFolder(files: [:])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        #expect(throws: RepositoryFileError.system(ENOENT)) { try files.read("missing.md") }
+        #expect(throws: RepositoryFileError.system(ENOENT)) { try files.write(Data("y".utf8), to: "missing/new.md") }
+    }
+
+    @Test func leavesNoTemporaryFileBehind() throws {
+        let folder = try TemporaryFolder(files: ["note.md": "x"])
+        defer { folder.remove() }
+        try RepositoryFiles(root: folder.url).write(Data("y".utf8), to: "note.md")
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.url.path)
+        #expect(names == ["note.md"])
+    }
+
+    @Test func createsANewFileWithDefaultPermissions() throws {
+        let folder = try TemporaryFolder(files: [:])
+        defer { folder.remove() }
+        try RepositoryFiles(root: folder.url).write(Data("z".utf8), to: "new.md")
+        let mode = try FileManager.default.attributesOfItem(
+            atPath: folder.url.appendingPathComponent("new.md").path)[.posixPermissions] as? Int
+        #expect(mode == 0o644)
+    }
+
+    @Test func writesANoteWithAVeryLongName() throws {
+        let folder = try TemporaryFolder(files: [:])
+        defer { folder.remove() }
+        let name = String(repeating: "é", count: 124) + ".md"
+        let files = RepositoryFiles(root: folder.url)
+        try files.write(Data("z".utf8), to: name)
+        let back = try files.read(name)
+        #expect(back == Data("z".utf8))
+    }
+}
