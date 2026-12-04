@@ -83,6 +83,13 @@ enum SnapshotMode {
             click(editor.textView, at: NSRange(location: box.location + 1, length: 1))
             await settle(editor)
         },
+        Step(name: "blocks-task-undone", snaps: false) {
+            guard let editor = blocksEditor else { return }
+            editor.textView.undoManager?.undo()
+            await settle(editor)
+            let restored = (editor.textView.string as NSString).range(of: "[ ] Order").location != NSNotFound
+            print("snapshot: task click undone \(restored)")
+        },
         Step(name: "image", window: { imagesEditor?.view.window }) {
             guard let workspace else { return }
             workspace.openNote(path: "images.md")
