@@ -195,7 +195,7 @@ final class StyleApplier {
             tables.insert(index)
         }
         for table in tables.sorted() where table < plan.tables.count {
-            layOutTable(plan.tables[table], index: table, within: range, revealed: revealed, text: text,
+            layOutTable(plan.tables[table], index: table, plan: plan, within: range, revealed: revealed, text: text,
                         storage: storage)
         }
         for (marker, part) in replaced {
@@ -316,8 +316,8 @@ final class StyleApplier {
     /// `range` were just restyled; the others keep their attributes and are kerned again only when the columns or
     /// the table's width changed.
     private func layOutTable(
-        _ table: PlannedTable, index: Int, within range: NSRange, revealed: RevealedLines, text: NSString,
-        storage: NSTextStorage
+        _ table: PlannedTable, index: Int, plan: StylePlan, within range: NSRange, revealed: RevealedLines,
+        text: NSString, storage: NSTextStorage
     ) {
         guard table.cells.count == table.pipes.count, table.range.end <= text.length else { return }
         // Each cell's segment runs from the pipe before it to the pipe after it, blanks included.
@@ -351,8 +351,8 @@ final class StyleApplier {
             }
         }
         let measures = rows.map { row in
-            measure(row.line, segments: row.segments.map(\.range), revealed: revealed, table: table.range, text: text,
-                    storage: storage)
+            measure(row.line, segments: row.segments.map(\.range), markers: Self.markers(in: row.line, of: plan),
+                    revealed: revealed, text: text, storage: storage)
         }
         let widths = measures.map { $0.segments.map(Double.init) }
         let padding = TableLayout.padding(widths: widths, alignments: table.alignments)
@@ -438,22 +438,30 @@ final class StyleApplier {
         let natural: CGFloat
     }
 
-    /// Rows measured in their styled text, by their characters and whether the selection reveals the row's own
-    /// markup and the table's (pipes, delimiter row): what their styling depends on. Typing in one cell measures
-    /// that row only.
+    /// Rows measured in their styled text, by their characters and the place and visibility of their markers: what
+    /// their width depends on. A reference link whose definition appears or goes changes its markers, so its row is
+    /// measured again. Typing in one cell measures that row only.
     private var rowMeasures: [String: RowMeasure] = [:]
     private static let rowMeasureLimit = 20_000
 
     private func measure(
-        _ line: NSRange, segments: [NSRange], revealed: RevealedLines, table: UTF16Range, text: NSString,
+        _ line: NSRange, segments: [NSRange], markers: ArraySlice<Marker>, revealed: RevealedLines, text: NSString,
         storage: NSTextStorage
     ) -> RowMeasure {
         var content = line
         while content.length > 0, [10, 13].contains(text.character(at: NSMaxRange(content) - 1)) {
             content.length -= 1
         }
-        let key = (revealed.intersects(UTF16Range(line)) ? "1" : "0") + (revealed.intersects(table) ? "1" : "0")
-            + text.substring(with: content)
+        var key = text.substring(with: content)
+        for marker in markers {
+            let look: String
+            switch MarkerVisibility.visibility(of: marker, revealed: revealed) {
+            case .dimmed: look = "d"
+            case .hidden: look = "h"
+            case .replaced: look = "r"
+            }
+            key += "\u{0}\(marker.range.location - line.location),\(marker.range.length)\(look)"
+        }
         if let known = rowMeasures[key] { return known }
         if rowMeasures.count >= Self.rowMeasureLimit { rowMeasures.removeAll(keepingCapacity: true) }
         func width(_ range: NSRange) -> CGFloat {
