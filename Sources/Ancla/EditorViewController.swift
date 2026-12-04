@@ -333,13 +333,21 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         scrollView.reflectScrolledClipView(clip)
     }
 
-    /// Changes the theme, variant, scale or contrast, and restyles the whole note.
+    /// Changes the theme, variant, scale or contrast, and restyles the whole note. The note is parsed again only
+    /// when the theme hides heading markers differently; otherwise the applied rendering is styled again.
     func setTheme(_ theme: ThemeAttributes) {
+        let reparses = theme.theme.typography.hidesHeadingMarkers
+            != applier.theme.theme.typography.hidesHeadingMarkers
         applier.theme = theme
         showTheme()
         appliedColumn = nil
         view.needsLayout = true
-        renderAll()
+        needsFullApply = true
+        if !reparses, let rendering = applier.rendering, rendering.version == version {
+            apply(rendering)
+        } else {
+            requestRendering()
+        }
     }
 
     private func showTheme() {
