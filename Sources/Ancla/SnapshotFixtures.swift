@@ -211,7 +211,7 @@ enum SnapshotFixtures {
     }
 
     /// Synthetic sections (a heading, a paragraph with emphasis, strong, a code span and two links, a list with a
-    /// task, a fenced block and a small table) repeated to about `kilobytes` KB.
+    /// task, a fenced block and a small table) repeated to about `kilobytes` KB, a blank line between sections.
     static func longNote(kilobytes: Int) -> String {
         var text = "# Long note\n\n"
         var section = 1
@@ -235,6 +235,7 @@ enum SnapshotFixtures {
                 | Name | Value |
                 |------|------:|
                 | a | \(section) |
+
 
                 """
             section += 1
