@@ -166,7 +166,8 @@ import Testing
         let string = String(repeating: "aé😀漢", count: 64)
         let text = SourceText(string)
         let byteCount = text.bytes.count
-        #expect(byteCount % 64 == 0)
+        let remainder = byteCount % 64
+        #expect(remainder == 0)
         let end = text.utf16Range(ByteRange(byteCount, byteCount))
         let whole = text.utf16Range(ByteRange(0, byteCount))
         let length = (string as NSString).length
