@@ -73,6 +73,16 @@ final class NoteSession {
     /// Called when `isEdited` changes.
     @ObservationIgnored var onEditedChange: ((Bool) -> Void)?
 
+    /// The text changed to `text`. An undo or redo that brings back the bytes on disk leaves the note unedited,
+    /// unless a notice about the file is open; any other change marks it edited.
+    func textChanged(to text: @autoclosure () -> String, byUndo: Bool) {
+        if byUndo, notice == nil, diskNotice == nil, let onDisk, NoteBytes.matches(text: text(), onDisk: onDisk) {
+            isEdited = false
+        } else {
+            isEdited = true
+        }
+    }
+
     var lineEnding: LineEnding { file?.lineEnding ?? .lf }
     /// The text of the file as last read or written.
     var text: String { file?.text ?? "" }

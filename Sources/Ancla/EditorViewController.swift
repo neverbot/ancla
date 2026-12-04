@@ -794,7 +794,9 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     private func charactersDidChange(in edited: UTF16Range, delta: Int) {
         version += 1
         // Undo and Redo change the storage without passing through `didChangeText`.
-        if let undo = textView.undoManager, undo.isUndoing || undo.isRedoing { session.isEdited = true }
+        if let undo = textView.undoManager, undo.isUndoing || undo.isRedoing {
+            session.textChanged(to: textView.string, byUndo: true)
+        }
         let moved = pendingEdits?.adjusted(forEdit: edited, delta: delta)
         pendingEdits = moved?.union(edited) ?? edited
         appliedRevealed = appliedRevealed.map { $0.adjusted(forEdit: edited, delta: delta) }

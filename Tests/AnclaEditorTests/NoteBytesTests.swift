@@ -23,4 +23,20 @@ import Testing
         let back = Data(storage.string.utf8)
         #expect(back == Data(original.utf8))
     }
+
+    @Test func textMatchesTheBytesItWouldWrite() {
+        let disk = Data("\u{FEFF}# T\r\nTé  \r\n".utf8)
+        let same = NoteBytes.matches(text: String(decoding: disk, as: UTF8.self), onDisk: disk)
+        #expect(same)
+    }
+
+    @Test func textWithOtherBytesDoesNotMatch() {
+        let disk = Data("a\r\n".utf8)
+        let lineEnding = NoteBytes.matches(text: "a\n", onDisk: disk)
+        let sameLength = NoteBytes.matches(text: "b\r\n", onDisk: disk)
+        let longer = NoteBytes.matches(text: "a\r\n ", onDisk: disk)
+        #expect(!lineEnding)
+        #expect(!sameLength)
+        #expect(!longer)
+    }
 }
