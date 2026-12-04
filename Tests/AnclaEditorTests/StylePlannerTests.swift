@@ -62,7 +62,13 @@ import Testing
         #expect(visibility == [.dimmed])
         let styled = plan.runs.filter { [.emphasis, .strong, .strikethrough, .codeSpan].contains($0.role) }
         let texts = strings(styled.map(\.range), in: text)
-        #expect(texts == ["*b*", "**c**", "~~d~~", "`e`"])
+        #expect(texts == ["*b*", "**c**", "d", "`e`"])
+    }
+
+    @Test func strikethroughLeavesItsDelimitersUnstruck() {
+        let (plan, text) = plan("~~a *b* c~~ and ~d~\n")
+        let struck = strings(plan.runs.filter { $0.role == .strikethrough }.map(\.range), in: text)
+        #expect(struck == ["a *b* c", "d"])
     }
 
     @Test func inlineLinkKeepsOnlyItsText() {

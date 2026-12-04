@@ -171,7 +171,11 @@ private struct PlanBuilder {
     }
 
     private mutating func emphasis(_ node: SyntaxNode, role: StyleRun.Role) {
-        run(role, node.range)
+        if role == .strikethrough {
+            run(role, strikethroughContent(node))
+        } else {
+            run(role, node.range)
+        }
         for child in node.children {
             if child.kind == "emphasis_delimiter" {
                 marker(.emphasis, child.range, owner: node.range, .dimmed)
@@ -181,6 +185,21 @@ private struct PlanBuilder {
                 }
             }
         }
+    }
+
+    /// The text between a strikethrough's delimiters, its own and those of a strikethrough nested right inside it:
+    /// the line is drawn through the text only.
+    private func strikethroughContent(_ node: SyntaxNode) -> ByteRange {
+        var delimiters = node.children.filter { $0.kind == "emphasis_delimiter" }.map(\.range)
+        for child in node.children where child.kind == "strikethrough" {
+            delimiters += child.children.filter { $0.kind == "emphasis_delimiter" }.map(\.range)
+        }
+        delimiters.sort { $0.start < $1.start }
+        var start = node.range.start
+        var end = node.range.end
+        for delimiter in delimiters where delimiter.start == start { start = delimiter.end }
+        for delimiter in delimiters.reversed() where delimiter.end == end { end = delimiter.start }
+        return end > start ? ByteRange(start, end) : node.range
     }
 
     /// The opening line and the closing delimiter's line hide with their line breaks, so they take no room.
