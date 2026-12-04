@@ -302,13 +302,8 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         }
         guard let text else { return }
         text.enumerateAttribute(.anclaTaskBox, in: NSRange(location: 0, length: text.length)) { value, range, _ in
-            guard let box = value as? TaskBoxDecoration, let (rect, baseline) = rects(of: range).first else { return }
-            let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont
-            let side = 0.7 * (font?.pointSize ?? rect.height)
-            // The square sits on the box's characters, centred on their x-height middle.
-            let middle = baseline - (font?.xHeight ?? side) / 2
-            let square = CGRect(x: rect.midX - side / 2, y: middle - side / 2, width: side, height: side)
-                .insetBy(dx: 0.65, dy: 0.65)
+            guard let box = value as? TaskBoxDecoration, let outer = taskSquare(of: range) else { return }
+            let square = outer.insetBy(dx: 0.65, dy: 0.65)
             let path = CGPath(roundedRect: square, cornerWidth: 2, cornerHeight: 2, transform: nil)
             if box.isDone {
                 context.addPath(path)
@@ -323,6 +318,18 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
     }
 
     // MARK: Geometry
+
+    /// The square drawn for the task box on the characters `range` (paragraph offsets), in this fragment's
+    /// coordinates: 0.7 em wide, centred on the characters and on their x-height middle.
+    func taskSquare(of range: NSRange) -> CGRect? {
+        guard let text, NSMaxRange(range) <= text.length, let (rect, baseline) = rects(of: range).first else {
+            return nil
+        }
+        let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont
+        let side = 0.7 * (font?.pointSize ?? rect.height)
+        let middle = baseline - (font?.xHeight ?? side) / 2
+        return CGRect(x: rect.midX - side / 2, y: middle - side / 2, width: side, height: side)
+    }
 
     /// The typographic rectangles, one per line fragment, that the characters of `range` (paragraph offsets) cover,
     /// with the baseline of their line, in this fragment's coordinates.

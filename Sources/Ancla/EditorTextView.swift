@@ -68,13 +68,33 @@ final class EditorTextView: NSTextView {
     override func mouseDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.shift, .command, .option, .control])
         if isEditable, event.clickCount == 1, modifiers.isEmpty, !hasMarkedText() {
-            let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
-            if let box = taskBoxAt?(index) {
+            let point = convert(event.locationInWindow, from: nil)
+            let index = characterIndexForInsertion(at: point)
+            if let box = taskBoxAt?(index), let square = taskSquare(for: box),
+               square.insetBy(dx: -Self.taskHitSlop, dy: -Self.taskHitSlop).contains(point) {
                 toggleTask(box)
                 return
             }
         }
         super.mouseDown(with: event)
+    }
+
+    /// How far outside the drawn square a click still toggles the box, in points.
+    static let taskHitSlop: CGFloat = 2
+
+    /// The square drawn for the task box on the characters `box`, in this view's coordinates.
+    func taskSquare(for box: NSRange) -> NSRect? {
+        guard let layout = textLayoutManager,
+              let content = layout.textContentManager as? NSTextContentStorage,
+              let location = content.location(content.documentRange.location, offsetBy: box.location),
+              let fragment = layout.textLayoutFragment(for: location) as? BlockLayoutFragment,
+              let start = fragment.textElement?.elementRange?.location
+        else { return nil }
+        let offset = content.offset(from: content.documentRange.location, to: start)
+        guard let square = fragment.taskSquare(of: NSRange(location: box.location - offset, length: box.length))
+        else { return nil }
+        let origin = fragment.layoutFragmentFrame.origin
+        return square.offsetBy(dx: origin.x + textContainerOrigin.x, dy: origin.y + textContainerOrigin.y)
     }
 
     /// A toggle is its own undo step, never merged with the typing around it. Skipped while marked text is open.
