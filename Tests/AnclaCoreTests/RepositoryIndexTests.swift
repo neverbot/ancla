@@ -197,4 +197,40 @@ import Testing
         let expected: [LinkProblem?] = [nil, nil, nil, nil, .missingAnchor]
         #expect(problems == expected)
     }
+
+    @Test func checksALinkOfUnsavedText() {
+        let index = index()
+        let good = MarkdownDocument("[s](guides/setup.md#install)\n").links[0]
+        let bad = MarkdownDocument("[s](guides/setup.md#nope)\n").links[0]
+        let goodCheck = index.check(good, from: "readme.md")
+        let badCheck = index.check(bad, from: "readme.md")
+        #expect(goodCheck.problem == nil)
+        #expect(goodCheck.resolution == .note(path: "guides/setup.md", fragment: "install"))
+        #expect(badCheck.problem == .missingAnchor)
+    }
+
+    @Test func backlinksCarryTheirLine() {
+        let backlinks = index().backlinks(to: "guides/setup.md")
+        let contexts = backlinks.map(\.context)
+        let line = "See [setup](guides/setup.md#install), [gone](gone.md) and [[Setup#Nope]]."
+        #expect(contexts == ["Back [home](../readme.md) or [here](#install).", line, line])
+    }
+
+    @Test func contextLinesEndAtAnyLineBreakAndAreTrimmed() {
+        let snapshot = RepositorySnapshot(files: ["a.md", "b.md"], directories: [])
+        let text = "first\r\n  \t[x](b.md) one\t\r[y](b.md)\r\n> [z](b.md)"
+        let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "a.md" ? text : "").utf8) }
+        let contexts = index.links.map(\.context)
+        #expect(contexts == ["[x](b.md) one", "[y](b.md)", "> [z](b.md)"])
+    }
+
+    @Test func longContextLinesAreCut() {
+        let line = String(repeating: "word ", count: 100) + "[x](b.md)"
+        let snapshot = RepositorySnapshot(files: ["a.md", "b.md"], directories: [])
+        let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "a.md" ? line : "").utf8) }
+        let context = index.links[0].context
+        let length = context.count
+        #expect(length == 161)
+        #expect(context.hasSuffix("…"))
+    }
 }

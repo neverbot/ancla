@@ -85,7 +85,11 @@ public struct MarkdownDocument: Sendable {
     public var math: [MathSpan] { summary.math }
 
     public init(text: SourceText, parser: MarkdownParser) {
-        let tree = parser.parse(text)
+        self.init(text: text, tree: parser.parse(text))
+    }
+
+    /// The document of `text`, read from `tree`, which must have been parsed from `text`.
+    public init(text: SourceText, tree: SyntaxTree) {
         var builder = DocumentBuilder(text: text)
         builder.visit(tree.root)
         self.text = text

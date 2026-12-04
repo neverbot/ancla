@@ -141,4 +141,14 @@ import Testing
         let document = MarkdownDocument("[a b][]\r\n\r\n[a\r\nb]: ab.md\r\n")
         #expect(document.links.map(\.destination) == ["ab.md"])
     }
+
+    @Test func documentFromAnExistingTree() {
+        let text = SourceText("# Title\n\n[a](b.md)\n")
+        let tree = MarkdownParser().parse(text)
+        let document = MarkdownDocument(text: text, tree: tree)
+        let titles = document.headings.map(\.title)
+        let destinations = document.links.map(\.destination)
+        #expect(titles == ["Title"])
+        #expect(destinations == ["b.md"])
+    }
 }

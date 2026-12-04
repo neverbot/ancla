@@ -19,6 +19,20 @@ public struct RepositoryIndex: Sendable {
         public let line: Int
         public let resolution: LinkResolution
         public let problem: LinkProblem?
+        /// The source line where the link starts, without its line break, trimmed of surrounding whitespace and cut
+        /// to `contextLength` characters plus "…" when longer.
+        public let context: String
+    }
+
+    /// What `check(_:from:)` finds for a link.
+    public struct LinkCheck: Sendable, Equatable {
+        public let resolution: LinkResolution
+        public let problem: LinkProblem?
+
+        public init(resolution: LinkResolution, problem: LinkProblem?) {
+            self.resolution = resolution
+            self.problem = problem
+        }
     }
 
     public enum UnreadableReason: String, Sendable, Codable {
@@ -44,6 +58,9 @@ public struct RepositoryIndex: Sendable {
     /// Markdown files larger than this many bytes are not read: 8 MiB.
     public static let defaultMaxFileSize = 8 << 20
 
+    /// Context lines longer than this many characters are cut.
+    public static let contextLength = 160
+
     public let snapshot: RepositorySnapshot
     /// Markdown files read and parsed, by path.
     public let notes: [String: Note]
@@ -51,11 +68,17 @@ public struct RepositoryIndex: Sendable {
     public let unreadable: [UnreadableFile]
     /// Every link, by source path, then in document order.
     public let links: [ResolvedLink]
+    /// Resolves links against `snapshot`.
+    public let resolver: LinkResolver
     /// Note path → positions in `links` of the links that open it.
     private let linksByTarget: [String: [Int]]
 
-    private init(snapshot: RepositorySnapshot, notes: [String: Note], unreadable: [UnreadableFile], links: [ResolvedLink]) {
+    private init(
+        snapshot: RepositorySnapshot, notes: [String: Note], unreadable: [UnreadableFile], links: [ResolvedLink],
+        resolver: LinkResolver
+    ) {
         self.snapshot = snapshot
+        self.resolver = resolver
         self.notes = notes
         self.unreadable = unreadable
         self.links = links
@@ -87,7 +110,9 @@ public struct RepositoryIndex: Sendable {
     ) -> RepositoryIndex {
         let parser = MarkdownParser()
         let clock = ContinuousClock()
+        let resolver = LinkResolver(snapshot: snapshot)
         var notes: [String: Note] = [:]
+        var contexts: [String: [String]] = [:]
         var unreadable: [UnreadableFile] = []
         for path in snapshot.files where LinkResolver.isMarkdown(path) {
             let data: Data
@@ -111,20 +136,51 @@ public struct RepositoryIndex: Sendable {
             let start = clock.now
             let document = MarkdownDocument(text: SourceText(string), parser: parser)
             notes[path] = Note(path: path, summary: document.summary, parseTime: clock.now - start)
+            contexts[path] = contextLines(of: document)
         }
-        let resolver = LinkResolver(snapshot: snapshot)
         var links: [ResolvedLink] = []
         for path in notes.keys.sorted() {
             guard let summary = notes[path]?.summary else { continue }
-            for link in summary.links {
+            let noteContexts = contexts[path] ?? []
+            for (position, link) in summary.links.enumerated() {
                 let resolution = resolver.resolve(link, from: path)
                 links.append(ResolvedLink(
                     source: path, link: link, line: summary.line(ofByte: link.range.start),
-                    resolution: resolution, problem: problem(resolution, link: link, notes: notes)))
+                    resolution: resolution, problem: problem(resolution, link: link, notes: notes),
+                    context: noteContexts[position]))
             }
         }
         unreadable.sort { $0.path < $1.path }
-        return RepositoryIndex(snapshot: snapshot, notes: notes, unreadable: unreadable, links: links)
+        return RepositoryIndex(snapshot: snapshot, notes: notes, unreadable: unreadable, links: links, resolver: resolver)
+    }
+
+    /// Resolves a link of a note's current text, which may differ from the indexed one, against the indexed notes.
+    public func check(_ link: Link, from notePath: String) -> LinkCheck {
+        let resolution = resolver.resolve(link, from: notePath)
+        return LinkCheck(resolution: resolution, problem: Self.problem(resolution, link: link, notes: notes))
+    }
+
+    /// The context line of each link of `document`, in the order of its links. Each line is read once, however many
+    /// links start on it.
+    static func contextLines(of document: MarkdownDocument) -> [String] {
+        let bytes = document.text.bytes
+        var byLine: [Int: String] = [:]
+        return document.links.map { link in
+            let line = document.text.line(ofByte: link.range.start)
+            if let context = byLine[line] { return context }
+            var start = link.range.start
+            while start > 0, !isLineBreak(bytes[start - 1]) { start -= 1 }
+            var end = link.range.start
+            while end < bytes.count, !isLineBreak(bytes[end]) { end += 1 }
+            let trimmed = String(decoding: bytes[start..<end], as: UTF8.self).trimmingCharacters(in: .whitespaces)
+            let context = trimmed.count > contextLength ? trimmed.prefix(contextLength) + "…" : trimmed
+            byLine[line] = context
+            return context
+        }
+    }
+
+    private static func isLineBreak(_ byte: UInt8) -> Bool {
+        byte == UInt8(ascii: "\n") || byte == UInt8(ascii: "\r")
     }
 
     /// Reads a regular file without following a symbolic link in its last component, so a file replaced by a link
