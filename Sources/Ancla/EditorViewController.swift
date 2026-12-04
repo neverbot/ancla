@@ -425,6 +425,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         if let anchor = columnAnchor {
             columnAnchor = nil
             scrollLine(at: min(anchor, (textView.string as NSString).length), below: 0)
+        } else {
+            relayOutViewport()
         }
     }
 
