@@ -162,6 +162,32 @@ import Testing
         #expect(actual == expected)
     }
 
+    @Test func endOfTextOnACheckpointMapsToUTF16() {
+        let string = String(repeating: "aé😀漢", count: 64)
+        let text = SourceText(string)
+        let byteCount = text.bytes.count
+        #expect(byteCount % 64 == 0)
+        let end = text.utf16Range(ByteRange(byteCount, byteCount))
+        let whole = text.utf16Range(ByteRange(0, byteCount))
+        let length = (string as NSString).length
+        #expect(end == NSRange(location: length, length: 0))
+        #expect(whole == NSRange(location: 0, length: length))
+    }
+
+    @Test func scalarAcrossTheFirstCheckpointMapsToUTF16() {
+        let string = String(repeating: "x", count: 62) + "😀" + "y"
+        let text = SourceText(string)
+        let expected = Self.expectedUTF16Offsets(string)
+        let actual = (0...text.bytes.count).map { text.utf16Range(ByteRange($0, $0)).location }
+        #expect(actual == expected)
+    }
+
+    @Test func rangeStartingBeforeTheTextTraps() async {
+        await #expect(processExitsWith: .failure) {
+            _ = SourceText("abc").utf16Range(ByteRange(-1, 0))
+        }
+    }
+
     @Test func stringIsTheTextAsWritten() {
         let string = "a\r\nb😀\n"
         let text = SourceText(string)

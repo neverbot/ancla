@@ -107,6 +107,7 @@ public struct SourceText: Sendable {
     /// The UTF-16 range matching `range`. The range must lie within `bytes` and start and end on scalar boundaries;
     /// an offset inside a multi-byte scalar maps to the scalar's start.
     public func utf16Range(_ range: ByteRange) -> NSRange {
+        precondition(range.start >= 0, "the range starts before the text")
         precondition(range.end <= bytes.count, "the range extends past the end of the text")
         let start = utf16Offset(ofByte: range.start)
         return NSRange(location: start, length: utf16Offset(ofByte: range.end) - start)
