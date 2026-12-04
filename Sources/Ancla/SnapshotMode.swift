@@ -333,6 +333,39 @@ enum SnapshotMode {
             let onDisk = (try? files.read("readme.md")).map { String(decoding: $0, as: UTF8.self) }
             print("snapshot: kept my text and saved: file holds it \(onDisk == mine), notice \(controller.session.diskNotice?.text ?? "none")")
         },
+        Step(name: "notice-save-refused", window: { readmeWindow?.window }) {
+            guard let controller = readmeWindow, let files = workspace?.files else { return }
+            let end = NSRange(location: (controller.editor.textView.string as NSString).length, length: 0)
+            controller.editor.textView.insertText(" Unsaved.", replacementRange: end)
+            do { try files.write(Data("Written just before the save.\n".utf8), to: "readme.md") } catch {
+                print("snapshot: \(error)")
+            }
+            // Saved before the file event arrives.
+            let saved = controller.save()
+            let onDisk = (try? files.read("readme.md")).map { String(decoding: $0, as: UTF8.self) }
+            print("snapshot: save over another write: saved \(saved), file kept theirs \(onDisk == "Written just before the save.\n"), notice \(controller.session.diskNotice?.text ?? "none")")
+            try? await Task.sleep(for: .milliseconds(1000))
+        },
+        Step(name: "notice-unreadable-change", window: { readmeWindow?.window }) {
+            guard let controller = readmeWindow, let files = workspace?.files else { return }
+            controller.editor.noticeBar.press(String(localized: "Keep My Text"))
+            controller.save()
+            let end = NSRange(location: (controller.editor.textView.string as NSString).length, length: 0)
+            controller.editor.textView.insertText(" Edited again.", replacementRange: end)
+            let large = Data(repeating: UInt8(ascii: "x"), count: RepositoryFiles.defaultMaxSize + 1)
+            do { try files.write(large, to: "readme.md") } catch { print("snapshot: \(error)") }
+            await waitUntil { controller.session.diskNotice != nil }
+            print("snapshot: too large while edited: notice \(controller.session.diskNotice?.text ?? "none") with \(controller.editor.noticeBar.actionTitles), edited \(controller.session.isEdited)")
+        },
+        Step(name: "unreadable-change-kept", snaps: false) {
+            guard let controller = readmeWindow, let files = workspace?.files else { return }
+            let mine = controller.editor.textView.string
+            controller.editor.noticeBar.press(String(localized: "Keep My Text"))
+            let saved = controller.save()
+            let onDisk = (try? files.read("readme.md")).map { String(decoding: $0, as: UTF8.self) }
+            print("snapshot: kept text over a large file: saved \(saved), file holds it \(onDisk == mine)")
+            try? await Task.sleep(for: .milliseconds(1200))
+        },
         Step(name: "notice-removed", window: { readmeWindow?.window }) {
             guard let controller = readmeWindow, let root = workspace?.root else { return }
             do { try FileManager.default.removeItem(at: root.appendingPathComponent("readme.md")) } catch {
@@ -361,6 +394,9 @@ enum SnapshotMode {
             await waitUntil { controller.session.diskNotice != nil }
             let editable = controller.editor.textView.isEditable
             print("snapshot: folder moved: notice \(controller.session.diskNotice?.text ?? "none"), editable \(editable)")
+            controller.open("blocks.md", scrollingTo: nil, newWindow: false)
+            controller.goBack()
+            print("snapshot: folder moved: still shows \(controller.session.path), can leave \(controller.canLeaveNote)")
         },
         Step(name: "folder-back", snaps: false) {
             guard let controller = readmeWindow, let root = workspace?.root else { return }
@@ -369,6 +405,13 @@ enum SnapshotMode {
             await waitUntil { controller.session.diskNotice == nil }
             let editable = controller.editor.textView.isEditable
             print("snapshot: folder back: notice \(controller.session.diskNotice?.text ?? "none"), editable \(editable)")
+        },
+        Step(name: "renamed-letter-case", window: { workspace?.windows["Readme.md"]?.window }) {
+            guard let controller = readmeWindow, let root = workspace?.root else { return }
+            let from = root.appendingPathComponent("readme.md"), to = root.appendingPathComponent("Readme.md")
+            do { try FileManager.default.moveItem(at: from, to: to) } catch { print("snapshot: \(error)") }
+            await waitUntil { controller.session.path == "Readme.md" }
+            print("snapshot: renamed by case: window shows \(controller.session.path), title \(controller.window?.title ?? "")")
         },
         Step(name: "other-encoding", window: { legacyWindow?.window }) {
             guard let workspace else { return }

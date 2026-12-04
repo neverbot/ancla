@@ -91,14 +91,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item.state = keyNoteWindow?.panels.model.rightVisible == true ? .on : .off
             return keyNoteWindow != nil
         case #selector(quickOpen(_:)):
-            return keyNoteWindow != nil
+            return keyNoteWindow?.canLeaveNote ?? false
         case #selector(showSettings(_:)),
             #selector(actualSize(_:)), #selector(makeTextBigger(_:)), #selector(makeTextSmaller(_:)):
             return false
         case #selector(goBack(_:)):
-            return keyNoteWindow?.session.history.canGoBack ?? false
+            return keyNoteWindow.map { $0.canLeaveNote && $0.session.history.canGoBack } ?? false
         case #selector(goForward(_:)):
-            return keyNoteWindow?.session.history.canGoForward ?? false
+            return keyNoteWindow.map { $0.canLeaveNote && $0.session.history.canGoForward } ?? false
         default:
             return true
         }

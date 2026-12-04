@@ -16,6 +16,8 @@ final class FolderWatcher {
         var mustScanAll = false
         /// The root itself was moved, renamed or removed (or appeared again).
         var rootChanged = false
+        /// A note (`.md`, `.markdown`) or a folder is among the changed paths.
+        var touchesNotesOrFolders = false
     }
 
     private static let log = Logger(subsystem: "com.neverbot.ancla", category: "watch")
@@ -103,6 +105,12 @@ final class FolderWatcher {
                   !relative.split(separator: "/").contains(where: { $0.hasPrefix(".") })
             else { continue }
             batch.paths.insert(relative)
+            let fileExtension = (relative as NSString).pathExtension.lowercased()
+            if flag & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir) != 0
+                || fileExtension == "md" || fileExtension == "markdown"
+            {
+                batch.touchesNotesOrFolders = true
+            }
         }
         return batch
     }

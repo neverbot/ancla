@@ -123,15 +123,21 @@ final class Workspace {
         var unmatched = batch.paths
         for controller in Array(windows.values) {
             let path = controller.session.path
-            let affected = batch.paths.filter { $0 == path || path.hasPrefix($0 + "/") }
+            // Compared without letter case, so a rename that changes only case reaches the note.
+            let folded = path.lowercased()
+            let affected = batch.paths.filter {
+                let changed = $0.lowercased()
+                return changed == folded || folded.hasPrefix(changed + "/")
+            }
             guard checkAll || !affected.isEmpty else { continue }
             unmatched.subtract(affected)
             let unchanged = controller.fileChangedOnDisk()
             if !unchanged || affected.contains(where: { $0 != path }) { onlyOwnSaves = false }
         }
         if !unmatched.isEmpty { onlyOwnSaves = false }
-        // A save already asked for a rebuild; its own event needs none.
-        if !onlyOwnSaves { rebuildIndex() }
+        // A save already asked for a rebuild; its own event needs none. Other files change only what links to them
+        // resolve to, which the next rebuild picks up.
+        if !onlyOwnSaves, checkAll || batch.touchesNotesOrFolders { rebuildIndex() }
     }
 
     func presentOpenPanel() {
@@ -190,6 +196,13 @@ final class Workspace {
             switch result {
             case .success(let built):
                 index = built
+                for controller in Array(windows.values) where controller.session.files.root == files?.root {
+                    if case .caseMismatch(let actual, let entry) = built.snapshot.lookup(controller.session.path),
+                       !entry.isDirectory, windows[actual] == nil
+                    {
+                        controller.noteRenamed(to: actual)
+                    }
+                }
                 for controller in windows.values where controller.session.files.root == files?.root {
                     controller.indexDidChange(built)
                 }
@@ -223,6 +236,10 @@ final class Workspace {
     /// launch. Scrolls to `target` when given.
     func openNote(path: String, scrollingTo target: EditorViewController.ScrollTarget? = nil) {
         guard let files else { return }
+        guard !isFolderUnavailable else {
+            NSSound.beep()
+            return
+        }
         preferences.lastNotePath = path
         noteWasOpened(path)
         if let open = windows[path] {

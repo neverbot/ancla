@@ -1,7 +1,9 @@
 import AppKit
 
 /// A quiet bar under the title bar: one sentence about the note (changed on disk, removed, in another encoding)
-/// and, when there is something to choose, a few buttons. Drawn on the theme's Code colour with a rule below.
+/// and, when there is something to choose, a few buttons. Drawn on the theme's Code colour with a rule below. The
+/// bar reaches up behind the transparent title bar, so the text scrolling under it is covered; its sentence and
+/// buttons sit in the bottom `height` points, and clicks above them pass through.
 @MainActor
 final class NoticeBar: NSView {
     struct Action {
@@ -32,13 +34,19 @@ final class NoticeBar: NSView {
         buttons.setHuggingPriority(.required, for: .horizontal)
         buttons.translatesAutoresizingMaskIntoConstraints = false
         addSubview(buttons)
+        let content = NSLayoutGuide()
+        addLayoutGuide(content)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: Self.height),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor),
+            content.heightAnchor.constraint(equalToConstant: Self.height),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: Self.height),
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.horizontalPadding),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.centerYAnchor.constraint(equalTo: content.centerYAnchor),
             buttons.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 12),
             buttons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.horizontalPadding),
-            buttons.centerYAnchor.constraint(equalTo: centerYAnchor),
+            buttons.centerYAnchor.constraint(equalTo: content.centerYAnchor),
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -48,6 +56,14 @@ final class NoticeBar: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var mouseDownCanMoveWindow: Bool { false }
+
+    /// Only the bottom `height` points take clicks; the part behind the title bar lets them through.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let superview else { return nil }
+        let local = convert(point, from: superview)
+        guard local.y >= 0, local.y <= Self.height else { return nil }
+        return super.hitTest(point)
+    }
 
     /// Shows `message` with a button per action, in the order given; `detail`, when given, is the message's tooltip.
     func show(_ message: String, detail: String? = nil, actions: [Action]) {
