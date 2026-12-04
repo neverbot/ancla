@@ -1,0 +1,284 @@
+import AnclaCore
+import Foundation
+import Testing
+@testable import AnclaEditor
+
+@Suite struct StylePlannerTests {
+    func plan(_ markdown: String, hidesHeadingMarkers: Bool = true) -> (StylePlan, NSString) {
+        let text = SourceText(markdown)
+        let tree = MarkdownParser().parse(text)
+        let document = MarkdownDocument(text: text, tree: tree)
+        let plan = StylePlanner(hidesHeadingMarkers: hidesHeadingMarkers).plan(document, tree: tree)
+        return (plan, markdown as NSString)
+    }
+
+    func strings(_ ranges: [UTF16Range], in text: NSString) -> [String] {
+        ranges.map { text.substring(with: $0.nsRange) }
+    }
+
+    @Test func headingMarkersHideOrDim() {
+        let (hiding, text) = plan("# Title\n")
+        let (dimming, _) = plan("# Title\n", hidesHeadingMarkers: false)
+        let hidden = strings(hiding.markers.map(\.range), in: text)
+        let hiddenVisibility = hiding.markers.map(\.offCaret)
+        let dimmedVisibility = dimming.markers.map(\.offCaret)
+        #expect(hidden == ["# "])
+        #expect(hiddenVisibility == [.hidden])
+        #expect(dimmedVisibility == [.dimmed])
+        let roles = hiding.runs.map(\.role)
+        #expect(roles.contains(.heading(level: 1)))
+        let slugs = hiding.headings.map(\.slug)
+        #expect(slugs == ["title"])
+    }
+
+    @Test func closingHashesAreMarkers() {
+        let (plan, text) = plan("## Title ##\n")
+        let markers = strings(plan.markers.map(\.range), in: text)
+        #expect(markers == ["## ", " ##"])
+    }
+
+    @Test func hashesThatAreTextStay() {
+        let (plan, text) = plan("# C# \\##\n")
+        let markers = strings(plan.markers.filter { $0.kind == .heading }.map(\.range), in: text)
+        #expect(markers == ["# "])
+    }
+
+    @Test func setextUnderlineDims() {
+        let (plan, text) = plan("Title\n-----\nnext\n")
+        let markers = plan.markers.filter { $0.kind == .heading }
+        let lines = strings(markers.map(\.range), in: text)
+        let visibility = markers.map(\.offCaret)
+        #expect(lines == ["-----\n"])
+        #expect(visibility == [.dimmed])
+        let roles = plan.runs.map(\.role)
+        #expect(roles.contains(.heading(level: 2)))
+    }
+
+    @Test func emphasisDelimitersDim() {
+        let (plan, text) = plan("a *b* **c** ~~d~~ `e`\n")
+        let markers = strings(plan.markers.map(\.range), in: text)
+        let visibility = Set(plan.markers.map(\.offCaret))
+        #expect(markers == ["*", "*", "**", "**", "~~", "~~", "`", "`"])
+        #expect(visibility == [.dimmed])
+        let styled = plan.runs.filter { [.emphasis, .strong, .strikethrough, .codeSpan].contains($0.role) }
+        let texts = strings(styled.map(\.range), in: text)
+        #expect(texts == ["*b*", "**c**", "~~d~~", "`e`"])
+    }
+
+    @Test func inlineLinkKeepsOnlyItsText() {
+        let (plan, text) = plan("see [the text](a.md \"t\") end\n")
+        let visible = strings(plan.links.map(\.textRange), in: text)
+        let markers = strings(plan.markers.map(\.range), in: text)
+        let kinds = plan.markers.map(\.kind)
+        #expect(visible == ["the text"])
+        #expect(markers == ["[", "](a.md \"t\")"])
+        #expect(kinds == [.link, .link])
+    }
+
+    @Test func undefinedReferenceIsPlainText() {
+        let (plan, _) = plan("[x] and [y][z]\n")
+        #expect(plan.links.isEmpty)
+        #expect(plan.markers.isEmpty)
+    }
+
+    @Test func referenceLinkHidesItsLabel() {
+        let (plan, text) = plan("[x][r]\n\n[r]: b.md\n")
+        let visible = strings(plan.links.map(\.textRange), in: text)
+        let markers = strings(plan.markers.map(\.range), in: text)
+        #expect(visible == ["x"])
+        #expect(markers == ["[", "][r]"])
+    }
+
+    @Test func collapsedAndShortcutReferences() {
+        let (plan, text) = plan("[c][] [c]\n\n[c]: d.md\n")
+        let visible = strings(plan.links.map(\.textRange), in: text)
+        let markers = strings(plan.markers.map(\.range), in: text)
+        #expect(visible == ["c", "c"])
+        #expect(markers == ["[", "][]", "[", "]"])
+    }
+
+    @Test func autolinkAndWikiLink() {
+        let (plan, text) = plan("<https://example.org> [[Note|alias]] [[Other]]\n")
+        let visible = strings(plan.links.map(\.textRange), in: text)
+        let markers = strings(plan.markers.map(\.range), in: text)
+        #expect(visible == ["https://example.org", "alias", "Other"])
+        #expect(markers == ["<", ">", "[[Note|", "]]", "[[", "]]"])
+    }
+
+    @Test func linkRunsPointAtTheirLinks() {
+        let (plan, text) = plan("[[Wiki]] then [b](b.md)\n")
+        let pairs = plan.runs.compactMap { run -> String? in
+            guard case .link(let index) = run.role else { return nil }
+            let runText = text.substring(with: run.range.nsRange)
+            let linkText = text.substring(with: plan.links[index].textRange.nsRange)
+            return runText == linkText ? runText : nil
+        }
+        #expect(pairs == ["Wiki", "b"])
+    }
+
+    @Test func imageHidesItsSource() {
+        let (plan, text) = plan("![a cat](img/cat.png)\n\ntext ![x](y.png) more\n")
+        let alts = strings(plan.images.map(\.altRange), in: text)
+        let alone = plan.images.map(\.isAlone)
+        #expect(alts == ["a cat", "x"])
+        #expect(alone == [true, false])
+        let markers = strings(plan.markers.filter { $0.kind == .image }.map(\.range), in: text)
+        #expect(markers == ["![", "](img/cat.png)", "![", "](y.png)"])
+        let wholes = plan.runs.compactMap { run -> String? in
+            if case .image = run.role { return text.substring(with: run.range.nsRange) } else { return nil }
+        }
+        #expect(wholes == ["![a cat](img/cat.png)", "![x](y.png)"])
+    }
+
+    @Test func fenceLinesHideWithTheirLineBreak() {
+        let (plan, text) = plan("```swift\nlet a = 1\n```\nafter\n")
+        let fences = plan.markers.filter { $0.kind == .fence }
+        let lines = strings(fences.map(\.range), in: text)
+        let owners = strings(fences.map(\.owner), in: text)
+        #expect(lines == ["```swift\n", "```\n"])
+        #expect(owners.allSatisfy { $0.hasPrefix("```swift\nlet a = 1\n```") })
+        let roles = plan.runs.map(\.role)
+        #expect(roles.contains(.codeBlock(language: "swift")))
+    }
+
+    @Test func fenceInsideAQuoteLeavesTheQuoteMarker() {
+        let (plan, text) = plan("> ```\n> x\n> ```\n")
+        let fences = strings(plan.markers.filter { $0.kind == .fence }.map(\.range), in: text)
+        let quotes = plan.markers.filter { $0.kind == .quote }.count
+        #expect(fences == ["```\n", "```\n"])
+        #expect(quotes == 3)
+    }
+
+    @Test func fenceInsideAListHidesItsIndentation() {
+        let (plan, text) = plan("- a\n  ```\n  x\n  ```\n")
+        let fences = strings(plan.markers.filter { $0.kind == .fence }.map(\.range), in: text)
+        #expect(fences == ["  ```\n", "  ```\n"])
+    }
+
+    @Test func hiddenLinesKeepCRLFTogether() {
+        let (plan, text) = plan("```\r\nx\r\n```\r\n\r\n| a |\r\n|---|\r\n| 1 |\r\n")
+        let hidden = strings(plan.markers.filter { $0.offCaret == .hidden }.map(\.range), in: text)
+        #expect(hidden == ["```\r\n", "```\r\n", "|---|\r\n"])
+    }
+
+    @Test func indentedCodeIsACodeBlock() {
+        let (plan, _) = plan("    let a = 1\n")
+        let roles = plan.runs.map(\.role)
+        #expect(roles == [.codeBlock(language: nil)])
+        #expect(plan.markers.isEmpty)
+    }
+
+    @Test func quoteMarkersHide() {
+        let (plan, text) = plan("> a\n> b\n")
+        let quotes = plan.markers.filter { $0.kind == .quote }
+        let marks = strings(quotes.map(\.range), in: text).map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(marks == [">", ">"])
+        let visibility = Set(quotes.map(\.offCaret))
+        #expect(visibility == [.hidden])
+    }
+
+    @Test func lazyQuoteLinesHaveNoMarker() {
+        let (plan, text) = plan("> a\nb\n> c\n")
+        let quotes = plan.markers.filter { $0.kind == .quote }
+        let locations = quotes.map(\.range.location)
+        let marks = strings(quotes.map(\.range), in: text)
+        #expect(locations == [0, 6])
+        #expect(marks == ["> ", "> "])
+    }
+
+    @Test func nestedQuotesMarkEachLevelOnce() {
+        let (plan, text) = plan("> > a\n> > b\n")
+        let marks = strings(plan.markers.filter { $0.kind == .quote }.map(\.range), in: text)
+        #expect(marks == ["> ", "> ", "> ", "> "])
+        let starts = plan.markers.filter { $0.kind == .quote }.map(\.range.location)
+        #expect(starts == [0, 2, 6, 8])
+    }
+
+    @Test func tasksBecomeBoxes() {
+        let (plan, text) = plan("- [ ] a\n- [x] b\n- c\n")
+        let boxes = plan.runs.compactMap { run -> String? in
+            if case .taskBox = run.role { return text.substring(with: run.range.nsRange) } else { return nil }
+        }
+        #expect(boxes == ["[ ]", "[x]"])
+        let taskMarkers = plan.markers.filter { $0.kind == .task }
+        let visibility = taskMarkers.map(\.offCaret)
+        #expect(visibility == [.hidden, .replaced, .hidden, .replaced])
+        let listMarkers = strings(plan.markers.filter { $0.kind == .list }.map(\.range), in: text)
+        let trimmed = listMarkers.map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(trimmed == ["-"])
+        let done = plan.runs.filter { $0.role == .task(done: true) }
+        let doneText = strings(done.map(\.range), in: text).map { $0.trimmingCharacters(in: .newlines) }
+        #expect(doneText == ["b"])
+    }
+
+    @Test func listItemPrefixesReachTheContent() {
+        let (plan, text) = plan("1. one\n- [ ] two\n")
+        let prefixes = plan.runs.compactMap { run -> String? in
+            if case .listItem(let prefix) = run.role { return text.substring(with: prefix.nsRange) } else { return nil }
+        }
+        #expect(prefixes == ["1. ", "- [ ] "])
+    }
+
+    @Test func tablesKnowCellsPipesAndAlignment() {
+        let (plan, text) = plan("| a | b |\n|---|:-:|\n| 1 | 22 |\n")
+        let table = plan.tables[0]
+        #expect(table.alignments == [.left, .center])
+        let cells = table.cells.map { strings($0, in: text).map { $0.trimmingCharacters(in: .whitespaces) } }
+        #expect(cells == [["a", "b"], ["1", "22"]])
+        let pipeCounts = table.pipes.map(\.count)
+        #expect(pipeCounts == [3, 3])
+        let delimiter = strings(plan.markers.filter { $0.kind == .tableDelimiter }.map(\.range), in: text)
+        #expect(delimiter == ["|---|:-:|\n"])
+        let rows = plan.runs.compactMap { run -> Int? in
+            if case .tableRow(table: 0, let row) = run.role { return row } else { return nil }
+        }
+        #expect(rows == [0, 1])
+    }
+
+    @Test func escapedPipesAreNotSeparators() {
+        let (plan, _) = plan("| a | b |\n|---|--:|\n| \\| | c |\n")
+        let table = plan.tables[0]
+        let pipeCounts = table.pipes.map(\.count)
+        #expect(pipeCounts == [3, 3])
+        #expect(table.alignments == [.left, .right])
+    }
+
+    @Test func thematicBreakIsReplaced() {
+        let (plan, text) = plan("a\n\n---\n")
+        let breaks = plan.markers.filter { $0.kind == .thematicBreak }
+        let lines = strings(breaks.map(\.range), in: text)
+        #expect(lines.first?.hasPrefix("---") == true)
+        #expect(breaks.first?.offCaret == .replaced)
+    }
+
+    @Test func escapesDimTheirBackslash() {
+        let (plan, text) = plan("a \\* b $x$\n")
+        let escapes = strings(plan.markers.filter { $0.kind == .escape }.map(\.range), in: text)
+        #expect(escapes == ["\\"])
+        let math = plan.runs.filter { $0.role == .math }
+        let mathText = strings(math.map(\.range), in: text)
+        #expect(mathText == ["$x$"])
+    }
+
+    @Test func rangesAreUTF16() {
+        let (plan, _) = plan("é😀 *b*\n")
+        let locations = plan.markers.map(\.range.location)
+        #expect(locations == [4, 6])   // é is 1 UTF-16 unit, 😀 is 2, then a space
+    }
+
+    @Test func frontMatterIsMono() {
+        let (plan, text) = plan("---\ntitle: x\n---\n# A\n")
+        let front = plan.runs.filter { $0.role == .frontMatter }
+        let body = strings(front.map(\.range), in: text)
+        #expect(body.first?.hasPrefix("---\ntitle: x\n---") == true)
+        let delimiters = strings(plan.markers.filter { $0.kind == .frontMatter }.map(\.range), in: text)
+        #expect(delimiters == ["---", "---"])
+    }
+
+    @Test func deepNestingDoesNotOverflow() {
+        let markdown = String(repeating: "> ", count: 300) + "a\n"
+        let (plan, _) = plan(markdown)
+        let quotes = plan.markers.filter { $0.kind == .quote }.count
+        #expect(quotes > 0)
+    }
+}
