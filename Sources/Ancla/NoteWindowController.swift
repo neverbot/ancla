@@ -40,7 +40,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
 
         session.onEditedChange = { [weak self] edited in self?.editedDidChange(edited) }
 
-        navigation.tint = editor.applier.theme.muted
+        editor.onThemeChange = { [weak self] theme in self?.navigation.tint = theme.muted }
         navigation.onBack = { [weak self] in self?.goBack() }
         navigation.onForward = { [weak self] in self?.goForward() }
         window.addTitlebarAccessoryViewController(navigation)
@@ -117,7 +117,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         let current = editor.currentLocation()
-        guard saveIfEdited() else { return }
+        guard commitAndSave() else { return }
         session.history.leave(current)
         show(path, scrollingTo: target ?? .location(NoteLocation(path: path, selection: 0, scrollOffset: 0)))
     }
@@ -147,9 +147,16 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             other.showWindow(nil)
             return false
         }
-        guard saveIfEdited() else { return false }
+        guard commitAndSave() else { return false }
         show(location.path, scrollingTo: .location(location))
         return true
+    }
+
+    /// Commits text still being composed (a dead key, an input method) and saves when edited, before another note
+    /// replaces this one.
+    private func commitAndSave() -> Bool {
+        if editor.textView.hasMarkedText() { editor.textView.unmarkText() }
+        return saveIfEdited()
     }
 
     /// Replaces the note shown in this window with the one at `path`.

@@ -3,23 +3,6 @@ import AppKit
 
 /// The note's text view. Line breaks typed, pasted, dropped or received from a service use the note's line ending;
 /// every edit marks the session edited.
-/// A link under the pointer and what a click on it does.
-struct LinkHit {
-    /// Index into the rendering's `plan.links`.
-    let index: Int
-    /// The visible text of the link.
-    let textRange: NSRange
-    /// Nil while the folder has no index and the link is local: the click places the caret.
-    let action: LinkAction?
-    /// The link's markup shows, because the selection touches its line.
-    let isRevealed: Bool
-
-    /// True when a click (⌘-click when `command`) acts on the link rather than placing the caret.
-    func follows(command: Bool) -> Bool {
-        action != nil && (command || !isRevealed)
-    }
-}
-
 @MainActor
 final class EditorTextView: NSTextView {
     weak var session: NoteSession?
@@ -200,5 +183,22 @@ final class EditorTextView: NSTextView {
     override func didChangeText() {
         super.didChangeText()
         session?.isEdited = true
+    }
+}
+
+/// A link under the pointer and what a click on it does.
+struct LinkHit {
+    /// Index into the rendering's `plan.links`.
+    let index: Int
+    /// The visible text of the link.
+    let textRange: NSRange
+    /// Nil while the folder has no index and the link is local: the click places the caret.
+    let action: LinkAction?
+    /// The link's markup shows, because the selection touches its line.
+    let isRevealed: Bool
+
+    /// True when a click (⌘-click when `command`) acts on the link rather than placing the caret.
+    func follows(command: Bool) -> Bool {
+        action != nil && (command || !isRevealed)
     }
 }

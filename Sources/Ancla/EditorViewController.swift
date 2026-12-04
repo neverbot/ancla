@@ -248,6 +248,12 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.typingAttributes = theme.base
         noticeLabel.textColor = theme.muted
         indicator.color = theme.muted
+        onThemeChange?(theme)
+    }
+
+    /// Called when the page shows a theme, at first and after each change.
+    var onThemeChange: ((ThemeAttributes) -> Void)? {
+        didSet { onThemeChange?(applier.theme) }
     }
 
     override func viewDidLayout() {
@@ -438,12 +444,16 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         case .openNote(let path, let fragment):
             onOpenNote?(path, fragment, newWindow)
         case .openFile(let path):
-            // Only a regular file reached without following a symbolic link opens.
-            guard (try? session.files.modificationDate(path)) != nil else {
+            // Only a regular file reached without following a symbolic link is opened or shown.
+            guard let opening = fileOpening(path) else {
                 NSSound.beep()
                 return
             }
-            NSWorkspace.shared.open(session.files.root.appending(path: path))
+            let url = session.files.root.appending(path: path)
+            switch opening {
+            case .openInDefaultApp: NSWorkspace.shared.open(url)
+            case .revealInFinder: NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
         case .revealFolder:
             NSSound.beep()
         case .openURL(let url):
@@ -452,6 +462,12 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             NSSound.beep()
             showHoverLabel(for: hit)
         }
+    }
+
+    /// What a click does with the file at `path`; nil when it is not a regular file inside the folder.
+    private func fileOpening(_ path: String) -> FileOpening? {
+        guard let executable = try? session.files.isExecutable(path) else { return nil }
+        return FileOpening.decide(fileName: (path as NSString).lastPathComponent, isExecutable: executable)
     }
 
     // MARK: - Hover
@@ -476,7 +492,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         guard hoveredLink != hit.index else { return }
         hideHoverLabel()
         hoveredLink = hit.index
-        guard Self.labelText(for: hit) != nil else { return }
+        guard labelText(for: hit) != nil else { return }
         hoverTask = Task { [weak self] in
             try? await Task.sleep(for: Self.hoverDelay)
             guard !Task.isCancelled, let self, self.hoveredLink == hit.index else { return }
@@ -489,19 +505,21 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         return false
     }
 
-    /// What the label says over a link, and whether it warns; nil for links that lead somewhere in the folder.
-    static func labelText(for hit: LinkHit) -> (text: String, warns: Bool)? {
+    /// What the label says over a link, and whether it warns; nil for links that open a note or a document.
+    func labelText(for hit: LinkHit) -> (text: String, warns: Bool)? {
         switch hit.action {
         case .refuse(.broken(let problem))?: (Localized.linkProblem(problem), true)
         case .refuse(.unsupportedScheme)?: (Localized.linkRefusal(.unsupportedScheme), false)
         case .openURL(let url)?: (url.absoluteString, false)
+        case .openFile(let path)?:
+            fileOpening(path) == .revealInFinder ? (String(localized: "Shows the file in Finder."), false) : nil
         default: nil
         }
     }
 
     /// Shows the label for `hit` under the first line of its text.
     func showHoverLabel(for hit: LinkHit) {
-        guard let (text, warns) = Self.labelText(for: hit), let window = view.window else { return }
+        guard let (text, warns) = labelText(for: hit), let window = view.window else { return }
         let theme = applier.theme
         let screen = textView.firstRect(forCharacterRange: hit.textRange, actualRange: nil)
         let line = view.convert(window.convertFromScreen(screen), from: nil)

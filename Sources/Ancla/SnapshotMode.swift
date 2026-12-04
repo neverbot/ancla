@@ -110,6 +110,15 @@ enum SnapshotMode {
             }
             editor.showHoverLabel(for: hit)
         },
+        Step(name: "link-hover-file", window: { linksEditor?.view.window }) {
+            guard let editor = linksEditor else { return }
+            editor.hideHoverLabel()
+            guard let hit = linkHit(editor, text: "sowing script") else {
+                print("snapshot: no link under the script link's text")
+                return
+            }
+            editor.showHoverLabel(for: hit)
+        },
         Step(name: "navigated", window: { setupEditor?.view.window }) {
             guard let editor = linksEditor else { return }
             editor.hideHoverLabel()

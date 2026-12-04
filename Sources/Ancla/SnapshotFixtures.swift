@@ -64,7 +64,7 @@ enum SnapshotFixtures {
 
                 Before planting read [how to install](guides/setup.md#install) and keep the
                 [watering notes](guides/water.md) close. The [seed shop](https://example.com/seeds) opens at nine,
-                and [this one](javascript:alert(1)) never opens.
+                and [this one](javascript:alert(1)) never opens. The [sowing script](tools/sow.command) stays shut.
 
                 """,
             "blocks.md": """
@@ -112,6 +112,10 @@ enum SnapshotFixtures {
                 ![A linked copy](img/linked.png)
 
                 The end.
+
+                """,
+            "tools/sow.command": """
+                echo sow
 
                 """,
             "img/plan.svg": """
