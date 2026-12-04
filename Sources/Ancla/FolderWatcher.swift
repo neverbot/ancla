@@ -81,7 +81,8 @@ final class FolderWatcher {
         defer { close(descriptor) }
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else { return url.standardizedFileURL.path }
-        return String(cString: buffer)
+        let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     /// Turns event paths into a batch: paths relative to `root`, hidden components dropped.

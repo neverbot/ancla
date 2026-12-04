@@ -65,6 +65,7 @@ enum FontRegistry {
            manager.fileExists(atPath: resources.path, isDirectory: &isDirectory), isDirectory.boolValue {
             return resources
         }
+        if Bundle.main.bundleURL.pathExtension == "app" { return nil }
         guard var folder = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent() else {
             return nil
         }
