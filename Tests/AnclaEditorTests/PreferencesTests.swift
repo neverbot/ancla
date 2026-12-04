@@ -37,4 +37,48 @@ import Testing
         #expect(second.folderBookmark == nil)
         #expect(second.lastNotePath == nil)
     }
+
+    @Test func appearanceDefaults() {
+        let preferences = Preferences(defaults: defaults())
+        #expect(preferences.theme == .typewriter)
+        #expect(preferences.appearance == .system)
+        #expect(preferences.textScale == 1.0)
+    }
+
+    @Test func remembersAppearance() {
+        let store = defaults()
+        let first = Preferences(defaults: store)
+        first.theme = .book
+        first.appearance = .night
+        first.textScale = 1.3
+        let second = Preferences(defaults: store)
+        #expect(second.theme == .book)
+        #expect(second.appearance == .night)
+        #expect(second.textScale == 1.3)
+    }
+
+    @Test func unknownStoredValuesFallBack() {
+        let store = defaults()
+        store.set("parchment", forKey: "theme")
+        store.set("dusk", forKey: "appearance")
+        let preferences = Preferences(defaults: store)
+        #expect(preferences.theme == .typewriter)
+        #expect(preferences.appearance == .system)
+    }
+
+    @Test func storedScaleIsClamped() {
+        let store = defaults()
+        store.set(5.0, forKey: "textScale")
+        let preferences = Preferences(defaults: store)
+        #expect(preferences.textScale == 2.0)
+    }
+
+    @Test func writtenScaleIsClamped() {
+        let store = defaults()
+        let first = Preferences(defaults: store)
+        first.textScale = 0.2
+        #expect(first.textScale == 0.8)
+        let second = Preferences(defaults: store)
+        #expect(second.textScale == 0.8)
+    }
 }
