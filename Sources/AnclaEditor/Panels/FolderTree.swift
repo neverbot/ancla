@@ -57,6 +57,25 @@ public enum FolderTree {
         }
     }
 
+    /// A line of the note list: a node and how many folders it sits in.
+    public struct Row: Equatable, Sendable {
+        public let node: FolderNode
+        public let depth: Int
+    }
+
+    /// The nodes of `tree` that show when the folders whose paths are in `expanded` are open, in list order.
+    public static func rows(_ tree: [FolderNode], expanded: Set<String>) -> [Row] {
+        var result: [Row] = []
+        var stack: [(node: FolderNode, depth: Int)] = tree.reversed().map { ($0, 0) }
+        while let (node, depth) = stack.popLast() {
+            result.append(Row(node: node, depth: depth))
+            if node.isFolder, expanded.contains(node.path) {
+                stack.append(contentsOf: node.children.reversed().map { ($0, depth + 1) })
+            }
+        }
+        return result
+    }
+
     /// The folders that hold `path`, outermost first.
     public static func ancestors(of path: String) -> [String] {
         let parts = path.split(separator: "/", omittingEmptySubsequences: true).dropLast()

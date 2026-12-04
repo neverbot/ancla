@@ -60,8 +60,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func saveNote(_ sender: Any?) {
         keyNoteWindow?.save()
     }
-    @objc func toggleNoteList(_ sender: Any?) {}
-    @objc func toggleBacklinks(_ sender: Any?) {}
+    @objc func toggleNoteList(_ sender: Any?) {
+        keyNoteWindow?.togglePanel(.left)
+    }
+    @objc func toggleBacklinks(_ sender: Any?) {
+        keyNoteWindow?.togglePanel(.right)
+    }
     @objc func actualSize(_ sender: Any?) {}
     @objc func makeTextBigger(_ sender: Any?) {}
     @objc func makeTextSmaller(_ sender: Any?) {}
@@ -78,8 +82,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return true
         case #selector(saveNote(_:)):
             return keyNoteWindow.map { !$0.session.isReadOnly } ?? false
+        case #selector(toggleNoteList(_:)):
+            item.state = keyNoteWindow?.panels.model.leftVisible == true ? .on : .off
+            return keyNoteWindow != nil
+        case #selector(toggleBacklinks(_:)):
+            item.state = keyNoteWindow?.panels.model.rightVisible == true ? .on : .off
+            return keyNoteWindow != nil
         case #selector(showSettings(_:)), #selector(quickOpen(_:)),
-            #selector(toggleNoteList(_:)), #selector(toggleBacklinks(_:)),
             #selector(actualSize(_:)), #selector(makeTextBigger(_:)), #selector(makeTextSmaller(_:)):
             return false
         case #selector(goBack(_:)):

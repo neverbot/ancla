@@ -81,4 +81,24 @@ import Testing
         let second = Preferences(defaults: store)
         #expect(second.textScale == 0.8)
     }
+
+    @Test func panelsStartFloating() {
+        let preferences = Preferences(defaults: defaults())
+        #expect(!preferences.leftPanelPinned)
+        #expect(!preferences.rightPanelPinned)
+    }
+
+    @Test func remembersPinnedPanels() {
+        let store = defaults()
+        let first = Preferences(defaults: store)
+        first.leftPanelPinned = true
+        let second = Preferences(defaults: store)
+        #expect(second.leftPanelPinned)
+        #expect(!second.rightPanelPinned)
+        second.leftPanelPinned = false
+        second.rightPanelPinned = true
+        let third = Preferences(defaults: store)
+        #expect(!third.leftPanelPinned)
+        #expect(third.rightPanelPinned)
+    }
 }

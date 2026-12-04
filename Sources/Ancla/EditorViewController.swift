@@ -552,6 +552,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         /// The heading whose anchor this is.
         case heading(String)
         case location(NoteLocation)
+        /// The start of a 1-based line, as the index numbers them.
+        case line(Int)
     }
 
     private var pendingScroll: ScrollTarget?
@@ -580,6 +582,11 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         case .location(let location):
             textView.setSelectedRange(NSRange(location: min(location.selection, length), length: 0))
             scrollLine(at: min(location.scrollOffset, length), below: 0)
+        case .line(let line):
+            let offset = min(LineOffset.utf16Offset(ofLine: line, in: textView.string), length)
+            textView.setSelectedRange(NSRange(location: offset, length: 0))
+            let visible = scrollView.contentView.bounds.height - scrollView.contentInsets.top
+            scrollLine(at: offset, below: (visible / 4).rounded())
         }
     }
 

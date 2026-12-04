@@ -71,11 +71,18 @@ final class EditorTextView: NSTextView {
     var onHover: ((NSPoint?, NSEvent.ModifierFlags) -> Void)?
     /// A key was pressed in the text.
     var onKeyDown: (() -> Void)?
+    /// The characters changed through an edit.
+    var onTextChange: (() -> Void)?
+    /// The mouse went down in the text, before the click is handled.
+    var onMouseDown: (() -> Void)?
+    /// Escape was pressed; returns true when it was used, and the text view then ignores it.
+    var onEscape: (() -> Bool)?
 
     /// A click on a drawn task box flips it, as one undoable edit of its middle character, and leaves the selection
     /// where it was. A click on link text follows the link when its markup is hidden, and a ⌘-click always does;
     /// any other click goes to the text view.
     override func mouseDown(with event: NSEvent) {
+        onMouseDown?()
         let modifiers = event.modifierFlags.intersection([.shift, .command, .option, .control])
         if event.clickCount == 1, !hasMarkedText() {
             let point = convert(event.locationInWindow, from: nil)
@@ -127,8 +134,11 @@ final class EditorTextView: NSTextView {
 
     override func keyDown(with event: NSEvent) {
         onKeyDown?()
+        if event.keyCode == Self.escapeKeyCode, !hasMarkedText(), onEscape?() == true { return }
         super.keyDown(with: event)
     }
+
+    static let escapeKeyCode: UInt16 = 53
 
     /// How far outside the drawn square a click still toggles the box, in points.
     static let taskHitSlop: CGFloat = 2
@@ -183,6 +193,7 @@ final class EditorTextView: NSTextView {
     override func didChangeText() {
         super.didChangeText()
         session?.isEdited = true
+        onTextChange?()
     }
 }
 

@@ -1,0 +1,111 @@
+import AnclaCore
+import AnclaEditor
+import AppKit
+import Observation
+import SwiftUI
+
+/// The two side panels of a note window.
+enum PanelSide: Sendable {
+    /// The note list.
+    case left
+    /// The backlinks.
+    case right
+}
+
+/// The theme's colours as the panels use them.
+struct PanelColors: Equatable {
+    let ink, muted, code: Color
+    let night: Bool
+
+    @MainActor
+    init(_ theme: ThemeAttributes) {
+        ink = Color(nsColor: theme.ink)
+        muted = Color(nsColor: theme.muted)
+        code = Color(nsColor: theme.code)
+        night = theme.variant == .night
+    }
+}
+
+/// What the side panels of one window show, and whether they are open. Whether a panel is pinned is shared by
+/// every window and kept in the preferences.
+@Observable @MainActor
+final class PanelModel {
+    var leftVisible = false
+    var rightVisible = false
+    /// Paths of the open folders in the note list.
+    var expanded: Set<String> = []
+    /// The note the window shows.
+    private(set) var current: String
+    private(set) var tree: [FolderNode] = []
+    private(set) var backlinks: [BacklinkGroup] = []
+    /// False until the folder's index is first built.
+    private(set) var hasIndex = false
+    var colors: PanelColors
+    /// Room above each panel's header, so the left one starts below the window buttons.
+    var leftTopPadding: CGFloat = 38
+    var rightTopPadding: CGFloat = 14
+
+    @ObservationIgnored let preferences: Preferences
+    @ObservationIgnored private var index: RepositoryIndex?
+
+    /// A note was clicked in a panel: its path, the line to show (nil for the top) and whether ⌘ was held.
+    @ObservationIgnored var onOpen: ((String, Int?, Bool) -> Void)?
+    /// The pin button of a panel was clicked.
+    @ObservationIgnored var onTogglePin: ((PanelSide) -> Void)?
+
+    init(current: String, preferences: Preferences, colors: PanelColors) {
+        self.current = current
+        self.preferences = preferences
+        self.colors = colors
+        leftVisible = preferences.leftPanelPinned
+        rightVisible = preferences.rightPanelPinned
+        if leftVisible { expandAncestors() }
+    }
+
+    func isPinned(_ side: PanelSide) -> Bool {
+        side == .left ? preferences.leftPanelPinned : preferences.rightPanelPinned
+    }
+
+    func isVisible(_ side: PanelSide) -> Bool {
+        side == .left ? leftVisible : rightVisible
+    }
+
+    func setVisible(_ side: PanelSide, _ visible: Bool) {
+        switch side {
+        case .left:
+            if visible, !leftVisible { expandAncestors() }
+            leftVisible = visible
+        case .right:
+            rightVisible = visible
+        }
+    }
+
+    func setIndex(_ index: RepositoryIndex?) {
+        self.index = index
+        hasIndex = index != nil
+        tree = index.map { FolderTree.build($0.snapshot) } ?? []
+        updateBacklinks()
+    }
+
+    func setCurrent(_ path: String) {
+        guard path != current else { return }
+        current = path
+        if leftVisible { expandAncestors() }
+        updateBacklinks()
+    }
+
+    /// The note list rows as its folders are open now.
+    var rows: [FolderTree.Row] { FolderTree.rows(tree, expanded: expanded) }
+
+    func toggleFolder(_ path: String) {
+        if expanded.contains(path) { expanded.remove(path) } else { expanded.insert(path) }
+    }
+
+    private func expandAncestors() {
+        expanded.formUnion(FolderTree.ancestors(of: current))
+    }
+
+    private func updateBacklinks() {
+        backlinks = index.map { BacklinkGroups.build($0, target: current) } ?? []
+    }
+}

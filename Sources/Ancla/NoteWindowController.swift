@@ -1,3 +1,4 @@
+import AnclaCore
 import AnclaEditor
 import AppKit
 
@@ -8,6 +9,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
 
     let session: NoteSession
     let editor: EditorViewController
+    let panels: PanelHost
     private weak var workspace: Workspace?
 
     init(session: NoteSession, workspace: Workspace, cascadeFrom previous: NSWindow?) {
@@ -16,6 +18,10 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         editor = EditorViewController(
             session: session, theme: .current(workspace.preferences), index: workspace.index,
             images: workspace.images)
+        let model = PanelModel(
+            current: session.path, preferences: workspace.preferences, colors: PanelColors(editor.applier.theme))
+        model.setIndex(workspace.index)
+        panels = PanelHost(editor: editor, model: model)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -24,9 +30,9 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.title = (session.path as NSString).lastPathComponent
         window.isReleasedWhenClosed = false
-        window.contentViewController = editor
+        window.contentViewController = panels
         window.setContentSize(NSSize(width: 900, height: 760))
-        window.minSize = NSSize(width: 360, height: 240)
+        window.contentMinSize = NSSize(width: PanelHost.editorMinimumWidth, height: PanelHost.minimumHeight)
         super.init(window: window)
         window.delegate = self
 
@@ -40,7 +46,10 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
 
         session.onEditedChange = { [weak self] edited in self?.editedDidChange(edited) }
 
-        editor.onThemeChange = { [weak self] theme in self?.navigation.tint = theme.muted }
+        editor.onThemeChange = { [weak self] theme in
+            self?.navigation.tint = theme.muted
+            self?.panels.setTheme(theme)
+        }
         navigation.onBack = { [weak self] in self?.goBack() }
         navigation.onForward = { [weak self] in self?.goForward() }
         window.addTitlebarAccessoryViewController(navigation)
@@ -49,6 +58,15 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             self?.navigate(to: path, fragment: fragment, newWindow: newWindow)
         }
         editor.onKeyDown = { [weak self] in self?.navigation.conceal() }
+
+        model.onOpen = { [weak self] path, line, newWindow in
+            self?.open(path, scrollingTo: line.map { .line($0) }, newWindow: newWindow)
+        }
+        model.onTogglePin = { [weak self] side in self?.togglePin(side) }
+        // Floating panels close when typing resumes, on a click in the page and on Escape.
+        editor.textView.onTextChange = { [weak self] in self?.panels.closeFloating() }
+        editor.textView.onMouseDown = { [weak self] in self?.panels.closeFloating() }
+        editor.textView.onEscape = { [weak self] in self?.panels.closeFloating() ?? false }
     }
 
     let navigation = TitlebarNavigation()
@@ -103,7 +121,11 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     /// window comes forward. Otherwise ⌘ opens it in a new window, and a plain click shows it in this one after
     /// saving the current note; when the save fails the window stays where it is.
     func navigate(to path: String, fragment: String?, newWindow: Bool) {
-        let target: EditorViewController.ScrollTarget? = fragment.flatMap { $0.isEmpty ? nil : .heading($0) }
+        open(path, scrollingTo: fragment.flatMap { $0.isEmpty ? nil : .heading($0) }, newWindow: newWindow)
+    }
+
+    /// Shows the note at `path`, scrolled to `target` when given, by the rules of `navigate(to:fragment:newWindow:)`.
+    func open(_ path: String, scrollingTo target: EditorViewController.ScrollTarget?, newWindow: Bool) {
         if path == session.path {
             guard let target else { return }
             session.history.leave(editor.currentLocation())
@@ -168,7 +190,32 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         editor.scroll(to: target)
         window?.title = (path as NSString).lastPathComponent
         workspace?.noteWindow(self, movedFrom: previous)
+        panels.model.setCurrent(path)
         updateNavigation()
+    }
+
+    // MARK: - Panels
+
+    /// Opens or closes the note list or the backlinks.
+    func togglePanel(_ side: PanelSide) {
+        panels.toggle(side)
+    }
+
+    /// Pins a floating panel beside the page, or lets a pinned one float, in every window.
+    private func togglePin(_ side: PanelSide) {
+        guard let preferences = workspace?.preferences else { return }
+        switch side {
+        case .left: preferences.leftPanelPinned.toggle()
+        case .right: preferences.rightPanelPinned.toggle()
+        }
+        panels.update(animated: true)
+        workspace?.panelPinningDidChange()
+    }
+
+    /// The folder's index was built again.
+    func indexDidChange(_ index: RepositoryIndex) {
+        editor.index = index
+        panels.model.setIndex(index)
     }
 
     func updateNavigation() {

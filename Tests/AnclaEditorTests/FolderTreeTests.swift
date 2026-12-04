@@ -63,4 +63,13 @@ import Testing
         let ancestors = FolderTree.ancestors(of: "c.md")
         #expect(ancestors.isEmpty)
     }
+
+    @Test func rowsShowOpenFoldersOnly() {
+        let snapshot = RepositorySnapshot(files: ["a/b/c.md", "a/d.md", "e/f.md", "g.md"], directories: [])
+        let tree = FolderTree.build(snapshot)
+        let closed = FolderTree.rows(tree, expanded: []).map(\.node.path)
+        let open = FolderTree.rows(tree, expanded: ["a", "a/b", "e/x"]).map { "\($0.depth) \($0.node.path)" }
+        #expect(closed == ["a", "e", "g.md"])
+        #expect(open == ["0 a", "1 a/b", "2 a/b/c.md", "1 a/d.md", "0 e", "0 g.md"])
+    }
 }

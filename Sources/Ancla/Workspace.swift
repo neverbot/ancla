@@ -140,7 +140,7 @@ final class Workspace {
             case .success(let built):
                 index = built
                 for controller in windows.values where controller.session.files.root == files?.root {
-                    controller.editor.index = built
+                    controller.indexDidChange(built)
                 }
                 if choosesNoteAfterBuild {
                     choosesNoteAfterBuild = false
@@ -210,6 +210,11 @@ final class Workspace {
         if windows[previous] === controller { windows[previous] = nil }
         windows[controller.session.path] = controller
         preferences.lastNotePath = controller.session.path
+    }
+
+    /// A panel was pinned or let float: every window moves its panels.
+    func panelPinningDidChange() {
+        for controller in windows.values { controller.panels.update(animated: false) }
     }
 
     func noteWindowDidBecomeKey(_ controller: NoteWindowController) {

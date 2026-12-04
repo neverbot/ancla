@@ -16,6 +16,8 @@ public final class Preferences {
         static let theme = "theme"
         static let appearance = "appearance"
         static let textScale = "textScale"
+        static let leftPanelPinned = "leftPanelPinned"
+        static let rightPanelPinned = "rightPanelPinned"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -49,6 +51,16 @@ public final class Preferences {
 
     private var clampedTextScale: Double
 
+    /// The note list stays beside the page, in every window, instead of floating over it.
+    public var leftPanelPinned: Bool {
+        didSet { store(leftPanelPinned, for: Key.leftPanelPinned) }
+    }
+
+    /// The backlinks panel stays beside the page, in every window, instead of floating over it.
+    public var rightPanelPinned: Bool {
+        didSet { store(rightPanelPinned, for: Key.rightPanelPinned) }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         folderBookmark = defaults.data(forKey: Key.folderBookmark)
@@ -57,6 +69,8 @@ public final class Preferences {
         appearance = defaults.string(forKey: Key.appearance).flatMap(Appearance.init(rawValue:)) ?? .system
         let storedScale = defaults.object(forKey: Key.textScale) as? Double
         clampedTextScale = TextScale.clamped(storedScale ?? TextScale.standard)
+        leftPanelPinned = defaults.bool(forKey: Key.leftPanelPinned)
+        rightPanelPinned = defaults.bool(forKey: Key.rightPanelPinned)
     }
 
     private func store(_ value: Any?, for key: String) {

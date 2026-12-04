@@ -139,6 +139,62 @@ enum SnapshotMode {
             await settle(editor)
             controller.navigation.showForSnapshot()
         },
+        Step(name: "panels-floating", window: { setupWindow?.window }) {
+            guard let workspace else { return }
+            workspace.openNote(path: "guides/setup.md")
+            guard let controller = setupWindow else { return }
+            await settle(controller.editor)
+            caretAtEnd(controller.editor)
+            controller.togglePanel(.left)
+            controller.togglePanel(.right)
+        },
+        Step(name: "panels-floating-night", window: { setupWindow?.window }) {
+            guard let controller = setupWindow else { return }
+            controller.editor.setTheme(themed(.night))
+            await settle(controller.editor)
+        },
+        Step(name: "panels-floating-after-typing", window: { setupWindow?.window }) {
+            guard let controller = setupWindow else { return }
+            let end = NSRange(location: (controller.editor.textView.string as NSString).length, length: 0)
+            controller.editor.textView.insertText(" ", replacementRange: end)
+            await settle(controller.editor)
+            let open = controller.panels.model.leftVisible || controller.panels.model.rightVisible
+            print("snapshot: floating panels open after typing: \(open)")
+        },
+        Step(name: "panels-pinned-night", window: { setupWindow?.window }) {
+            guard let controller = setupWindow else { return }
+            controller.togglePanel(.left)
+            controller.togglePanel(.right)
+            controller.panels.model.onTogglePin?(.left)
+            controller.panels.model.onTogglePin?(.right)
+            await settle(controller.editor)
+        },
+        Step(name: "panels-pinned", window: { setupWindow?.window }) {
+            guard let controller = setupWindow else { return }
+            controller.editor.setTheme(themed(.day))
+            await settle(controller.editor)
+        },
+        Step(name: "panels-pinned-after-typing", window: { setupWindow?.window }) {
+            guard let controller = setupWindow else { return }
+            let end = NSRange(location: (controller.editor.textView.string as NSString).length, length: 0)
+            controller.editor.textView.insertText(" ", replacementRange: end)
+            await settle(controller.editor)
+            let open = controller.panels.model.leftVisible && controller.panels.model.rightVisible
+            print("snapshot: pinned panels open after typing: \(open)")
+        },
+        Step(name: "panels-pinned-minimum", window: { setupWindow?.window }) {
+            guard let controller = setupWindow, let window = controller.window else { return }
+            window.setContentSize(NSSize(width: 200, height: 200))
+            window.setContentSize(window.contentMinSize)
+            await settle(controller.editor)
+            print("snapshot: pinned minimum content size \(window.contentLayoutRect.size)")
+        },
+        Step(name: "panels-unpinned-left", window: { setupWindow?.window }) {
+            guard let controller = setupWindow, let window = controller.window else { return }
+            window.setContentSize(NSSize(width: 1100, height: 760))
+            controller.panels.model.onTogglePin?(.left)
+            await settle(controller.editor)
+        },
         Step(name: "perf", snaps: false) {
             guard PerfProbe.isRequested, let output, let workspace else { return }
             // The table runs twice: typing that widens a column every key, and typing in a cell that stays
@@ -164,6 +220,7 @@ enum SnapshotMode {
     private static var blocksEditor: EditorViewController? { workspace?.windows["blocks.md"]?.editor }
     private static var imagesEditor: EditorViewController? { workspace?.windows["images.md"]?.editor }
     private static var linksEditor: EditorViewController? { workspace?.windows["links.md"]?.editor }
+    private static var setupWindow: NoteWindowController? { workspace?.windows["guides/setup.md"] }
     private static var setupEditor: EditorViewController? { workspace?.windows["guides/setup.md"]?.editor }
 
     /// The link under the middle of the first occurrence of `text`, in the editor's applied rendering.
