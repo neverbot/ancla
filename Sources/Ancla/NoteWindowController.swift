@@ -12,7 +12,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     init(session: NoteSession, workspace: Workspace, cascadeFrom previous: NSWindow?) {
         self.session = session
         self.workspace = workspace
-        editor = EditorViewController(session: session)
+        editor = EditorViewController(
+            session: session, theme: .current(workspace.preferences), index: workspace.index)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],

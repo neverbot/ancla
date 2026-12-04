@@ -136,6 +136,9 @@ final class Workspace {
             switch result {
             case .success(let built):
                 index = built
+                for controller in windows.values where controller.session.files.root == files?.root {
+                    controller.editor.index = built
+                }
                 if choosesNoteAfterBuild {
                     choosesNoteAfterBuild = false
                     showInitialNote(in: built.snapshot)

@@ -1,0 +1,70 @@
+import AppKit
+
+/// Development aid: with `ANCLA_PERF=1` in snapshot mode, types into a long note and writes how long each part of a
+/// keystroke takes to `<snapshot dir>/perf.txt`.
+@MainActor
+final class PerfProbe {
+    static var isRequested: Bool { ProcessInfo.processInfo.environment["ANCLA_PERF"] == "1" }
+
+    /// Set while the probe runs.
+    static var shared: PerfProbe?
+
+    private var keystrokes: [Duration] = []
+    private var displays: [Duration] = []
+    private var applies: [Duration] = []
+    private var latencies: [Duration] = []
+    private var parses: [Duration] = []
+    private var typedAt: [Int: ContinuousClock.Instant] = [:]
+    private let clock = ContinuousClock()
+
+    func recordApply(_ duration: Duration) {
+        applies.append(duration)
+    }
+
+    /// Types `count` characters in the middle of `editor`'s note, one every `interval`.
+    func run(on editor: EditorViewController, count: Int, interval: Duration, output: URL) async {
+        let textView = editor.textView
+        editor.onApply = { [weak self, weak editor] version in
+            guard let self, let start = self.typedAt.removeValue(forKey: version) else { return }
+            self.latencies.append(self.clock.now - start)
+            if let duration = editor?.applier.rendering?.duration { self.parses.append(duration) }
+        }
+        let middle = (textView.string as NSString).length / 2
+        let point = (textView.string as NSString).paragraphRange(for: NSRange(location: middle, length: 0)).location
+        textView.setSelectedRange(NSRange(location: point + 1, length: 0))
+        textView.scrollRangeToVisible(textView.selectedRange())
+        try? await Task.sleep(for: .milliseconds(500))
+        applies.removeAll()
+        for _ in 0..<count {
+            try? await Task.sleep(for: interval)
+            let start = clock.now
+            textView.insertText("a", replacementRange: textView.selectedRange())
+            let typed = clock.now
+            typedAt[editor.version] = start
+            keystrokes.append(typed - start)
+            textView.displayIfNeeded()
+            displays.append(clock.now - start)
+        }
+        try? await Task.sleep(for: .milliseconds(500))
+        editor.onApply = nil
+        let report = [
+            "keystrokes: \(count), interval \(interval), note \((textView.string as NSString).length) UTF-16 units",
+            line("(a) insertText on the main thread", keystrokes),
+            line("(a') insertText + display", displays),
+            line("(b) StyleApplier.apply", applies),
+            line("(c) keystroke to applied rendering", latencies),
+            line("    background parse + plan", parses),
+        ].joined(separator: "\n") + "\n"
+        print(report)
+        try? Data(report.utf8).write(to: output.appendingPathComponent("perf.txt"))
+    }
+
+    private func line(_ name: String, _ samples: [Duration]) -> String {
+        let millis = samples.map { Double($0.components.attoseconds) / 1e15 + Double($0.components.seconds) * 1000 }
+            .sorted()
+        guard !millis.isEmpty else { return "\(name): no samples" }
+        func at(_ fraction: Double) -> Double { millis[min(millis.count - 1, Int(Double(millis.count) * fraction))] }
+        return String(format: "%@: n=%d median %.2f ms, p95 %.2f ms, max %.2f ms", name, millis.count, at(0.5),
+                      at(0.95), millis.last!)
+    }
+}

@@ -7,6 +7,11 @@ final class SaveIndicatorView: NSView {
     static let diameter: CGFloat = 7
     private static let stroke: CGFloat = 1.3
 
+    /// Muted of the page's theme.
+    var color = NSColor.secondaryLabelColor {
+        didSet { needsDisplay = true }
+    }
+
     var isEdited = false {
         didSet {
             guard isEdited != oldValue else { return }
@@ -31,7 +36,7 @@ final class SaveIndicatorView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let inset = Self.stroke / 2
         let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: inset, dy: inset))
-        PlainLook.muted.set()
+        color.set()
         if isEdited { circle.fill() }
         circle.lineWidth = Self.stroke
         circle.stroke()

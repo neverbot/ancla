@@ -28,7 +28,44 @@ enum SnapshotMode {
             let end = NSRange(location: (editor.textView.string as NSString).length, length: 0)
             editor.textView.insertText("Typed.", replacementRange: end)
         },
+        Step(name: "styled-typewriter-day") {
+            guard let editor = readmeEditor else { return }
+            let end = (editor.textView.string as NSString).length
+            editor.textView.setSelectedRange(NSRange(location: end, length: 0))
+            await settle(editor)
+        },
+        Step(name: "styled-caret-on-link") {
+            guard let editor = readmeEditor else { return }
+            let link = (editor.textView.string as NSString).range(of: "the setup guide")
+            editor.textView.setSelectedRange(NSRange(location: link.location + 4, length: 0))
+            await settle(editor)
+        },
+        Step(name: "styled-caret-in-code") {
+            guard let editor = readmeEditor else { return }
+            let code = (editor.textView.string as NSString).range(of: "water --bed")
+            editor.textView.setSelectedRange(NSRange(location: code.location + 2, length: 0))
+            await settle(editor)
+        },
+        Step(name: "perf", snaps: false) {
+            guard PerfProbe.isRequested, let output, let workspace else { return }
+            workspace.openNote(path: "long.md")
+            guard let editor = workspace.windows["long.md"]?.editor else { return }
+            await settle(editor)
+            let probe = PerfProbe()
+            PerfProbe.shared = probe
+            await probe.run(on: editor, count: 200, interval: .milliseconds(80), output: output)
+            PerfProbe.shared = nil
+        },
     ]
+
+    private static var readmeEditor: EditorViewController? { workspace?.windows["readme.md"]?.editor }
+
+    /// Waits until the editor's text has its rendering applied.
+    private static func settle(_ editor: EditorViewController) async {
+        for _ in 0..<100 where editor.applier.rendering?.version != editor.version {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
 
     private static var workspace: Workspace? { (NSApp.delegate as? AppDelegate)?.workspace }
 
