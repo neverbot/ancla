@@ -72,4 +72,45 @@ import Testing
         let ranked = QuickOpenMatcher.rank("n", paths: many)
         #expect(ranked.count == 50)
     }
+
+    @Test func wholeNameMatchBeatsALongerName() {
+        let ranked = QuickOpenMatcher.rank("setup", paths: ["setups.md", "guides/setup.md"]).map(\.path)
+        #expect(ranked == ["guides/setup.md", "setups.md"])
+    }
+
+    @Test func wholeNameWithExtensionCountsToo() {
+        let ranked = QuickOpenMatcher.rank("setup.md", paths: ["setups.md", "guides/setup.md"]).map(\.path)
+        let first = ranked.first
+        #expect(first == "guides/setup.md")
+    }
+
+    @Test func prefersWordStartsAfterSeparators() {
+        let ranked = QuickOpenMatcher.rank("tn", paths: ["tinnotes.md", "tank-notes.md"]).map(\.path)
+        #expect(ranked == ["tank-notes.md", "tinnotes.md"])
+    }
+
+    @Test func prefersWordStartsAtCamelCase() {
+        let ranked = QuickOpenMatcher.rank("gn", paths: ["garnish.md", "gardenNotes.md"]).map(\.path)
+        #expect(ranked == ["gardenNotes.md", "garnish.md"])
+    }
+
+    @Test func preparedCandidatesRankLikePaths() {
+        let candidates = QuickOpenMatcher.prepare(paths)
+        let fromCandidates = QuickOpenMatcher.rank("setup", candidates: candidates).map(\.path)
+        let fromPaths = QuickOpenMatcher.rank("setup", paths: paths).map(\.path)
+        #expect(fromCandidates == fromPaths)
+    }
+}
+
+@Suite struct QuickOpenListTests {
+    @Test func recentFirstThenTheRestByPathWithoutTheCurrentNote() {
+        let notes = ["b.md", "a/z.md", "readme.md", "c 10.md", "c 2.md"]
+        let list = QuickOpenList.paths(notes: notes, recent: ["readme.md", "c 2.md", "gone.md"], current: "readme.md")
+        #expect(list == ["c 2.md", "a/z.md", "b.md", "c 10.md"])
+    }
+
+    @Test func currentNoteLeftOutWhenNotRecent() {
+        let list = QuickOpenList.paths(notes: ["a.md", "b.md"], recent: [], current: "b.md")
+        #expect(list == ["a.md"])
+    }
 }
