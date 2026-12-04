@@ -67,7 +67,7 @@ final class EditorTextView: NSTextView {
     /// where it was.
     override func mouseDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.shift, .command, .option, .control])
-        if isEditable, event.clickCount == 1, modifiers.isEmpty {
+        if isEditable, event.clickCount == 1, modifiers.isEmpty, !hasMarkedText() {
             let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
             if let box = taskBoxAt?(index) {
                 toggleTask(box)
@@ -77,16 +77,20 @@ final class EditorTextView: NSTextView {
         super.mouseDown(with: event)
     }
 
+    /// A toggle is its own undo step, never merged with the typing around it. Skipped while marked text is open.
     private func toggleTask(_ box: NSRange) {
+        guard !hasMarkedText() else { return }
         let text = string as NSString
         guard NSMaxRange(box) <= text.length, let replacement = TaskToggle.toggled(text.substring(with: box)) else {
             return
         }
         let middle = NSRange(location: box.location + 1, length: 1)
         let selection = selectedRanges
+        breakUndoCoalescing()
         guard shouldChangeText(in: middle, replacementString: replacement), let storage = textStorage else { return }
         storage.replaceCharacters(in: middle, with: replacement)
         didChangeText()
+        breakUndoCoalescing()
         undoManager?.setActionName(String(localized: "Toggle Task"))
         selectedRanges = selection
     }
