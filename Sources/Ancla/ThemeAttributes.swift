@@ -27,6 +27,8 @@ struct ThemeAttributes {
     /// Hidden markers: next to nothing wide or tall.
     let hiddenFont: NSFont
     let bodyParagraph: NSParagraphStyle
+    /// A table row: body lines that never wrap; what does not fit the column is cut off at its edge.
+    let tableParagraph: NSParagraphStyle
     /// A line made only of hidden characters (a fence line, a table's delimiter row): it takes no height.
     let collapsedParagraph: NSParagraphStyle
     /// Body font, ink and body paragraph style: what every character starts with.
@@ -54,7 +56,10 @@ struct ThemeAttributes {
         bodyFont = FontRegistry.font(type.body, weight: .regular, italic: false, size: bodySize)
         codeFont = FontRegistry.font(.mono, weight: .regular, italic: false, size: bodySize * CGFloat(type.codeScale))
         hiddenFont = FontRegistry.font(type.body, weight: .regular, italic: false, size: 0.01)
-        bodyParagraph = Self.lineStyle(font: bodyFont, lineHeight: bodySize * CGFloat(type.lineHeight))
+        let body = Self.lineStyle(font: bodyFont, lineHeight: bodySize * CGFloat(type.lineHeight))
+        bodyParagraph = body.copy() as! NSParagraphStyle
+        body.lineBreakMode = .byClipping
+        tableParagraph = body
 
         let collapsed = NSMutableParagraphStyle()
         collapsed.minimumLineHeight = 0.01

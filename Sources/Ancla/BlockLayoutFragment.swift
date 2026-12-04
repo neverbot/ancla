@@ -188,6 +188,14 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
     }
 
     override func draw(at point: CGPoint, in context: CGContext) {
+        // A table row never wraps: its text, shading and hairline stop at the column's edge.
+        let clipsToColumn = block is TableRowDecoration
+        if clipsToColumn {
+            context.saveGState()
+            let height = layoutFragmentFrame.height
+            context.clip(to: CGRect(x: point.x + columnRect.minX, y: point.y - height, width: containerWidth,
+                                    height: 3 * height))
+        }
         context.saveGState()
         context.translateBy(x: point.x, y: point.y)
         drawBackground(in: context)
@@ -197,6 +205,7 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         context.translateBy(x: point.x, y: point.y)
         drawForeground(in: context)
         context.restoreGState()
+        if clipsToColumn { context.restoreGState() }
     }
 
     // MARK: Behind the text

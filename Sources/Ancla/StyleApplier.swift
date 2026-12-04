@@ -399,6 +399,11 @@ final class StyleApplier {
             defer { if !row.isDelimiter { bodyRow += 1 } }
             guard everyRow || restyled else { continue }
             if restyled {
+                // A collapsed (hidden) delimiter row keeps its style.
+                let style = storage.attribute(.paragraphStyle, at: row.line.location, effectiveRange: nil)
+                if ((style as? NSParagraphStyle)?.maximumLineHeight ?? 0) != theme.collapsedParagraph.maximumLineHeight {
+                    storage.addAttribute(.paragraphStyle, value: theme.tableParagraph, range: row.line)
+                }
                 for (location, kern) in kerning[rowIndex] {
                     storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
                 }
