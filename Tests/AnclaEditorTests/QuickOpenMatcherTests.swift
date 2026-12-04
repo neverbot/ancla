@@ -1,3 +1,4 @@
+import AnclaCore
 import AnclaEditor
 import Testing
 
@@ -112,5 +113,12 @@ import Testing
     @Test func currentNoteLeftOutWhenNotRecent() {
         let list = QuickOpenList.paths(notes: ["a.md", "b.md"], recent: [], current: "b.md")
         #expect(list == ["a.md"])
+    }
+
+    /// Every markdown file in the folder, notes that could not be indexed (another encoding) included.
+    @Test func notesAreTheMarkdownFilesOfTheFolder() {
+        let snapshot = RepositorySnapshot(files: ["a.md", "b/c.MARKDOWN", "img/x.png", "legacy.md"], directories: ["b", "img"])
+        let notes = QuickOpenList.notes(in: snapshot).sorted()
+        #expect(notes == ["a.md", "b/c.MARKDOWN", "legacy.md"])
     }
 }

@@ -1,3 +1,4 @@
+import AnclaCore
 import Foundation
 
 /// Ranks note paths against what was typed in quick open. The typed characters must appear in the path in order,
@@ -185,6 +186,11 @@ public enum QuickOpenMatcher {
 
 /// The notes quick open searches, in the order shown before anything is typed.
 public enum QuickOpenList {
+    /// Every markdown file of the folder, notes left out of the index (another encoding, too large) included.
+    public static func notes(in snapshot: RepositorySnapshot) -> [String] {
+        snapshot.files.filter(LinkResolver.isMarkdown)
+    }
+
     /// The recently opened notes still in `notes`, in the order given, then every other note by path in natural
     /// order; the note the window shows, `current`, is never listed.
     public static func paths(notes: some Collection<String>, recent: [String], current: String) -> [String] {

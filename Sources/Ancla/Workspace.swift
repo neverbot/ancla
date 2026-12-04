@@ -292,7 +292,7 @@ final class Workspace {
     /// latest first, then every other note by path; never `current`.
     func quickOpenPaths(excluding current: String) -> [String] {
         guard let index else { return [] }
-        return QuickOpenList.paths(notes: index.notes.keys, recent: recentPaths, current: current)
+        return QuickOpenList.paths(notes: QuickOpenList.notes(in: index.snapshot), recent: recentPaths, current: current)
     }
 
     /// A panel was pinned or let float: every window moves its panels.
