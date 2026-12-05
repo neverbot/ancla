@@ -58,7 +58,10 @@ if [ "$filtered" -eq 0 ]; then
   else
     expected="$(grep -c '^[[:space:]]*\.testTarget(' "$repo/Package.swift" || true)"
   fi
-  reported="$(grep -cE '^(✔|✘) Test run with [0-9]+ tests? in [0-9]+ suites? (passed|failed)' "$log" || true)"
+  # SwiftPM's warning about the pinned build system goes to stderr and can land in the middle of the summary line;
+  # it is removed with its newline before counting.
+  reported="$(perl -0pe "s/warning: '--build-system native' has been deprecated[^\n]*\n//g" "$log" \
+    | grep -cE '^(✔|✘) Test run with [0-9]+ tests? in [0-9]+ suites? (passed|failed)' || true)"
   if [ "$reported" -ne "$expected" ]; then
     echo "scripts/test.sh: expected $expected test summary line(s) under --build-system $chosen_system, got $reported." >&2
     echo "scripts/test.sh: a target's run did not report; look for a build failure or a crash above." >&2
