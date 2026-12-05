@@ -713,7 +713,7 @@ final class GitController {
                     return try SyncEngine.saveBeforeQuit(
                         identity: identity, in: repository, gate: gate, context: context)
                 }
-                Self.log.info("Saved before leaving in \(started.duration(to: .now), privacy: .public): \(String(describing: result), privacy: .public)")
+                Self.log.info("Saved before leaving in \(started.duration(to: .now), privacy: .public): \(result.summary, privacy: .public)")
             } catch {
                 Self.log.error("Saving before leaving stopped: \(Self.describe(error), privacy: .private)")
             }

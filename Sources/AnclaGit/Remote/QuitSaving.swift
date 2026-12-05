@@ -64,6 +64,20 @@ public enum QuitSave: Equatable, Sendable {
     /// The changes were committed (nil when there were none) and, when `pushed`, sent to the remote.
     case saved(committed: GitCommitID?, pushed: Bool)
     case skipped(QuitSkip)
+
+    /// What happened, without any path, for the log.
+    public var summary: String {
+        switch self {
+        case .saved(let committed, let pushed):
+            "\(committed == nil ? "nothing to commit" : "committed"), \(pushed ? "pushed" : "not pushed")"
+        case .skipped(.merging): "skipped: merging"
+        case .skipped(.repositoryBusy): "skipped: repository busy"
+        case .skipped(.identityMissing): "skipped: no identity"
+        case .skipped(.conflictMarkers(let paths)):
+            "skipped: conflict markers in \(paths.count) \(paths.count == 1 ? "file" : "files")"
+        case .skipped(.timedOut): "skipped: timed out"
+        }
+    }
 }
 
 extension SyncEngine {

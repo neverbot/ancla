@@ -216,6 +216,13 @@ private final class CountingContexts: @unchecked Sendable {
         #expect(!mayCommit)
     }
 
+    @Test func theSummaryNamesNoPath() {
+        #expect(QuitSave.skipped(.conflictMarkers(["private/alpha.md"])).summary == "skipped: conflict markers in 1 file")
+        #expect(QuitSave.saved(committed: GitCommitID(hex: "abc"), pushed: false).summary == "committed, not pushed")
+        #expect(QuitSave.saved(committed: nil, pushed: true).summary == "nothing to commit, pushed")
+        #expect(QuitSave.skipped(.timedOut).summary == "skipped: timed out")
+    }
+
     @Test func withoutARemoteOnlyCommits() throws {
         let scratch = try Scratch()
         try Fixture.initRepository(at: scratch.url)
