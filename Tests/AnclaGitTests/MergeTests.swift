@@ -462,6 +462,34 @@ import Testing
         #expect(try repository.status().conflicts == [])
     }
 
+    @Test(arguments: [ConflictSide.mine, .theirs])
+    func keepingASideKeepsItsExecutableBit(side: ConflictSide) throws {
+        let pair = try Fixture.remotePair()
+        let script = pair.b.appendingPathComponent("tool.sh")
+        try Fixture.write("echo lorem\n", "tool.sh", in: pair.b)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.pull(in: pair.a).expectFastForward()
+        try Fixture.write("echo mine\n", "tool.sh", in: pair.a)
+        try Fixture.commitAll(in: pair.a)
+        try Fixture.write("echo theirs\n", "tool.sh", in: pair.b)
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.fetch(in: pair.a)
+
+        let (repository, result) = try integrate(pair.a)
+        _ = try conflicts(result)
+        try repository.keep(side, path: "tool.sh")
+        let attributes = try FileManager.default.attributesOfItem(atPath: pair.a.appendingPathComponent("tool.sh").path)
+        let permissions = (attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0
+        let executable = permissions & 0o111
+        #expect(executable == 0o111)
+        let status = try repository.status()
+        #expect(status.conflicts == [])
+        let commit = try #require(try repository.commitChanges(message: CommitMessage.merge, identity: Fixture.author, date: Fixture.date))
+        let mode = try Fixture.commitInfo(commit.hex, in: pair.a).files["tool.sh"]
+        #expect(mode == 0o100755)
+    }
+
     @Test func noteDeletedHereAndChangedThereIsAConflict() throws {
         let diverged = try diverge(
             mine: { try FileManager.default.removeItem(at: $0.appendingPathComponent("alpha.md")) },

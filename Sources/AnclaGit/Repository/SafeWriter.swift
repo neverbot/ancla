@@ -5,13 +5,21 @@ import Foundation
 /// the folder one component at a time, refusing any component that is a link, so a link planted inside the folder
 /// can never send a write elsewhere. Writes go to a temporary file in the same folder, then replace the target.
 enum SafeWriter {
-    /// Writes `data` to `relative` under `root`, creating nothing but the file itself.
-    static func write(_ data: Data, to relative: String, under root: URL) throws {
+    /// Writes `data` to `relative` under `root`, creating nothing but the file itself, executable when `executable`.
+    static func write(_ data: Data, to relative: String, under root: URL, executable: Bool = false) throws {
         let (folder, name) = try openParent(of: relative, under: root)
         defer { close(folder) }
         let temporary = ".\(name).\(UInt32.random(in: 1...UInt32.max)).tmp"
         let descriptor = openat(folder, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
         guard descriptor >= 0 else { throw failure("create", relative) }
+        if executable {
+            // Executable by whoever may read it, as git checks such a file out.
+            var info = stat()
+            if fstat(descriptor, &info) == 0 {
+                let readable = info.st_mode & 0o444
+                fchmod(descriptor, (info.st_mode & 0o777) | (readable >> 2))
+            }
+        }
         var written = 0
         let ok = data.withUnsafeBytes { bytes -> Bool in
             while written < bytes.count {

@@ -34,8 +34,8 @@ extension GitRepository {
         }
     }
 
-    /// Resolves the conflict on `path` with one side's version: writes its bytes to the file (or removes the file
-    /// when that side deleted it) and records the path as resolved. Throws `.notFound` when `path` is not in
+    /// Resolves the conflict on `path` with one side's version: writes its bytes to the file, executable when that
+    /// side's is (or removes the file when that side deleted it), and records the path as resolved. Throws `.notFound` when `path` is not in
     /// conflict.
     public func keep(_ side: ConflictSide, path: String) throws {
         try folderLock.withLock { try keepHoldingLock(side, path: path) }
@@ -60,7 +60,7 @@ extension GitRepository {
         defer { git_blob_free(blob) }
         let size = Int(git_blob_rawsize(blob))
         let data = git_blob_rawcontent(blob).map { Data(bytes: $0, count: size) } ?? Data()
-        try SafeWriter.write(data, to: path, under: root)
+        try SafeWriter.write(data, to: path, under: root, executable: chosen.mode == GIT_FILEMODE_BLOB_EXECUTABLE.rawValue)
         try GitError.call { git_index_add_bypath(index, path) }
         try GitError.call { git_index_write(index) }
     }
