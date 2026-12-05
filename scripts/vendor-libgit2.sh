@@ -5,7 +5,8 @@
 #   scripts/vendor-libgit2.sh 1.9.7 1a4fbe7589e814777ae76b64734ad80f4ecad22cd33a22682a2aaea4ae5375e7
 #
 # Afterwards: compare the release's src/util/git2_features.h.in with features/git2_features.h, update the version
-# in third-party-licenses.md, then run scripts/test.sh.
+# and commit in third-party-licenses.md, compare the licence notices in source file headers with
+# packaging/licenses/libgit2-notices.txt, then run scripts/test.sh.
 set -euo pipefail
 
 [ $# -eq 2 ] || { echo "usage: scripts/vendor-libgit2.sh <version> <sha256 of the tarball>" >&2; exit 2; }

@@ -12,10 +12,10 @@ Ancla is a macOS app for writing notes as plain markdown files in a folder. Each
 - **Note list and backlinks.** The note list shows the folder's notes as a tree. Backlinks shows the notes that link to the open one, with the lines around each link. Each panel floats over the page or stays pinned beside it.
 - **Quick open.** Finds a note by typing a few letters of its name or path.
 - **Themes.** Typewriter, Paper, Book and Sans, each with a day and a night look, following the system appearance or set by hand. Text size goes from 80 % to 200 %.
-- **Saved as typed.** ⌘S writes the note; closing a window or quitting saves it too. A note opened and saved without edits keeps every byte: line endings, trailing newline, front matter. A typed or pasted newline uses the note's own line ending.
+- **Saved as typed.** ⌘S writes the note; closing a window or quitting saves it too. In a git repository, saving also records the changes and sends them to the remote (see [Saving and syncing](#saving-and-syncing)). A note opened and saved without edits keeps every byte: line endings, trailing newline, front matter. A typed or pasted newline uses the note's own line ending.
 - **Changes from outside.** A note changed on disk by another program reloads by itself. When the window has edits of its own, a notice offers to keep them or to use the file on disk. A note that is not in UTF-8 opens read-only, with a button to convert it to UTF-8.
 - **English and Spanish**, following the system language.
-- **Sandboxed.** The app runs in the App Sandbox, reads and writes only the folder it is given, and makes no network connections.
+- **Sandboxed.** The app runs in the App Sandbox and reads and writes only the folder it is given. Its network connections go to the folder's git remote and, for signing in, to GitHub.
 
 ### Keyboard
 
@@ -23,7 +23,8 @@ Ancla is a macOS app for writing notes as plain markdown files in a folder. Each
 |---|---|
 | ⌘O | Open a folder |
 | ⌘P | Quick open |
-| ⌘S | Save the note |
+| ⌘S | Save: write the notes, record the changes, send them to the remote |
+| ⌃⌘S | Sync now |
 | ⌘W | Close the note (it is saved) |
 | ⌘1 | Note list |
 | ⌘2 | Backlinks |
@@ -33,6 +34,56 @@ Ancla is a macOS app for writing notes as plain markdown files in a folder. Each
 | ⌘F, ⌘G, ⇧⌘G, ⌘E | Find, find next, find previous, use selection for find |
 | ⌘, | Settings |
 | ⌃⌘F | Full screen |
+
+## Saving and syncing
+
+A folder that is a git repository with an HTTPS remote stays in step with that remote. Saving writes the notes, records every change in the folder as a commit and sends it to the remote. A folder without a remote records commits only. A folder that is not a repository keeps plain files.
+
+### The indicator
+
+The indicator sits at the bottom right of the page.
+
+| Shows | Meaning |
+|---|---|
+| Hollow dot | Everything is saved and synced. |
+| Filled dot | Something is not saved yet: edits in this note or a change anywhere in the folder. |
+| `↑2` | Two saved changes have not reached the remote. |
+| `↓3` | The remote has three changes this folder does not have yet. |
+| Dot fading in and out | Syncing. |
+| `Not synced` | The last sync failed. |
+| Amber dot, `Conflict` | Both sides changed the same lines. |
+
+A click on the indicator explains the state in one sentence, lists the changes and offers the actions that apply, such as Save, Sync Now, Sign In…, Use a Token… and Undo the Merge.
+
+### Saving
+
+- **⌘S** writes every edited note, commits every change in the folder and pushes. A commit holds every new, changed, renamed or removed file, except ignored files and `.DS_Store`.
+- **File ▸ Sync Now (⌃⌘S)** brings in the remote's changes and sends the saved ones, with no new commit.
+- **Commit messages** name the change: `Update alpha.md`, `Add beta.md`, `Rename alpha.md to gamma.md`, `Update 3 notes`.
+- **Name and email** come from the repository's own git settings, otherwise from Settings ▸ Account. The first save asks for them when neither has one.
+- **Automatic saving** is on by default. It saves after a pause in typing (30 seconds, 1, 2 or 5 minutes, set in Settings), when a window closes and on quit. On quit, the app commits and waits up to 5 seconds for the push; changes that did not reach the remote show as `↑` at the next launch. In a folder that is not a repository, automatic saving writes the notes.
+
+### Bringing in changes
+
+The app pulls when a folder opens, every 5 minutes while it is active, when it becomes active after a minute away, and before every push. A pull waits while a note has edits that are not written yet. Changes that touch different lines merge on their own, and open notes reload with the result.
+
+### Conflicts
+
+When both sides change the same lines, the indicator shows `Conflict` and each affected note holds both versions between conflict markers: `<<<<<<< mine`, then `>>>>>>>` followed by the remote's name.
+
+- A notice bar on the note offers **Keep Mine** and **Keep Theirs**. Editing the note by hand and saving it works too.
+- A saved note with no markers left counts as resolved. Once every conflict is resolved, the app commits the merge and pushes it.
+- Other files in conflict are resolved from the indicator's list with Keep Mine or Keep Theirs.
+- **Undo the Merge** returns the folder to its state before the pull, local commits included, while nothing was edited since.
+- Saving a note that still has conflict markers asks first: **Save Anyway** commits it as it is. Automatic saving never commits conflict markers.
+
+### Remotes and sign-in
+
+- **HTTPS remotes** sync. With a remote that uses SSH, the git protocol or plain HTTP, saving commits locally and the indicator explains why the folder does not sync. For an SSH remote on GitHub, **Use the HTTPS Address** changes the folder's remote address after asking.
+- **A personal access token**, from Use a Token… in the indicator or in Settings ▸ Account, works with GitHub and any other host. It needs read and write access to the repository's contents.
+- **Sign In with GitHub…** appears in builds set up with a GitHub App. The app shows a code to enter on GitHub; the access covers the contents of the repositories the user allows, and the app renews it on its own.
+- **Credentials live in the Keychain** of this Mac, never synchronised, and never in the folder or its git settings. The app is signed ad hoc, so after each update macOS asks once before the app reads them; Always Allow answers it.
+- Git hooks in a repository never run.
 
 ## Requirements
 
