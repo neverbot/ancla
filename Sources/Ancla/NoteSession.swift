@@ -47,6 +47,29 @@ final class NoteSession {
         }
     }
 
+    /// The note is in conflict in a merge from the remote, shown in the bar under the title bar while no notice
+    /// about the file on disk shows.
+    enum ConflictNotice: Equatable {
+        /// The file holds both sides' changes between conflict markers.
+        case unresolved
+        /// The note was saved with conflict markers still in it.
+        case stillMarked
+
+        var text: String {
+            switch self {
+            case .unresolved:
+                String(localized: "This note has changes from both sides. Edit it to keep what you want, then save.")
+            case .stillMarked:
+                String(localized: "This note still has conflict markers.")
+            }
+        }
+
+        /// The bar's tooltip: rename detection is off, so a note renamed on one side shows under both names.
+        static var detail: String {
+            String(localized: "A note renamed on one side and changed on the other shows twice, under its old and new names. Keep the one you want and remove the other.")
+        }
+    }
+
     /// Changes when the window follows a link to another note.
     private(set) var path: String
     /// The places this window left, for Back and Forward.
@@ -57,12 +80,17 @@ final class NoteSession {
     var notice: Notice?
     var diskNotice: DiskNotice? {
         didSet {
-            if diskNotice != oldValue { onDiskNoticeChange?() }
+            if diskNotice != oldValue { onNoticeBarChange?() }
+        }
+    }
+    var conflict: ConflictNotice? {
+        didSet {
+            if conflict != oldValue { onNoticeBarChange?() }
         }
     }
 
-    /// Called when `diskNotice` changes.
-    @ObservationIgnored var onDiskNoticeChange: (() -> Void)?
+    /// Called when `diskNotice` or `conflict` changes.
+    @ObservationIgnored var onNoticeBarChange: (() -> Void)?
 
     var isEdited = false {
         didSet {

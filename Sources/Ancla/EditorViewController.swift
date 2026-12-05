@@ -1,5 +1,6 @@
 import AnclaCore
 import AnclaEditor
+import AnclaGit
 import AppKit
 
 /// The page of a note window: the text in a centred column that scrolls under the transparent title bar, the save
@@ -60,7 +61,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.textStorage?.delegate = self
         textView.taskBoxAt = { [weak self] index in self?.taskBox(at: index) }
         textView.onMarkedTextEnded = { [weak self] in self?.markedTextEnded() }
-        session.onDiskNoticeChange = { [weak self] in self?.showNoticeBar() }
+        session.onNoticeBarChange = { [weak self] in self?.showNoticeBar() }
         textView.linkAt = { [weak self] point in self?.link(at: point) }
         textView.followLink = { [weak self] hit, command in self?.follow(hit, newWindow: command) }
         textView.onHover = { [weak self] point, modifiers in self?.hover(at: point, modifiers: modifiers) }
@@ -260,9 +261,11 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     /// Called when the user asks to convert a note in another encoding to UTF-8.
     var onConvertToUTF8: (() -> Void)?
+    /// Called when the user keeps one side of the note's conflict.
+    var onKeepSide: ((ConflictSide) -> Void)?
 
-    /// Shows the session's notice about the file on disk, else the one about a note in another encoding, or hides
-    /// the bar; and makes the text read-only while the note cannot be saved.
+    /// Shows the session's notice about the file on disk, else the one about a conflict, else the one about a note
+    /// in another encoding, or hides the bar; and makes the text read-only while the note cannot be saved.
     func showNoticeBar() {
         textView.isEditable = !session.isReadOnly
         let wasHidden = noticeBar.isHidden
@@ -281,6 +284,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
                 }
             }
             noticeBar.show(notice.text, actions: actions)
+        } else if let conflict = session.conflict {
+            let mine = NoticeBar.Action(title: String(localized: "Keep Mine")) { [weak self] in self?.onKeepSide?(.mine) }
+            let theirs = NoticeBar.Action(title: String(localized: "Keep Theirs")) { [weak self] in self?.onKeepSide?(.theirs) }
+            noticeBar.show(conflict.text, detail: NoteSession.ConflictNotice.detail, actions: [mine, theirs])
         } else if case .otherEncoding(let encoding) = session.notice {
             let convert = NoticeBar.Action(title: String(localized: "Convert to UTF-8")) { [weak self] in
                 self?.onConvertToUTF8?()
@@ -317,6 +324,12 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     /// Replaces the text with the file's bytes as one undoable edit, so Undo brings the typed text back.
     private func useFileOnDisk(_ bytes: Data) {
+        replaceText(with: bytes, actionName: String(localized: "Use the File on Disk"))
+    }
+
+    /// Replaces the text with `bytes`, just written to the note's file, as one undoable edit named `actionName`:
+    /// Undo brings the earlier text back. The selection (clamped) and the scroll position stay.
+    func replaceText(with bytes: Data, actionName: String) {
         guard let storage = textView.textStorage else { return }
         if textView.hasMarkedText() { textView.unmarkText() }
         hideHoverLabel()
@@ -329,7 +342,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         storage.replaceCharacters(in: all, with: NSAttributedString(string: text, attributes: applier.theme.base))
         textView.didChangeText()
         textView.breakUndoCoalescing()
-        textView.undoManager?.setActionName(String(localized: "Use the File on Disk"))
+        textView.undoManager?.setActionName(actionName)
         session.adopt(bytes)
         restore(selection: selection, origin: origin)
         renderAll()

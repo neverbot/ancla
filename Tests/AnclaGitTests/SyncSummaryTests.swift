@@ -21,11 +21,12 @@ import Testing
 
     func make(
         noteEdited: Bool = false, notePath: String? = "alpha.md", status: GitStatus?, remote: RemoteInfo? = nil,
-        activity: SyncActivity = .idle, problem: SyncProblem? = nil, gitHubSignIn: Bool = true
+        activity: SyncActivity = .idle, problem: SyncProblem? = nil, gitHubSignIn: Bool = true,
+        canUndoMerge: Bool = false
     ) -> SyncSummary {
         SyncSummary.make(
             noteEdited: noteEdited, notePath: notePath, status: status, remote: remote, activity: activity,
-            problem: problem, gitHubSignIn: gitHubSignIn)
+            problem: problem, gitHubSignIn: gitHubSignIn, canUndoMerge: canUndoMerge)
     }
 
     let alpha = GitChange(path: "alpha.md", kind: .modified)
@@ -86,17 +87,24 @@ import Testing
 
     @Test func conflictsListTheirPathsAndOfferUndo() {
         let merging = status(changes: [alpha], conflicts: ["beta.md", "gamma.md"], state: .merging)
-        let summary = make(status: merging, remote: remote(), problem: .offline)
+        let summary = make(status: merging, remote: remote(), problem: .offline, canUndoMerge: true)
         #expect(summary.headline == .conflict)
         #expect(summary.lines == [.path("beta.md"), .path("gamma.md")])
-        // Syncing does nothing until every conflict is resolved.
+        // Syncing does nothing until the merge is concluded.
         #expect(summary.actions == [.save, .undoMerge])
     }
 
-    @Test func resolvedMergeCanSync() {
-        let resolved = make(status: status(changes: [alpha], state: .merging), remote: remote())
+    @Test func undoIsOfferedOnlyWhileTheMergeCanBeUndone() {
+        let merging = status(conflicts: ["beta.md"], state: .merging)
+        let edited = make(status: merging, remote: remote(), canUndoMerge: false)
+        #expect(edited.headline == .conflict)
+        #expect(edited.actions == [.save])
+    }
+
+    @Test func resolvedMergeIsConcludedBySaving() {
+        let resolved = make(status: status(changes: [alpha], state: .merging), remote: remote(), canUndoMerge: true)
         #expect(resolved.headline == .conflict)
-        #expect(resolved.actions == [.save, .syncNow, .undoMerge])
+        #expect(resolved.actions == [.save, .undoMerge])
     }
 
     @Test func unwrittenEditsCountWithTheFolder() {

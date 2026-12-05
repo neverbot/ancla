@@ -1,3 +1,4 @@
+import AnclaCore
 import AnclaGit
 import AppKit
 import Observation
@@ -75,7 +76,13 @@ private struct SyncPopoverView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(verbatim: SyncText.headline(summary.headline))
                 .fixedSize(horizontal: false, vertical: true)
-            if !summary.lines.isEmpty {
+            if summary.headline == .conflict {
+                conflicts(summary)
+                Text(verbatim: SyncText.renamedTwice)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !summary.lines.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(Array(summary.lines.enumerated()), id: \.offset) { _, line in
                         Text(verbatim: SyncText.line(line))
@@ -119,6 +126,37 @@ private struct SyncPopoverView: View {
         .accessibilityElement(children: .contain)
     }
 
+    /// The conflicted paths: a note opens on a click; any other file is resolved here, keeping one side.
+    private func conflicts(_ summary: SyncSummary) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(summary.lines.enumerated()), id: \.offset) { _, line in
+                let path = SyncText.line(line)
+                if LinkResolver.isMarkdown(path) {
+                    Button { model.perform(.openNote(path)) } label: {
+                        Text(verbatim: path).lineLimit(1).truncationMode(.middle)
+                    }
+                    .buttonStyle(.link)
+                    .accessibilityHint(Text(verbatim: String(localized: "Opens the note")))
+                } else {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: path).lineLimit(1).truncationMode(.middle)
+                        HStack(spacing: 6) {
+                            Button(String(localized: "Keep Mine")) { model.perform(.keep(.mine, path: path)) }
+                            Button(String(localized: "Keep Theirs")) { model.perform(.keep(.theirs, path: path)) }
+                        }
+                        .controlSize(.small)
+                        .disabled(model.isSyncing)
+                    }
+                }
+            }
+            if summary.hiddenLines > 0 {
+                Text(verbatim: String(format: String(localized: "and %lld more"), summary.hiddenLines))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.system(size: 11))
+    }
+
     private func buttons(_ actions: [SyncAction]) -> some View {
         ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
             Button(SyncText.title(action)) { model.perform(action) }
@@ -137,7 +175,7 @@ enum SyncText {
         case .syncing:
             String(localized: "Syncing…")
         case .conflict:
-            String(localized: "Some notes have changes from both sides. Open each one, keep what you want, and save.")
+            String(localized: "Changes here and on the remote touch the same lines. Open each note, keep what you want, and save.")
         case .problem(let problem):
             problemSentence(problem)
         case .noteUnsaved:
@@ -231,10 +269,15 @@ enum SyncText {
         case .caseCollision:
             String(localized: "The remote's changes rename files or folders by letter case only, which this Mac takes as the same name. Move your own files out of them and sync again.")
         case .fileFolder:
-            String(localized: "The remote has a file where this folder has a folder of the same name, or the other way round.")
+            String(localized: "The remote has a file where this folder has a folder of the same name, or the other way round. Rename one of them, save, and sync again.")
         case .submodule:
             String(localized: "The remote's changes touch a submodule, which ancla does not update.")
         }
+    }
+
+    /// Said under the conflicted paths: rename detection is off, so a renamed note can show under both names.
+    static var renamedTwice: String {
+        String(localized: "A note renamed on one side may show twice, under its old and new names.")
     }
 
     static func line(_ line: SyncSummary.Line) -> String {
@@ -271,6 +314,9 @@ enum SyncText {
         case .undoMerge: String(localized: "Undo the Merge")
         case .showInFinder: String(localized: "Show in Finder")
         case .keepFolder: String(localized: "Keep the Folder as It Is")
+        case .openNote(let path): path
+        case .keep(.mine, _): String(localized: "Keep Mine")
+        case .keep(.theirs, _): String(localized: "Keep Theirs")
         }
     }
 }

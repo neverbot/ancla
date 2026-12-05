@@ -131,7 +131,7 @@
 "Syncing…" = "Sincronizando…";
 "and %lld more" = "y %lld más";
 "This folder is not a git repository. Notes are saved as files only." = "Esta carpeta no es un repositorio git. Las notas se guardan solo como archivos.";
-"Some notes have changes from both sides. Open each one, keep what you want, and save." = "Algunas notas tienen cambios de las dos partes. Abre cada una, quédate con lo que quieras y guarda.";
+"Changes here and on the remote touch the same lines. Open each note, keep what you want, and save." = "Los cambios de aquí y los del remoto tocan las mismas líneas. Abre cada nota, quédate con lo que quieras y guarda.";
 "This note is not saved yet." = "Esta nota aún no está guardada.";
 "1 change is not saved yet." = "Hay 1 cambio sin guardar.";
 "%lld changes are not saved yet." = "Hay %lld cambios sin guardar.";
@@ -165,7 +165,7 @@
 "ancla cannot sync with this folder's remote address. Change it to HTTPS to sync." = "ancla no puede sincronizar con la dirección remota de esta carpeta. Cámbiala a HTTPS para sincronizar.";
 "The remote's changes include symbolic links, which ancla does not apply on its own." = "Los cambios del remoto incluyen enlaces simbólicos, que ancla no aplica por su cuenta.";
 "The remote's changes rename files or folders by letter case only, which this Mac takes as the same name. Move your own files out of them and sync again." = "Los cambios del remoto renombran archivos o carpetas cambiando solo mayúsculas y minúsculas, que este Mac toma como el mismo nombre. Saca de ellas tus propios archivos y vuelve a sincronizar.";
-"The remote has a file where this folder has a folder of the same name, or the other way round." = "El remoto tiene un archivo donde esta carpeta tiene una carpeta con el mismo nombre, o al revés.";
+"The remote has a file where this folder has a folder of the same name, or the other way round. Rename one of them, save, and sync again." = "El remoto tiene un archivo donde esta carpeta tiene una carpeta con el mismo nombre, o al revés. Cambia el nombre de uno de ellos, guarda y vuelve a sincronizar.";
 "The remote's changes touch a submodule, which ancla does not update." = "Los cambios del remoto afectan a un submódulo, que ancla no actualiza.";
 "Add %@" = "Añadir %@";
 "Update %@" = "Actualizar %@";
@@ -242,3 +242,10 @@
 "The saved sign-in could not be removed." = "No se ha podido eliminar la sesión guardada.";
 "The keychain is locked. Unlock it and try again." = "El llavero está bloqueado. Desbloquéalo y vuelve a intentarlo.";
 "The keychain did not allow it. Try again." = "El llavero no lo ha permitido. Vuelve a intentarlo.";
+"This note has changes from both sides. Edit it to keep what you want, then save." = "Esta nota tiene cambios de las dos partes. Edítala para quedarte con lo que quieras y guarda.";
+"This note still has conflict markers." = "Esta nota aún tiene marcas de conflicto.";
+"A note renamed on one side and changed on the other shows twice, under its old and new names. Keep the one you want and remove the other." = "Una nota renombrada en una parte y cambiada en la otra aparece dos veces, con su nombre antiguo y con el nuevo. Quédate con la que quieras y elimina la otra.";
+"A note renamed on one side may show twice, under its old and new names." = "Una nota renombrada en una parte puede aparecer dos veces, con su nombre antiguo y con el nuevo.";
+"Keep Mine" = "Conservar la mía";
+"Keep Theirs" = "Conservar la otra";
+"Opens the note" = "Abre la nota";

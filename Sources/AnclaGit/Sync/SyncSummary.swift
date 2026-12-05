@@ -18,6 +18,10 @@ public enum SyncAction: Equatable, Sendable {
     case enterIdentity
     /// Go back to the state before the merge that stopped at conflicts.
     case undoMerge
+    /// Show the note at this path.
+    case openNote(String)
+    /// Resolve the conflict on this path with one side's version.
+    case keep(ConflictSide, path: String)
     /// Show these paths of the folder in the file browser.
     case showInFinder([String])
     /// Accept the folder as an interrupted update left it: its files count as changes, and saving works again.
@@ -71,15 +75,17 @@ public struct SyncSummary: Equatable, Sendable {
     /// `status` is nil for a folder that is not a repository. `notePath` is the path of the note on the page, whose
     /// unwritten edits count as a change when its file does not differ yet. `gitHubSignIn` says whether the app can sign in to
     /// GitHub; without it a token is the only credential offered and access cannot be granted from the app.
+    /// `canUndoMerge` says whether the merge in progress can still be undone (nothing it wrote was changed since).
     ///
     /// The headline is the first that applies: not a repository, a conflict, syncing, a problem that needs the
     /// user (an operation started elsewhere counts), the note's or the folder's uncommitted changes, commits to
     /// send, commits to bring in, all saved. Lines are the problem's paths when it has some, the conflicted paths
     /// during a merge, otherwise the uncommitted changes. Save is offered while anything is not committed, Sync Now
-    /// while there is a remote and no conflict is left unresolved, then the problem's own action.
+    /// while there is a remote and no merge is in progress (saving concludes it), Undo the Merge while it can be
+    /// undone, then the problem's own action.
     public static func make(
         noteEdited: Bool, notePath: String?, status: GitStatus?, remote: RemoteInfo?, activity: SyncActivity,
-        problem: SyncProblem?, gitHubSignIn: Bool
+        problem: SyncProblem?, gitHubSignIn: Bool, canUndoMerge: Bool
     ) -> SyncSummary {
         guard let status else {
             return SyncSummary(headline: .notRepository, actions: noteEdited ? [.save] : [])
@@ -92,10 +98,9 @@ public struct SyncSummary: Equatable, Sendable {
 
         var actions: [SyncAction] = []
         if noteEdited || status.hasUncommittedChanges { actions.append(.save) }
-        // A merge with conflicts left cannot be concluded, so syncing would do nothing.
-        let unresolved = merging && !status.conflicts.isEmpty
-        if remote != nil, !unresolved { actions.append(.syncNow) }
-        if merging { actions.append(.undoMerge) }
+        // A merge is concluded by saving; syncing alone cannot bring in more changes until then.
+        if remote != nil, !merging { actions.append(.syncNow) }
+        if merging, canUndoMerge { actions.append(.undoMerge) }
         if let shown { actions += shown.fixes(remote: remote, gitHubSignIn: gitHubSignIn) }
 
         let headline: Headline

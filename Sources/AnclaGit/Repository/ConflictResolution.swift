@@ -9,6 +9,19 @@ public enum ConflictSide: Equatable, Sendable {
     case theirs
 }
 
+/// What `GitRepository.resolve(saved:)` did with the notes the user saved.
+public struct SavedResolution: Equatable, Sendable {
+    /// Recorded as resolved, sorted.
+    public var resolved: [String]
+    /// Still in conflict because their files hold conflict markers, sorted.
+    public var marked: [String]
+
+    public init(resolved: [String], marked: [String]) {
+        self.resolved = resolved
+        self.marked = marked
+    }
+}
+
 extension GitRepository {
     /// Whether `data` still holds a conflict marker: a line starting with `<<<<<<< ` or `>>>>>>> ` (a `=======`
     /// line only counts between them, so it never matters alone). Matched as plain text, so a note that quotes a
@@ -69,6 +82,24 @@ extension GitRepository {
         }
         try GitError.call { git_index_add_bypath(index, path) }
         try GitError.call { git_index_write(index) }
+    }
+
+    /// Records as resolved each of `paths` (notes the user saved) that is in conflict and whose file holds no
+    /// conflict marker any more. Paths not in conflict are left alone; outside a merge nothing happens. A file
+    /// that still holds a marker stays in conflict and is returned in `marked`.
+    public func resolve(saved paths: [String]) throws -> SavedResolution {
+        guard state == .merging, !hasInterruptedUpdate else { return SavedResolution(resolved: [], marked: []) }
+        let conflicted = Set(try status().conflicts)
+        var resolution = SavedResolution(resolved: [], marked: [])
+        for path in Set(paths).sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) where conflicted.contains(path) {
+            do {
+                try markResolved(path: path)
+                resolution.resolved.append(path)
+            } catch let error as GitError where error.kind == .mergeConflict {
+                resolution.marked.append(path)
+            }
+        }
+        return resolution
     }
 
     /// Whether `undoMerge(snapshot)` would go ahead: the merge is still in progress and every file it wrote still

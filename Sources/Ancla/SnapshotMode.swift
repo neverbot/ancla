@@ -514,7 +514,39 @@ enum SnapshotMode {
                     print("snapshot: git-popover-\(item.name): \(shown), \(controller.syncPopover.model.summary.headline)")
                 }
             }
-        } + [gitPopoverToggle]
+        } + [gitPopoverToggle] + gitConflict
+    }
+
+    /// A note in conflict, with its notice before and after a save that left markers in, and the popover listing
+    /// a conflicted note and a conflicted picture, by day and by night.
+    private static var gitConflict: [Step] {
+        let merging = gitStatus(conflicts: ["images/photo.png", "readme.md"], state: .merging)
+        let notes: [(name: String, state: GitController.SnapshotState)] = [
+            ("note", .init(status: merging, remote: gitRemote, canUndoMerge: true)),
+            ("note-marked", .init(status: merging, remote: gitRemote, stillMarked: ["readme.md"])),
+        ]
+        let appearances: [Appearance] = [.day, .night]
+        return appearances.flatMap { appearance in
+            notes.map { item in
+                note("git-conflict-\(item.name)-\(appearance.rawValue)") { controller in
+                    if appearance == .night { await look(appearance: appearance) }
+                    await showGit(item.state)
+                    let bar = controller.editor.noticeBar
+                    print("snapshot: git-conflict-\(item.name): notice \(bar.isHidden ? "hidden" : "shown"), buttons \(bar.actionTitles), indicator \(controller.editor.indicator.state)")
+                }
+            }
+        } + appearances.map { appearance in
+            note("git-conflict-popover-\(appearance.rawValue)", window: { $0.syncPopover.window }, cleanup: { controller in
+                controller.syncPopover.close()
+            }) { controller in
+                if appearance == .night { await look(appearance: appearance) }
+                await showGit(.init(status: merging, remote: gitRemote, canUndoMerge: true))
+                controller.showSyncPopover()
+                try? await Task.sleep(for: .milliseconds(300))
+                let summary = controller.syncPopover.model.summary
+                print("snapshot: git-conflict-popover: \(summary.headline), lines \(summary.lines), actions \(summary.actions)")
+            }
+        }
     }
 
     /// Clicks the indicator twice through the event queue, as the user would, and reports whether the popover is
@@ -715,7 +747,95 @@ enum SnapshotMode {
             await waitForPull(controller, showing: "# Alpha, changed while blocked")
             report("git-pull-blocked, saved", controller, expecting: "# Alpha, changed while blocked")
         },
+    ] + gitConflictClones }
+
+    /// A conflict made for real between the two clones: kept from the other side (and Undo bringing the markers
+    /// back), resolved by editing the markers away, and undone.
+    private static var gitConflictClones: [Step] { [
+        gitPullStep("git-conflict-keep") { _ in
+            guard let (controller, git, _, theirs) = await makeConflict("git-conflict-keep") else { return }
+            controller.editor.onKeepSide?(.theirs)
+            await waitUntil(seconds: 15) { !git.isBusy && !git.isMerging && controller.editor.textView.string.hasPrefix(theirs) }
+            conflictReport("git-conflict-keep, kept theirs", controller)
+            controller.editor.textView.undoManager?.undo()
+            await settle(controller.editor)
+            let marked = controller.editor.textView.string.contains("<<<<<<< mine")
+            print("snapshot: git-conflict-keep: after Undo, markers back \(marked), edited \(controller.session.isEdited)")
+            controller.editor.textView.undoManager?.redo()
+            await settle(controller.editor)
+            print("snapshot: git-conflict-keep: after Redo, shows theirs \(controller.editor.textView.string.hasPrefix(theirs)), edited \(controller.session.isEdited)")
+        },
+        gitPullStep("git-conflict-edit") { _ in
+            guard let (controller, git, mine, theirs) = await makeConflict("git-conflict-edit") else { return }
+            // Saved with the markers still in: the conflict stays.
+            controller.save()
+            await waitUntil(seconds: 10) { !git.isBusy && controller.session.conflict == .stillMarked }
+            conflictReport("git-conflict-edit, saved with markers", controller)
+            let text = controller.editor.textView.string
+            guard let start = text.range(of: "<<<<<<< mine\n"), let end = text.range(of: ">>>>>>> origin\n") else {
+                return print("snapshot: git-conflict-edit: no markers")
+            }
+            let settled = "# Alpha, both: \(mine.dropFirst(2)) and \(theirs.dropFirst(2))\n"
+            let textView = controller.editor.textView
+            let range = NSRange(start.lowerBound..<end.upperBound, in: text)
+            textView.setSelectedRange(range)
+            textView.insertText(settled, replacementRange: range)
+            await settle(controller.editor)
+            controller.save()
+            await waitUntil(seconds: 15) { !git.isBusy && !git.isMerging }
+            conflictReport("git-conflict-edit, saved without markers", controller)
+        },
+        gitPullStep("git-conflict-undo") { _ in
+            guard let (controller, git, mine, _) = await makeConflict("git-conflict-undo") else { return }
+            let canUndo = git.canUndoMerge
+            let undone = await git.undoMerge()
+            await waitUntil(seconds: 10) { controller.editor.textView.string.hasPrefix(mine) }
+            print("snapshot: git-conflict-undo: could undo \(canUndo), undone \(undone), shows mine \(controller.editor.textView.string.hasPrefix(mine)), ahead \(git.status?.ahead ?? -1), behind \(git.status?.behind ?? -1), merging \(git.isMerging)")
+        } cleanup: { _ in
+            // Saving merges again; keeping mine concludes it, so the clones end in step.
+            guard let controller = workspace?.windows[pullNote], let git = workspace?.git else { return }
+            controller.save()
+            await waitUntil(seconds: 15) { !git.isBusy && git.isMerging }
+            controller.editor.onKeepSide?(.mine)
+            await waitUntil(seconds: 15) { !git.isBusy && !git.isMerging }
+            conflictReport("git-conflict-undo, kept mine", controller)
+        },
     ] }
+
+    /// Opens the user's clone, pushes a new first line of `pullNote` from the other clone, types another first line
+    /// in the note and saves: the save merges and stops at the conflict.
+    private static func makeConflict(
+        _ name: String
+    ) async -> (NoteWindowController, GitController, mine: String, theirs: String)? {
+        await openWorkClone()
+        guard let controller = workspace?.windows[pullNote], let git = workspace?.git else {
+            print("snapshot: \(name): no note")
+            return nil
+        }
+        await waitUntil(seconds: 10) { git.pullSchedule.lastPull != nil && !git.isBusy }
+        let theirs = await pushFromOtherClone(firstLine: "# Alpha, theirs \(stamp())")
+        let mine = "# Alpha, mine \(stamp())"
+        let textView = controller.editor.textView
+        let firstLine = (textView.string as NSString).lineRange(for: NSRange(location: 0, length: 0))
+        textView.setSelectedRange(firstLine)
+        textView.insertText(mine + "\n", replacementRange: firstLine)
+        await settle(controller.editor)
+        controller.save()
+        await waitUntil(seconds: 15) {
+            !git.isBusy && git.isMerging && controller.editor.textView.string.contains("<<<<<<< mine")
+        }
+        await settle(controller.editor)
+        conflictReport("\(name), conflict", controller)
+        return (controller, git, mine, theirs)
+    }
+
+    private static func conflictReport(_ name: String, _ controller: NoteWindowController) {
+        let git = workspace?.git
+        let markers = controller.editor.textView.string.contains("<<<<<<< mine")
+        let notice = controller.session.conflict.map { "\($0)" } ?? "none"
+        let status = git?.status.map { "state \($0.state), conflicts \($0.conflicts), ahead \($0.ahead), behind \($0.behind)" } ?? "none"
+        print("snapshot: \(name): markers \(markers), conflict notice \(notice), bar \(controller.editor.noticeBar.isHidden ? "hidden" : "shown"), edited \(controller.session.isEdited), indicator \(controller.editor.indicator.state.dot), can undo \(git?.canUndoMerge ?? false), \(status), problem \(git?.problem.map { "\($0)" } ?? "none")")
+    }
 
     private static func gitPullStep(
         _ name: String, window: (@MainActor (NoteWindowController?) -> NSWindow?)? = nil,

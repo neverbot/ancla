@@ -43,6 +43,11 @@ final class GitController {
     /// The identity the signed-in GitHub account suggests, once asked. It only prefills the identity sheet; commits
     /// never carry it until the user confirms it there.
     var gitHubIdentity: GitIdentity?
+    /// Whether the merge that stopped at conflicts can still be undone: nothing it wrote was changed since. Read
+    /// with the repository's state.
+    private(set) var canUndoMerge = false
+    /// Conflicted notes the user saved with conflict markers still in them.
+    private(set) var stillMarked: Set<String> = []
 
     /// The credential saved for a host, without its secret.
     enum AccountState: Equatable {
@@ -78,6 +83,12 @@ final class GitController {
     @ObservationIgnored var onIdentityNeeded: (() -> Void)?
     /// GitHub was asked for its suggested identity since the account last changed.
     @ObservationIgnored private var askedGitHubIdentity = false
+    /// What the merge that stopped at conflicts wrote, for undoing it; nil once it ended or when it was started
+    /// before the folder opened.
+    @ObservationIgnored private var mergeSnapshot: MergeSnapshot?
+    /// Notes written since the last save reached the repository; a conflicted one among them without markers is
+    /// resolved by the next save.
+    @ObservationIgnored private var savedNotes: Set<String> = []
 
     init(root: URL, credentials: AccountCredentials, client: any SmartHTTPClient = URLSessionSmartHTTPClient()) {
         self.root = root
@@ -94,6 +105,19 @@ final class GitController {
 
     /// Whether an operation runs or is about to.
     var isBusy: Bool { activity == .syncing || isOpening }
+
+    /// Whether a merge waits to be concluded: conflicts are left, or all are resolved and the next save commits it.
+    var isMerging: Bool {
+        guard let status else { return false }
+        if case .other = status.state { return false }
+        return status.state == .merging || !status.conflicts.isEmpty
+    }
+
+    /// Whether `path` is in conflict in the merge in progress.
+    func isConflicted(_ path: String) -> Bool {
+        guard isMerging, let status else { return false }
+        return status.conflicts.contains(path)
+    }
 
     /// The host of the remote's HTTPS address, the one credentials are saved for; nil for any other address.
     var remoteHost: String? {
@@ -179,12 +203,28 @@ final class GitController {
     private func readState() async throws {
         stateSequence += 1
         let sequence = stateSequence
-        let (status, remote, identity) = try await worker.withRepository { repository in
-            (try repository.status(), try repository.remoteInfo(), repository.configuredIdentity())
+        let snapshot = mergeSnapshot
+        let (status, remote, identity, undoable) = try await worker.withRepository { repository in
+            (try repository.status(), try repository.remoteInfo(), repository.configuredIdentity(),
+             snapshot.map { repository.canUndoMerge($0) } ?? false)
         }
         guard !isClosed, sequence == stateSequence else { return }
         apply(status: status, remote: remote)
+        applyMerge(undoable: undoable)
         if repositoryIdentity != identity { repositoryIdentity = identity }
+    }
+
+    /// Follows the merge in progress: once it ended, its snapshot and the notes saved with markers are dropped.
+    private func applyMerge(undoable: Bool) {
+        if !isMerging {
+            mergeSnapshot = nil
+            if !stillMarked.isEmpty { stillMarked = [] }
+        } else if let status {
+            let marked = stillMarked.intersection(status.conflicts)
+            if marked != stillMarked { stillMarked = marked }
+        }
+        let canUndo = undoable && mergeSnapshot != nil && isMerging
+        if canUndoMerge != canUndo { canUndoMerge = canUndo }
     }
 
     private func apply(status: GitStatus, remote: RemoteInfo?) {
@@ -221,10 +261,16 @@ final class GitController {
     }
 
     /// Brings in the remote's changes and sends the commits it lacks, committing nothing; waits like `save` while
-    /// another operation runs. Does nothing without a remote.
+    /// another operation runs. Does nothing without a remote, or while a merge waits to be concluded by a save.
     func syncNow() {
-        guard isOpening || remote != nil else { return }
+        guard isOpening || remote != nil, !isMerging else { return }
         save(reason: .syncOnly)
+    }
+
+    /// The note at `path` was written to the folder. During a merge, the next save records its conflict as
+    /// resolved when the file no longer holds conflict markers.
+    func noteSaved(_ path: String) {
+        savedNotes.insert(path)
     }
 
     /// The pending request that covers both: any save commits, and a manual one wins over an automatic one.
@@ -263,8 +309,14 @@ final class GitController {
         let sequence = stateSequence
         let appIdentity = self.appIdentity()
         let earlier = problem
+        // Only a save resolves the notes saved before it; syncing alone leaves them for the next save.
+        let saved: [String] = if case .save(let reason) = operation, reason != .syncOnly { Array(savedNotes) } else { [] }
+        if !saved.isEmpty { savedNotes = [] }
+        let earlierSnapshot = mergeSnapshot
         do {
-            let (report, used, identity) = try await worker.withRepository { repository in
+            let (report, used, identity, resolution, undoable) = try await worker.withRepository { repository in
+                // Conflicted notes saved without markers are resolved first, so the save can conclude the merge.
+                let resolution = try repository.resolve(saved: saved)
                 let used = try repository.remoteInfo()
                 // Read afresh: the repository's own identity may have been set outside the app.
                 let identity = IdentityDecision(
@@ -280,11 +332,30 @@ final class GitController {
                     // The identity signs a merge commit; a folder with uncommitted changes is never merged into.
                     request = SyncRequest(commitMessage: nil, identity: identity, push: false)
                 }
-                return (try SyncEngine.run(request, in: repository, context: context), used, identity)
+                let report = try SyncEngine.run(request, in: repository, context: context)
+                let snapshot: MergeSnapshot? = if case .conflicts(_, let snapshot)? = report.integrate {
+                    snapshot
+                } else {
+                    earlierSnapshot
+                }
+                let undoable = snapshot.map { repository.canUndoMerge($0) } ?? false
+                return (report, used, identity, resolution, undoable)
             }
             remote = used
             guard !isClosed else { return }
-            if sequence == stateSequence { apply(status: report.status, remote: used) }
+            var written = report.changed
+            if case .conflicts(_, let snapshot)? = report.integrate {
+                // A new merge: what an earlier one left no longer applies.
+                mergeSnapshot = snapshot
+                stillMarked = []
+                written = Array(Set(written).union(snapshot.paths))
+            }
+            stillMarked.subtract(resolution.resolved)
+            stillMarked.formUnion(resolution.marked)
+            if sequence == stateSequence {
+                apply(status: report.status, remote: used)
+                applyMerge(undoable: undoable)
+            }
             problem = report.integrate.flatMap { SyncProblem(integrate: $0) }
             // A pull commits nothing: changes a save could not commit for want of a name still need one.
             if operation == .pull, problem == nil, earlier == .identityMissing, identity == nil,
@@ -299,7 +370,7 @@ final class GitController {
             if let committed = report.committed {
                 Self.log.info("Saved as commit \(committed.hex, privacy: .public)")
             }
-            if !report.changed.isEmpty { onFilesChanged?(report.changed) }
+            if !written.isEmpty { onFilesChanged?(written.sorted()) }
         } catch {
             guard !isClosed else { return }
             var found = SyncProblem(error: error, host: hosts.last, remote: remote)
@@ -317,6 +388,8 @@ final class GitController {
             }
             // A pull counts even when it failed, so a remote that fails is tried again only after a full interval.
             if remote != nil, found != .identityMissing || operation == .pull { pullSchedule.pulled(at: Date()) }
+            // Notes saved for a save that did not run are resolved by the next one.
+            savedNotes.formUnion(saved)
             try? await readState()
         }
         guard !isClosed else { return }
@@ -460,6 +533,64 @@ final class GitController {
         try? await readState()
     }
 
+    // MARK: - Conflicts
+
+    /// Resolves the conflict on `path` with `side`'s version, written into the folder (or the file removed when
+    /// that side deleted it). Returns false, changing nothing, when the repository refuses. The worker writes the
+    /// folder holding `folderLock`; nothing here waits on it from the main actor.
+    func keep(_ side: ConflictSide, path: String) async -> Bool {
+        guard isRepository, !isClosed else { return false }
+        do {
+            try await worker.withRepository { repository in try repository.keep(side, path: path) }
+        } catch {
+            Self.log.error("A side of a conflict was not kept: \(Self.describe(error), privacy: .private)")
+            try? await readState()
+            return false
+        }
+        guard !isClosed else { return true }
+        stillMarked.remove(path)
+        try? await readState()
+        return true
+    }
+
+    /// Whether the merge in progress has no conflict left, so the next save concludes it.
+    var mergeIsResolved: Bool {
+        guard isMerging, let status else { return false }
+        return status.conflicts.isEmpty
+    }
+
+    /// Ends the merge that stopped at conflicts and puts back what the folder held before it; the folder's own
+    /// commits stay. Returns false when the repository refuses (a file the merge wrote was changed since).
+    func undoMerge() async -> Bool {
+        guard isRepository, !isBusy, !isClosed, let snapshot = mergeSnapshot else { return false }
+        activity = .syncing
+        defer {
+            if !isClosed {
+                activity = .idle
+                runPendingSave()
+            }
+        }
+        do {
+            let unrestored = try await worker.withRepository { repository in try repository.undoMerge(snapshot) }
+            if !unrestored.isEmpty {
+                Self.log.info("Undoing the merge left \(unrestored.count, privacy: .public) files as they were")
+            }
+        } catch {
+            Self.log.error("The merge was not undone: \(Self.describe(error), privacy: .private)")
+            guard !isClosed else { return false }
+            try? await readState()
+            return false
+        }
+        guard !isClosed else { return true }
+        mergeSnapshot = nil
+        stillMarked = []
+        // The remote's changes would come straight back: the next pull waits a full interval.
+        pullSchedule.pulled(at: Date())
+        try? await readState()
+        onFilesChanged?(snapshot.paths)
+        return true
+    }
+
     // MARK: - Remote address
 
     /// Changes the remote's fetch address to `url`, an HTTPS address the user confirmed, then syncs. Returns false
@@ -490,6 +621,8 @@ final class GitController {
         var lastSynced: Date?
         var repositoryIdentity: GitIdentity?
         var account: AccountState = .none
+        var canUndoMerge = false
+        var stillMarked: Set<String> = []
     }
 
     /// Shows `state` and stops reading the folder, so the snapshot keeps it. Only in snapshot runs.
@@ -508,6 +641,8 @@ final class GitController {
         lastSynced = state.lastSynced
         repositoryIdentity = state.repositoryIdentity
         account = state.account
+        canUndoMerge = state.canUndoMerge
+        stillMarked = state.stillMarked
     }
 
     /// An error's message for the log. Library errors are redacted already.

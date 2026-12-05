@@ -75,6 +75,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         }
         editor.onKeyDown = { [weak self] in self?.navigation.conceal() }
         editor.onConvertToUTF8 = { [weak self] in self?.convertToUTF8() }
+        editor.onKeepSide = { [weak self] side in self?.keep(side) }
 
         model.onOpen = { [weak self] path, line, newWindow in
             self?.open(path, scrollingTo: line.map { .line($0) }, newWindow: newWindow)
@@ -141,6 +142,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             {
                 workspace.rebuildIndex()
             }
+            git?.noteSaved(session.path)
             return true
         } catch is NoteFile.ChangedOnDisk {
             // The notice about the change shows; the user chooses which text stays.
@@ -471,12 +473,14 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         let remote = status == nil ? nil : git?.remote
         let activity = git?.activity ?? .idle
         let problem = git?.problem
+        showConflict()
         editor.indicator.state = SyncIndicatorState.make(
             noteEdited: session.isEdited, status: status, hasRemote: remote != nil, activity: activity,
             problem: problem)
         var summary = SyncSummary.make(
             noteEdited: session.isEdited, notePath: session.path, status: status, remote: remote,
-            activity: activity, problem: problem, gitHubSignIn: workspace?.canSignInToGitHub ?? false)
+            activity: activity, problem: problem, gitHubSignIn: workspace?.canSignInToGitHub ?? false,
+            canUndoMerge: git?.canUndoMerge ?? false)
         summary.actions = summary.actions.filter(isAvailable)
         let model = syncPopover.model
         if model.summary != summary { model.summary = summary }
@@ -489,10 +493,11 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     /// The popover's actions this window can run.
     private func isAvailable(_ action: SyncAction) -> Bool {
         switch action {
-        case .save, .syncNow, .useHTTPSAddress, .showInFinder, .keepFolder, .useToken, .enterIdentity: true
+        case .save, .syncNow, .useHTTPSAddress, .showInFinder, .keepFolder, .useToken, .enterIdentity, .undoMerge,
+             .openNote, .keep:
+            true
         case .signIn: workspace?.canSignInToGitHub == true
         case .allowAccess: workspace?.gitHubApp?.installationURL != nil
-        case .undoMerge: false
         }
     }
 
@@ -529,7 +534,74 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             syncPopover.close()
             if let url = workspace?.gitHubApp?.installationURL { NSWorkspace.shared.open(url) }
         case .undoMerge:
-            break
+            undoMerge()
+        case .openNote(let path):
+            syncPopover.close()
+            open(path, scrollingTo: nil, newWindow: false)
+        case .keep(let side, let path):
+            keepFile(side, path: path)
+        }
+    }
+
+    // MARK: - Conflicts
+
+    /// Shows the conflict notice while the note is in conflict in a merge from the remote.
+    private func showConflict() {
+        let conflict: NoteSession.ConflictNotice? = if let git, git.isConflicted(session.path) {
+            git.stillMarked.contains(session.path) ? .stillMarked : .unresolved
+        } else {
+            nil
+        }
+        if session.conflict != conflict { session.conflict = conflict }
+    }
+
+    /// Resolves the note's conflict with one side's version and shows it as one undoable replacement, so Undo
+    /// brings back the text with the conflict markers. Once no conflict is left, saving concludes the merge.
+    private func keep(_ side: ConflictSide) {
+        guard let git else { return }
+        let path = session.path
+        Task {
+            guard await git.keep(side, path: path) else { return NSSound.beep() }
+            // The window may show another note by now; the file was written either way.
+            if session.path == path, !showKept(side) { fileChangedOnDisk(settled: true) }
+            concludeIfResolved()
+        }
+    }
+
+    /// Shows the note's file, just written by keeping `side`, in place of the text. False when it cannot be shown
+    /// as an edit (the file is gone, or is not UTF-8 text): the caller compares the note with the file instead.
+    private func showKept(_ side: ConflictSide) -> Bool {
+        guard let bytes = try? session.files.read(session.path), NoteFile(onDisk: bytes).problem == nil else {
+            return false
+        }
+        let name = side == .mine ? String(localized: "Keep Mine") : String(localized: "Keep Theirs")
+        editor.replaceText(with: bytes, actionName: name)
+        return true
+    }
+
+    /// Resolves a conflicted file that is not a note with one side's version, from the popover.
+    private func keepFile(_ side: ConflictSide, path: String) {
+        guard let git else { return }
+        Task {
+            guard await git.keep(side, path: path) else { return NSSound.beep() }
+            workspace?.filesChanged(FolderWatcher.Batch(changed: [path]))
+            concludeIfResolved()
+        }
+    }
+
+    /// Once the merge has no conflict left, saves: the save writes the notes, commits the merge and pushes it.
+    private func concludeIfResolved() {
+        guard let git, git.mergeIsResolved else { return }
+        workspace?.saveAndSync()
+    }
+
+    /// Ends the merge and puts the folder back as it was before it; refused, with a beep, once a file it wrote
+    /// was changed.
+    private func undoMerge() {
+        guard let git else { return }
+        syncPopover.close()
+        Task {
+            if !(await git.undoMerge()) { NSSound.beep() }
         }
     }
 

@@ -262,6 +262,40 @@ import Testing
         #expect(status.behind == 0)
     }
 
+    @Test func savedNotesWithoutMarkersAreResolved() throws {
+        let diverged = try diverge(
+            mine: { root in
+                try Fixture.write(mine, "alpha.md", in: root)
+                try Fixture.write("Ipsum, mine.\n", "beta.md", in: root)
+            },
+            theirs: { root in
+                try Fixture.write(theirs, "alpha.md", in: root)
+                try Fixture.write("Ipsum, theirs.\n", "beta.md", in: root)
+            }
+        )
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        let (paths, _) = try conflicts(result)
+        #expect(paths == ["alpha.md", "beta.md"])
+
+        let settled = "Line one.\nBoth two.\nLine three.\n"
+        try Fixture.write(settled, "alpha.md", in: a)
+        let resolution = try repository.resolve(saved: ["alpha.md", "beta.md", "gamma.md"])
+        #expect(resolution.resolved == ["alpha.md"])
+        #expect(resolution.marked == ["beta.md"])
+        #expect(try repository.status().conflicts == ["beta.md"])
+        #expect(repository.state == .merging)
+    }
+
+    @Test func resolvingSavedNotesOutsideAMergeDoesNothing() throws {
+        let pair = try Fixture.remotePair()
+        try Fixture.write(threeLines, "alpha.md", in: pair.a)
+        try Fixture.commitAll(in: pair.a)
+        let repository = try #require(try GitRepository.open(pair.a))
+        let resolution = try repository.resolve(saved: ["alpha.md"])
+        #expect(resolution == SavedResolution(resolved: [], marked: []))
+    }
+
     @Test func keepTheirsWritesTheirVersionExactly() throws {
         let diverged = try conflictOnLineTwo()
         let a = diverged.pair.a
