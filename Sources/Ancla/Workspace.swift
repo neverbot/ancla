@@ -118,10 +118,11 @@ final class Workspace {
         accessedFolder = nil
         if let previous = git {
             git = nil
-            // With automatic saving on, the folder's changes are committed before it is let go, as at quit; closing
-            // waits for that on the worker.
-            if savesOnItsOwn(previous) { _ = previous.saveBeforeLeaving(limit: Self.quitLimit) {} }
+            // With automatic saving on, the folder's changes are committed before it is let go, as at quit; the
+            // repository is released only once that save has run.
+            let saving = savesOnItsOwn(previous) ? previous.saveBeforeLeaving(limit: Self.quitLimit) {} : nil
             Task {
+                await saving?.value
                 await previous.close()
                 previousFolder?.stopAccessingSecurityScopedResource()
             }
@@ -294,7 +295,7 @@ final class Workspace {
         pullTimer?.invalidate()
         pullTimer = nil
         guard savesOnItsOwn, let git else { return false }
-        return git.saveBeforeLeaving(limit: Self.quitLimit, done: done)
+        return git.saveBeforeLeaving(limit: Self.quitLimit, done: done) != nil
     }
 
     // MARK: - Identity and accounts

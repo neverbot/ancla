@@ -652,13 +652,15 @@ final class GitController {
     /// opens, on the worker, after stopping the operation that runs now; nothing else runs afterwards. The remote's
     /// changes are not brought in. Calls `done` once that ends, or once `limit` passed, whichever comes first; the
     /// push stops then, a commit not yet started never starts, and a commit already running is waited for. Returns
-    /// false, without calling `done`, when nothing is worth waiting for: no repository, a merge in progress, or
-    /// changes and no name and email address to sign them with. The notes must be written to the folder first.
-    func saveBeforeLeaving(limit: Duration, done: @escaping @MainActor () -> Void) -> Bool {
-        guard isRepository, !isClosed, !isMerging else { return false }
+    /// nil, without calling `done`, when nothing is worth waiting for: no repository, a merge in progress, or
+    /// changes and no name and email address to sign them with; otherwise the task that runs the save, which must be
+    /// awaited before `close()` so the save reaches the worker before the repository is released. The notes must be
+    /// written to the folder first.
+    func saveBeforeLeaving(limit: Duration, done: @escaping @MainActor () -> Void) -> Task<Void, Never>? {
+        guard isRepository, !isClosed, !isMerging else { return nil }
         let appIdentity = self.appIdentity()
         let known = IdentityDecision(repository: repositoryIdentity, app: appIdentity, suggestion: nil).identity
-        if known == nil, status?.hasUncommittedChanges != false { return false }
+        if known == nil, status?.hasUncommittedChanges != false { return nil }
         isClosed = true
         pendingSave = nil
         statusTask?.cancel()
@@ -695,7 +697,7 @@ final class GitController {
         for mode in QuitEnding.modes { RunLoop.main.add(timer, forMode: mode) }
         ending.timer = timer
         let worker = self.worker
-        Task.detached {
+        let job = Task.detached {
             let started = ContinuousClock.now
             do {
                 let result = try await worker.withRepository { repository in
@@ -710,7 +712,7 @@ final class GitController {
             }
             QuitEnding.onMainRunLoop { ending.finish() }
         }
-        return true
+        return job
     }
 
     private nonisolated static func seconds(_ duration: Duration) -> TimeInterval {
