@@ -36,38 +36,60 @@ public final class GitRepository {
 
     deinit { git_repository_free(pointer) }
 
-    /// Opens the repository whose `.git` folder is directly inside `root`. Returns nil when there is none, when
-    /// `.git` is a link or a file pointing elsewhere, and for bare repositories and linked worktrees. Throws
-    /// `GitError` with `.notOwned` when the folder belongs to another user.
+    /// Opens the repository whose `.git` folder is directly inside `root` and whose working folder is `root`.
+    /// Returns nil when there is none, when `.git` is a link or a file pointing elsewhere, for bare repositories,
+    /// linked worktrees, a `core.worktree` or `commondir` that points elsewhere. Throws `GitError` with
+    /// `.notOwned` when the folder belongs to another user.
     public static func open(_ root: URL) throws -> GitRepository? {
         try GitRuntime.start()
+        let gitFolder = root.appendingPathComponent(".git")
         var info = stat()
-        guard lstat(root.appendingPathComponent(".git").path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
+        guard lstat(gitFolder.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+        var repo: OpaquePointer?
+        // `.git` itself is the start path and nothing is appended or searched, so `root` is never taken for the
+        // git folder even when it looks like one.
+        let flags = GIT_REPOSITORY_OPEN_NO_SEARCH.rawValue | GIT_REPOSITORY_OPEN_NO_DOTGIT.rawValue
+        git_error_clear()
+        let code = git_repository_open_ext(&repo, gitFolder.path, UInt32(flags), nil)
+        if code == GIT_ENOTFOUND.rawValue {
+            git_error_clear()
             return nil
         }
-        var repo: OpaquePointer?
-        let code = git_repository_open_ext(&repo, root.path, UInt32(GIT_REPOSITORY_OPEN_NO_SEARCH.rawValue), nil)
-        if code == GIT_ENOTFOUND.rawValue { return nil }
         try GitError.check(code)
         guard let repo else { return nil }
         let repository = GitRepository(pointer: repo, root: root)
         guard git_repository_is_bare(repo) == 0, git_repository_is_worktree(repo) == 0 else { return nil }
+        guard let workdir = git_repository_workdir(repo).map({ String(cString: $0) }),
+              let commondir = git_repository_commondir(repo).map({ String(cString: $0) }),
+              let gitdir = git_repository_path(repo).map({ String(cString: $0) }),
+              let realRoot = realPath(root.path), let realGitFolder = realPath(gitFolder.path),
+              realPath(workdir) == realRoot, realPath(gitdir) == realGitFolder, realPath(commondir) == realGitFolder
+        else { return nil }
         // Added before any other call, so no setting has been read and cached from the repository's own file.
         try repository.addOverrides()
         return repository
     }
 
+    private static func realPath(_ path: String) -> String? {
+        guard let resolved = Darwin.realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
     private func addOverrides() throws {
         var config: OpaquePointer?
-        try GitError.check(git_repository_config(&config, pointer))
+        try GitError.call { git_repository_config(&config, pointer) }
         defer { git_config_free(config) }
         var backend: UnsafeMutablePointer<git_config_backend>?
         let text = Array(Self.overrides.utf8)
-        try GitError.check(text.withUnsafeBufferPointer { buffer in
-            buffer.withMemoryRebound(to: CChar.self) { characters in
-                git_config_backend_from_string(&backend, characters.baseAddress, characters.count, nil)
+        try GitError.call {
+            text.withUnsafeBufferPointer { buffer in
+                buffer.withMemoryRebound(to: CChar.self) { characters in
+                    git_config_backend_from_string(&backend, characters.baseAddress, characters.count, nil)
+                }
             }
-        })
+        }
+        git_error_clear()
         let code = git_config_add_backend(config, backend, GIT_CONFIG_LEVEL_APP, pointer, 1)
         if code < 0 {
             backend?.pointee.free(backend)
@@ -109,11 +131,15 @@ public final class GitRepository {
     /// The effective boolean value of `name`, or nil when nothing sets it.
     func configBool(_ name: String) throws -> Bool? {
         var config: OpaquePointer?
-        try GitError.check(git_repository_config(&config, pointer))
+        try GitError.call { git_repository_config(&config, pointer) }
         defer { git_config_free(config) }
         var value: Int32 = 0
+        git_error_clear()
         let code = git_config_get_bool(&value, config, name)
-        if code == GIT_ENOTFOUND.rawValue { return nil }
+        if code == GIT_ENOTFOUND.rawValue {
+            git_error_clear()
+            return nil
+        }
         try GitError.check(code)
         return value != 0
     }
@@ -121,12 +147,16 @@ public final class GitRepository {
     /// The effective string value of `name`, or nil when nothing sets it.
     func configString(_ name: String) throws -> String? {
         var config: OpaquePointer?
-        try GitError.check(git_repository_config(&config, pointer))
+        try GitError.call { git_repository_config(&config, pointer) }
         defer { git_config_free(config) }
         var buffer = git_buf()
         defer { git_buf_dispose(&buffer) }
+        git_error_clear()
         let code = git_config_get_string_buf(&buffer, config, name)
-        if code == GIT_ENOTFOUND.rawValue { return nil }
+        if code == GIT_ENOTFOUND.rawValue {
+            git_error_clear()
+            return nil
+        }
         try GitError.check(code)
         return buffer.ptr.map { String(cString: $0) }
     }

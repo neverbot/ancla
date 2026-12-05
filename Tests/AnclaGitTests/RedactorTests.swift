@@ -13,6 +13,15 @@ import Testing
         ("plain words stay", "plain words stay"),
         ("token authentication failed", "token authentication failed"),
         ("Basic authentication is required", "Basic authentication is required"),
+        ("Bearer AbCdEfGhIj", "Bearer <redacted>"),
+        ("Bearer ABCDEFGHIJ", "Bearer <redacted>"),
+        ("bearer abc123", "bearer <redacted>"),
+        ("token expired.", "token expired."),
+        ("Token abc123def.", "Token <redacted>."),
+        ("https://u:p@ss@host/x.git", "https://<redacted>@host/x.git"),
+        ("https://host/x.git?from=a@b", "https://host/x.git?from=a@b"),
+        ("{\"token\": \"abc\", \"password\":\"hunter-2\"}", "{\"token\":\"<redacted>\", \"password\":\"<redacted>\"}"),
+        ("password=hunter-2&user=x", "password=<redacted>&user=x"),
     ])
     func redacts(input: String, expected: String) {
         #expect(Redactor.redact(input) == expected)
@@ -30,6 +39,22 @@ import Testing
         let shaped = "failed with " + prefix + String(repeating: "B", count: 24) + " here"
         let redacted = Redactor.redact(shaped)
         #expect(redacted == "failed with <redacted> here")
+    }
+
+    @Test func tokenShapesAreRemovedAfterOtherWordCharacters() {
+        let shaped = "key_" + "ghu_" + String(repeating: "C", count: 24)
+        let redacted = Redactor.redact(shaped)
+        #expect(redacted == "key_<redacted>")
+    }
+
+    @Test func knownSecretsAreRemovedWherever() {
+        let redacted = Redactor.redact("sent test-secret-7 twice: xtest-secret-7y", secrets: ["test-secret-7", ""])
+        #expect(redacted == "sent <redacted> twice: x<redacted>y")
+    }
+
+    @Test func knownSecretsAreRemovedWhenPercentEncoded() {
+        let redacted = Redactor.redact("https://h/x?k=test%2Fsecret%201", secrets: ["test/secret 1"])
+        #expect(redacted == "https://h/x?k=<redacted>")
     }
 
     @Test func idempotent() {

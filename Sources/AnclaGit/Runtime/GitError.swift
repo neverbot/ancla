@@ -36,20 +36,33 @@ public struct GitError: Error, Equatable, Sendable, CustomStringConvertible {
 
     public var description: String { message }
 
-    /// Returns `code` when it is not negative; otherwise throws the library's last error for this thread.
+    /// Returns `code` when it is not negative; otherwise throws the library's last error for this thread and
+    /// clears it, so a later failure that sets no message is not reported with this one's.
     @discardableResult
     public static func check(_ code: Int32) throws -> Int32 {
         guard code < 0 else { return code }
-        throw last(code)
+        let error = last(code)
+        git_error_clear()
+        throw error
+    }
+
+    /// Clears the thread's last error, runs `body` and checks the code it returns, so a message left by an earlier
+    /// call is never reported for this one.
+    @discardableResult
+    public static func call(_ body: () -> Int32) throws -> Int32 {
+        git_error_clear()
+        return try check(body())
     }
 
     /// The library's last error on this thread, classified by the code the failing call returned.
     static func last(_ code: Int32) -> GitError {
         var message = ""
         var errorClass = GIT_ERROR_NONE.rawValue
-        if let error = git_error_last() {
+        // With nothing recorded the library returns a placeholder "no error" entry of class GIT_ERROR_NONE.
+        if let error = git_error_last(), error.pointee.klass != Int32(GIT_ERROR_NONE.rawValue) {
             errorClass = UInt32(bitPattern: error.pointee.klass)
             if let text = error.pointee.message { message = String(cString: text) }
+            if message == "no error" { message = "" }
         }
         if message.isEmpty { message = "The git operation failed (\(code))." }
         return GitError(kind: kind(code: code, errorClass: errorClass, message: message), message: message)

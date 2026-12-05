@@ -47,6 +47,25 @@ import Testing
         #expect(error?.message == GitRuntime.refusedTransportMessage)
     }
 
+    @Test func errorWithoutAMessageIsNotReportedAsAStaleOne() throws {
+        try GitRuntime.start()
+        git_error_set_str(Int32(GIT_ERROR_NET.rawValue), "an earlier failure")
+        let fresh = #expect(throws: GitError.self) { try GitError.call { -1 } }
+        #expect(fresh?.message == "The git operation failed (-1).")
+        git_error_clear()
+        let empty = #expect(throws: GitError.self) { try GitError.check(-1) }
+        #expect(empty?.message == "The git operation failed (-1).")
+    }
+
+    @Test func checkClearsTheErrorItReported() throws {
+        try GitRuntime.start()
+        git_error_set_str(Int32(GIT_ERROR_NET.rawValue), "an earlier failure")
+        let first = #expect(throws: GitError.self) { try GitError.check(-1) }
+        let second = #expect(throws: GitError.self) { try GitError.check(-1) }
+        #expect(first?.message == "an earlier failure")
+        #expect(second?.message == "The git operation failed (-1).")
+    }
+
     @Test func localRemotesStillWork() throws {
         let scratch = try Scratch()
         let bare = scratch.path("remote.git")

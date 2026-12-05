@@ -63,6 +63,62 @@ import Testing
         #expect(before == after)
     }
 
+    @Test func configWritesStillReachTheRepositoryFile() throws {
+        let scratch = try Scratch()
+        try Fixture.initRepository(at: scratch.url)
+        let repository = try #require(try GitRepository.open(scratch.url))
+        var config: OpaquePointer?
+        try GitError.check(git_repository_config(&config, repository.pointer))
+        defer { git_config_free(config) }
+        try GitError.check(git_config_set_string(config, "remote.origin.url", "https://example.invalid/notes.git"))
+        let file = try String(contentsOf: scratch.path(".git/config"), encoding: .utf8)
+        let written = file.contains("https://example.invalid/notes.git")
+        let overrideLeaked = file.contains("hooksPath")
+        #expect(written)
+        #expect(overrideLeaked == false)
+    }
+
+    @Test func workTreeElsewhereIsRefused() throws {
+        let scratch = try Scratch()
+        let elsewhere = scratch.path("elsewhere")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let folder = scratch.path("folder")
+        try Fixture.initRepository(at: folder)
+        try Fixture.write("[core]\n\tworktree = \(elsewhere.path)\n", ".git/config", in: folder)
+        let repository = try GitRepository.open(folder)
+        #expect(repository == nil)
+    }
+
+    @Test func sharedGitFolderIsRefused() throws {
+        let scratch = try Scratch()
+        let other = scratch.path("other")
+        try Fixture.initRepository(at: other)
+        let folder = scratch.path("folder")
+        try Fixture.initRepository(at: folder)
+        try Fixture.write(other.appendingPathComponent(".git").path + "\n", ".git/commondir", in: folder)
+        let repository = try GitRepository.open(folder)
+        #expect(repository == nil)
+    }
+
+    @Test func folderThatLooksLikeAGitFolderIsNotOpenedAsOne() throws {
+        let scratch = try Scratch()
+        try Fixture.initRepository(at: scratch.url, bare: true)
+        try Fixture.write("[core]\n\tbare = false\n", "config", in: scratch.url)
+        try FileManager.default.createDirectory(at: scratch.path(".git"), withIntermediateDirectories: true)
+        let repository = try GitRepository.open(scratch.url)
+        #expect(repository == nil)
+    }
+
+    @Test func openingAFolderInsideALinkedPathStillWorks() throws {
+        let scratch = try Scratch()
+        let real = scratch.path("real")
+        try Fixture.initRepository(at: real)
+        let link = scratch.path("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let repository = try GitRepository.open(link)
+        #expect(repository != nil)
+    }
+
     @Test func gitLinkIsRefused() throws {
         let scratch = try Scratch()
         let real = scratch.path("real")
