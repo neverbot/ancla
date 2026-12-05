@@ -5,7 +5,12 @@
 | [tree-sitter](https://github.com/tree-sitter/tree-sitter) runtime | v0.27.2 (`3fb7be49145acfb07e33b61ed5689e2b6771b2e9`) | MIT | [`packaging/licenses/tree-sitter.txt`](packaging/licenses/tree-sitter.txt) |
 | ICU Unicode tables, part of the tree-sitter runtime | as shipped with tree-sitter v0.27.2 | Unicode / ICU | [`packaging/licenses/icu.txt`](packaging/licenses/icu.txt) |
 | [tree-sitter-markdown](https://github.com/tree-sitter-grammars/tree-sitter-markdown) | v0.5.4 (`41ff24a6c775492c543b09228aeb98d1cd2b3a0f`) | MIT | [`packaging/licenses/tree-sitter-markdown.txt`](packaging/licenses/tree-sitter-markdown.txt) |
-| [libgit2](https://github.com/libgit2/libgit2) | v1.9.7 | GPL-2.0 with linking exception; bundled parts under the licences listed in its `COPYING` | [`packaging/licenses/libgit2.txt`](packaging/licenses/libgit2.txt) |
+| [libgit2](https://github.com/libgit2/libgit2) | v1.9.7 | GPL-2.0 with linking exception | [`packaging/licenses/libgit2.txt`](packaging/licenses/libgit2.txt) |
+| xdiff, part of libgit2 | as shipped with libgit2 v1.9.7 | LGPL-2.1-or-later | [`packaging/licenses/libgit2.txt`](packaging/licenses/libgit2.txt) |
+| llhttp, part of libgit2 | as shipped with libgit2 v1.9.7 | MIT | [`packaging/licenses/libgit2.txt`](packaging/licenses/libgit2.txt) |
+| SHA-1 collision detection, part of libgit2 | as shipped with libgit2 v1.9.7 | MIT | [`packaging/licenses/libgit2.txt`](packaging/licenses/libgit2.txt) |
+| SHA-256 from RFC 6234, part of libgit2 | as shipped with libgit2 v1.9.7 | BSD-3-Clause | [`packaging/licenses/libgit2.txt`](packaging/licenses/libgit2.txt) |
+| wildmatch, part of libgit2 | as shipped with libgit2 v1.9.7 | BSD | [`packaging/licenses/libgit2.txt`](packaging/licenses/libgit2.txt) |
 | [github-slugger](https://github.com/Flet/github-slugger) | v2.0.0 (`3461c4350868329c8530904d170358bca1d31448`) | ISC | [`packaging/licenses/github-slugger.txt`](packaging/licenses/github-slugger.txt) |
 | [IBM Plex Mono](https://github.com/IBM/plex) | 2.5.0 | SIL Open Font License 1.1 | [`packaging/licenses/ibm-plex.txt`](packaging/licenses/ibm-plex.txt) |
 | [IBM Plex Sans](https://github.com/IBM/plex) | 1.3.6 | SIL Open Font License 1.1 | [`packaging/licenses/ibm-plex.txt`](packaging/licenses/ibm-plex.txt) |

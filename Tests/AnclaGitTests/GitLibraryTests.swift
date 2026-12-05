@@ -21,14 +21,14 @@ import Testing
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("anclagit-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         var repo: OpaquePointer?
-        #expect(git_repository_init(&repo, folder.path, 0) == 0)
+        try #require(git_repository_init(&repo, folder.path, 0) == 0)
         defer { git_repository_free(repo) }
 
         let text = Array("Lorem notes.\n".utf8)
         var blob = git_oid()
         #expect(git_blob_create_from_buffer(&blob, repo, text, text.count) == 0)
         var builder: OpaquePointer?
-        #expect(git_treebuilder_new(&builder, repo, nil) == 0)
+        try #require(git_treebuilder_new(&builder, repo, nil) == 0)
         #expect(git_treebuilder_insert(nil, builder, "alpha.md", &blob, GIT_FILEMODE_BLOB) == 0)
         var tree = git_oid()
         #expect(git_treebuilder_write(&tree, builder) == 0)
