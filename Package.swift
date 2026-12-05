@@ -70,7 +70,7 @@ let package = Package(
         .executableTarget(name: "ancla-cli", dependencies: ["AnclaCLI"]),
         .target(name: "AnclaEditor", dependencies: ["AnclaCore"]),
         .target(name: "AnclaGit", dependencies: ["CLibgit2", "CLibgit2Options"]),
-        .executableTarget(name: "Ancla", dependencies: ["AnclaCore", "AnclaEditor"]),
+        .executableTarget(name: "Ancla", dependencies: ["AnclaCore", "AnclaEditor", "AnclaGit"]),
         .testTarget(name: "AnclaCoreTests", dependencies: ["AnclaCore", "AnclaCLI"]),
         .testTarget(name: "AnclaEditorTests", dependencies: ["AnclaEditor", "AnclaCore"]),
         .testTarget(name: "AnclaGitTests", dependencies: ["AnclaGit", "CLibgit2", "CLibgit2Options"]),

@@ -1,0 +1,221 @@
+import AnclaGit
+import Foundation
+import Observation
+import os
+
+/// The git side of the open folder: whether it is a repository, its remote and status, and saving as commit and
+/// push. Every library call runs on the folder's own `GitWorker`; one operation runs at a time.
+@Observable @MainActor
+final class GitController {
+    enum SaveReason {
+        /// The user asked to save.
+        case manual
+        /// The app saved on its own.
+        case automatic
+    }
+
+    private static let log = Logger(subsystem: "com.neverbot.ancla", category: "git")
+    /// How long status waits after a change in the folder, so a burst of changes is read once.
+    static let statusDelay: Duration = .milliseconds(500)
+
+    let root: URL
+    /// False until `open()` finds a repository, and for good when it finds none.
+    private(set) var isRepository = false
+    /// The remote the branch syncs with; nil without one.
+    private(set) var remote: RemoteInfo?
+    /// Read after every operation and every change in the folder; nil for a folder that is not a repository.
+    private(set) var status: GitStatus?
+    private(set) var activity: SyncActivity = .idle
+    /// Why the last sync did not finish; nil when it did.
+    private(set) var problem: SyncProblem?
+    /// When a sync last reached the remote.
+    private(set) var lastSynced: Date?
+    var autoSave = AutoSaveSchedule()
+    var pullSchedule = PullSchedule()
+
+    @ObservationIgnored let worker: GitWorker
+    @ObservationIgnored private let credentials: AccountCredentials
+    @ObservationIgnored private let client: any SmartHTTPClient
+    /// Set to stop the operation that runs now.
+    @ObservationIgnored private var cancellation = CancellationFlag()
+    /// `open()` has not finished.
+    @ObservationIgnored private var isOpening = true
+    @ObservationIgnored private var isClosed = false
+    /// A save asked for while another operation ran; it runs once that one ends.
+    @ObservationIgnored private var pendingSave: SaveReason?
+    @ObservationIgnored private var statusTask: Task<Void, Never>?
+
+    init(root: URL, credentials: AccountCredentials, client: any SmartHTTPClient = URLSessionSmartHTTPClient()) {
+        self.root = root
+        self.credentials = credentials
+        self.client = client
+        worker = GitWorker()
+    }
+
+    /// Held while a note is written into the folder, so the write never falls inside an update of the folder.
+    var folderLock: FolderLock { worker.folderLock }
+
+    /// Whether an operation runs or is about to.
+    var isBusy: Bool { activity == .syncing || isOpening }
+
+    // MARK: - Opening and closing
+
+    /// Opens the folder's repository on the worker. A folder that is not a repository, or that belongs to another
+    /// user, stays files only and nothing else runs.
+    func open() async {
+        let root = self.root
+        do {
+            let opened = try await worker.open(root)
+            guard !isClosed else { return }
+            if opened {
+                isRepository = true
+                try await readState()
+            }
+        } catch {
+            Self.log.error("The folder's repository could not be opened: \(Self.describe(error), privacy: .private)")
+        }
+        isOpening = false
+        runPendingSave()
+    }
+
+    /// Stops the running operation and releases the repository. The controller does nothing more afterwards.
+    func close() {
+        isClosed = true
+        pendingSave = nil
+        statusTask?.cancel()
+        cancellation.cancel()
+        let worker = self.worker
+        Task { await worker.close() }
+    }
+
+    // MARK: - Status
+
+    /// Reads status and the remote again, unless an operation runs: it reads them when it ends.
+    func refreshStatus() {
+        guard isRepository, !isBusy, !isClosed else { return }
+        statusTask?.cancel()
+        statusTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.readState()
+            } catch {
+                Self.log.error("Status could not be read: \(Self.describe(error), privacy: .private)")
+            }
+        }
+    }
+
+    /// Files in the folder changed: status is read again once changes stop for `statusDelay`.
+    func folderChanged() {
+        guard isRepository, !isClosed else { return }
+        statusTask?.cancel()
+        statusTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.statusDelay)
+            guard !Task.isCancelled, let self, !self.isBusy else { return }
+            do {
+                try await self.readState()
+            } catch {
+                Self.log.error("Status could not be read: \(Self.describe(error), privacy: .private)")
+            }
+        }
+    }
+
+    private func readState() async throws {
+        let (status, remote) = try await worker.withRepository { repository in
+            (try repository.status(), try repository.remoteInfo())
+        }
+        guard !isClosed else { return }
+        apply(status: status, remote: remote)
+    }
+
+    private func apply(status: GitStatus, remote: RemoteInfo?) {
+        if self.status != status { self.status = status }
+        if self.remote != remote { self.remote = remote }
+    }
+
+    // MARK: - Saving
+
+    /// Commits every change in the folder, brings in the remote's changes and pushes. The notes must be written to
+    /// the folder first. A request while another operation runs is remembered and runs after it, once however many
+    /// arrive. Does nothing for a folder that is not a repository.
+    func save(reason: SaveReason) {
+        guard !isClosed else { return }
+        guard !isBusy else {
+            if pendingSave != .manual { pendingSave = reason }
+            return
+        }
+        guard isRepository else { return }
+        Task { await self.sync(reason: reason) }
+    }
+
+    private func runPendingSave() {
+        guard let reason = pendingSave, !isBusy else { return }
+        pendingSave = nil
+        save(reason: reason)
+    }
+
+    private func sync(reason: SaveReason) async {
+        activity = .syncing
+        let flag = CancellationFlag()
+        cancellation = flag
+        let hosts = HostRecorder()
+        let lookup = credentials.blockingLookup()
+        let client = self.client
+        // Asked afresh before each fetch and push, on the worker's thread, so a token renewed in between is used.
+        let context: @Sendable () throws -> TransportContext = {
+            TransportContext(
+                client: client,
+                credentials: { host in
+                    hosts.record(host)
+                    return try lookup(host)
+                },
+                cancellation: flag)
+        }
+        var remote = self.remote
+        do {
+            let (report, used) = try await worker.withRepository { repository in
+                let used = try repository.remoteInfo()
+                let status = try repository.status()
+                let request = SyncRequest(
+                    commitMessage: CommitMessage.describe(status.changes),
+                    identity: repository.configuredIdentity(), push: true)
+                return (try SyncEngine.run(request, in: repository, context: context), used)
+            }
+            remote = used
+            guard !isClosed else { return }
+            apply(status: report.status, remote: used)
+            problem = report.integrate.flatMap { SyncProblem(integrate: $0) }
+            if used != nil, report.integrate != nil {
+                pullSchedule.pulled(at: Date())
+                if problem == nil { lastSynced = Date() }
+            }
+            if let committed = report.committed {
+                Self.log.info("Saved as commit \(committed.hex, privacy: .public)")
+            }
+        } catch {
+            guard !isClosed else { return }
+            let found = SyncProblem(error: error, host: hosts.last, remote: remote)
+            problem = found
+            Self.log.error("Saving stopped: \(Self.describe(error), privacy: .private)")
+            if remote != nil, found != .identityMissing { pullSchedule.pulled(at: Date()) }
+            try? await readState()
+        }
+        guard !isClosed else { return }
+        activity = .idle
+        runPendingSave()
+    }
+
+    /// An error's message for the log. Library errors are redacted already.
+    private static func describe(_ error: any Error) -> String {
+        if let error = error as? GitError { return error.message }
+        return Redactor.redact(String(describing: error))
+    }
+}
+
+/// The last host the transport asked a credential for: the host it connects to.
+private final class HostRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var host: String?
+
+    func record(_ host: String) { lock.withLock { self.host = host } }
+    var last: String? { lock.withLock { host } }
+}

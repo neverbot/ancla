@@ -37,8 +37,11 @@ public final class GitWorker: @unchecked Sendable {
     }
 
     private let queue = Queue()
+    /// Given to every repository `open` opens; see `FolderLock`.
+    public let folderLock: FolderLock
 
-    public init(name: String = "ancla.git") {
+    public init(name: String = "ancla.git", folderLock: FolderLock = FolderLock()) {
+        self.folderLock = folderLock
         let queue = self.queue
         let thread = Thread { queue.drain() }
         thread.name = name
@@ -65,12 +68,13 @@ public final class GitWorker: @unchecked Sendable {
 
     /// Opens the repository at `root` on the worker thread and keeps it there for `withRepository`, replacing any
     /// repository opened before. Returns false, keeping none, when `root` is not a repository `GitRepository.open`
-    /// accepts.
+    /// accepts. The repository holds `folderLock` while it updates the folder.
     public func open(_ root: URL) async throws -> Bool {
         let queue = self.queue
+        let lock = folderLock
         return try await run {
             queue.repository = nil
-            queue.repository = try GitRepository.open(root)
+            queue.repository = try GitRepository.open(root, folderLock: lock)
             return queue.repository != nil
         }
     }

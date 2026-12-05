@@ -79,7 +79,7 @@ codesign --force --options runtime --timestamp=none --entitlements "$entitlement
 codesign --verify --strict --verbose=2 "$app"
 signed=$(codesign -d --entitlements - --xml "$app" 2>/dev/null)
 for key in com.apple.security.app-sandbox com.apple.security.files.user-selected.read-write \
-  com.apple.security.files.bookmarks.app-scope; do
+  com.apple.security.files.bookmarks.app-scope com.apple.security.network.client; do
   grep -q "$key" <<<"$signed" || { echo "entitlement $key missing from the signature" >&2; exit 1; }
 done
 codesign -dvv "$app" 2>&1 | grep -E '^(Identifier|Format|CodeDirectory|Signature)='

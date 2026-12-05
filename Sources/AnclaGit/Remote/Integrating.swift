@@ -116,9 +116,13 @@ extension GitRepository {
     /// so conflict markers are written only into files that hold exactly what HEAD has. See `merge` for what a
     /// merge writes.
     ///
-    /// Nothing else may write the folder meanwhile: editor saves and this call must run one after the other (the
-    /// app runs both on the repository's worker).
+    /// Nothing else may write the folder meanwhile: the call holds `folderLock` throughout, and other writers of the
+    /// folder take it too.
     public func integrate(_ remote: RemoteInfo, identity: GitIdentity? = nil, date: Date = Date()) throws -> IntegrateResult {
+        try folderLock.withLock { try integrateHoldingLock(remote, identity: identity, date: date) }
+    }
+
+    private func integrateHoldingLock(_ remote: RemoteInfo, identity: GitIdentity?, date: Date) throws -> IntegrateResult {
         if let recovered = try recoverInterruptedUpdate() { return .recoveredInterruptedUpdate(recovered) }
         switch state {
         case .clean: break
@@ -260,6 +264,10 @@ extension GitRepository {
     /// incoming commit, only the record is removed; otherwise, and when the record or its commits cannot be read,
     /// the record is dropped and nothing in the folder is touched.
     public func recoverInterruptedUpdate() throws -> InterruptedUpdate? {
+        try folderLock.withLock { try recoverHoldingLock() }
+    }
+
+    private func recoverHoldingLock() throws -> InterruptedUpdate? {
         guard let data = try SafeWriter.read(Self.integratingMarker, under: root) else { return nil }
         let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
         var oldID = git_oid()

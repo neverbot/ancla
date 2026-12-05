@@ -25,6 +25,10 @@ extension GitRepository {
     /// when that side deleted it) and records the path as resolved. Throws `.notFound` when `path` is not in
     /// conflict.
     public func keep(_ side: ConflictSide, path: String) throws {
+        try folderLock.withLock { try keepHoldingLock(side, path: path) }
+    }
+
+    private func keepHoldingLock(_ side: ConflictSide, path: String) throws {
         let index = try conflictIndex()
         defer { git_index_free(index) }
         let conflict = try self.conflict(at: path, in: index)
@@ -82,6 +86,10 @@ extension GitRepository {
     /// between the check and the write is left as it is; such paths are returned.
     @discardableResult
     public func undoMerge(_ snapshot: MergeSnapshot) throws -> [String] {
+        try folderLock.withLock { try undoMergeHoldingLock(snapshot) }
+    }
+
+    private func undoMergeHoldingLock(_ snapshot: MergeSnapshot) throws -> [String] {
         try checkUndo(snapshot)
         var treeID = git_oid()
         try GitError.call { git_oid_fromstr(&treeID, snapshot.tree) }

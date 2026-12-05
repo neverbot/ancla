@@ -40,6 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return true
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        workspace.git?.refreshStatus()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     /// Unsaved notes are saved without asking; when one cannot be saved the app stays open with the reason shown.

@@ -105,12 +105,23 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: - Saving
 
-    /// Saves the text, into the folder the note was read from, when it differs from the file. On failure shows an
-    /// alert on the window and returns false.
+    /// Saves the note (⌘S): writes it, and in a repository writes every other edited note too and commits and syncs
+    /// the folder. Returns false, with an alert on the window, when this note cannot be written.
     @discardableResult
     func save() -> Bool {
+        guard write() else { return false }
+        if let workspace, workspace.git?.isRepository == true, workspace.files?.root == session.files.root {
+            workspace.saveAndSync()
+        }
+        return true
+    }
+
+    /// Writes the text, into the folder the note was read from, when it differs from the file. On failure shows an
+    /// alert on the window and returns false.
+    @discardableResult
+    func write() -> Bool {
         do {
-            if try session.save(text: editor.textView.string), let workspace,
+            if try withFolderLock({ try session.save(text: editor.textView.string) }), let workspace,
                 workspace.files?.root == session.files.root
             {
                 workspace.rebuildIndex()
@@ -132,7 +143,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     func convertToUTF8() {
         let previous = session.notice
         do {
-            try session.convertToUTF8()
+            try withFolderLock { try session.convertToUTF8() }
         } catch is NoteFile.ChangedOnDisk {
             // Someone else wrote or removed the file since it was read: show what is there now instead.
             NSSound.beep()
@@ -151,7 +162,13 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     func saveIfEdited() -> Bool {
         guard session.isEdited else { return true }
         if session.diskNotice == .folderUnavailable { return confirmDiscardingEdits() }
-        return save()
+        return write()
+    }
+
+    /// Runs `body`, which writes the note, while no update from the remote writes the folder.
+    private func withFolderLock<T>(_ body: () throws -> T) rethrows -> T {
+        guard let workspace, let git = workspace.git, workspace.files?.root == session.files.root else { return try body() }
+        return try git.folderLock.withLock(body)
     }
 
     /// Asks, in a modal alert over the window, whether the unsaved edits may be lost. True when the user agrees.

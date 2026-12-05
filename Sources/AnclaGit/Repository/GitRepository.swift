@@ -15,6 +15,8 @@ public enum RepositoryState: Equatable, Sendable {
 public final class GitRepository {
     let pointer: OpaquePointer
     public let root: URL
+    /// Taken around every update of the working folder; see `FolderLock`.
+    public let folderLock: FolderLock
     /// Set by tests to change the folder while an update is between writing it and checking it.
     var afterCheckoutForTesting: (() -> Void)?
     /// Set by tests to change the text a merge produced for a conflicted file before it is used.
@@ -36,9 +38,10 @@ public final class GitRepository {
 
         """
 
-    private init(pointer: OpaquePointer, root: URL) {
+    private init(pointer: OpaquePointer, root: URL, folderLock: FolderLock) {
         self.pointer = pointer
         self.root = root
+        self.folderLock = folderLock
     }
 
     deinit { git_repository_free(pointer) }
@@ -46,8 +49,8 @@ public final class GitRepository {
     /// Opens the repository whose `.git` folder is directly inside `root` and whose working folder is `root`.
     /// Returns nil when there is none, when `.git` is a link or a file pointing elsewhere, for bare repositories,
     /// linked worktrees, a `core.worktree` or `commondir` that points elsewhere. Throws `GitError` with
-    /// `.notOwned` when the folder belongs to another user.
-    public static func open(_ root: URL) throws -> GitRepository? {
+    /// `.notOwned` when the folder belongs to another user. Updates of the folder hold `folderLock`.
+    public static func open(_ root: URL, folderLock: FolderLock = FolderLock()) throws -> GitRepository? {
         try GitRuntime.start()
         let gitFolder = root.appendingPathComponent(".git")
         var info = stat()
@@ -64,7 +67,7 @@ public final class GitRepository {
         }
         try GitError.check(code)
         guard let repo else { return nil }
-        let repository = GitRepository(pointer: repo, root: root)
+        let repository = GitRepository(pointer: repo, root: root, folderLock: folderLock)
         guard git_repository_is_bare(repo) == 0, git_repository_is_worktree(repo) == 0 else { return nil }
         guard let workdir = git_repository_workdir(repo).map({ String(cString: $0) }),
               let commondir = git_repository_commondir(repo).map({ String(cString: $0) }),

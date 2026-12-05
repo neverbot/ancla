@@ -1,5 +1,6 @@
 import AnclaCore
 import AnclaEditor
+import AnclaGit
 import AppKit
 import Observation
 import os
@@ -40,9 +41,16 @@ final class Workspace {
     @ObservationIgnored private var watcher: FolderWatcher?
     /// The folder was moved or removed while open.
     @ObservationIgnored private(set) var isFolderUnavailable = false
+    /// The open folder's repository; replaced when another folder opens.
+    private(set) var git: GitController?
+    /// The credentials of every remote host, for every folder opened.
+    @ObservationIgnored let credentials: AccountCredentials
 
     init(preferences: Preferences) {
         self.preferences = preferences
+        // Snapshot runs never read or write the keychain.
+        let store: any SecretStore = SnapshotMode.isActive ? MemorySecretStore() : KeychainSecretStore()
+        credentials = AccountCredentials(store: store, flow: GitHubApp(bundle: .main).map { GitHubDeviceFlow(app: $0) })
     }
 
     // MARK: - Folder
@@ -95,6 +103,10 @@ final class Workspace {
         rebuildIndex()
         // Started while the security-scoped access is active, which the sandbox requires.
         watcher = FolderWatcher(root: folder) { [weak self] batch in self?.filesChanged(batch) }
+        git?.close()
+        let git = GitController(root: folder, credentials: credentials)
+        self.git = git
+        Task { await git.open() }
     }
 
     // MARK: - Changes on disk
@@ -103,6 +115,7 @@ final class Workspace {
     /// with it; the index is rebuilt unless every change was a note's own save.
     func filesChanged(_ batch: FolderWatcher.Batch) {
         guard let root else { return }
+        git?.folderChanged()
         var checkAll = batch.mustScanAll
         if batch.rootChanged {
             let exists = FileManager.default.fileExists(atPath: root.path)
@@ -256,6 +269,13 @@ final class Workspace {
         controller.showWindow(nil)
         if let target { controller.editor.scroll(to: target) }
         welcome?.window.orderOut(nil)
+    }
+
+    /// Writes every note with unsaved edits, then, in a repository, commits the folder's changes and syncs them.
+    /// Nothing reaches git when a note cannot be written.
+    func saveAndSync() {
+        guard saveAllNotes() else { return }
+        git?.save(reason: .manual)
     }
 
     /// Saves every note with unsaved edits. On the first failure shows why and returns false.
