@@ -10,6 +10,7 @@ let package = Package(
     products: [
         .library(name: "AnclaCore", targets: ["AnclaCore"]),
         .library(name: "AnclaEditor", targets: ["AnclaEditor"]),
+        .library(name: "AnclaGit", targets: ["AnclaGit"]),
         .executable(name: "ancla-cli", targets: ["ancla-cli"]),
         .executable(name: "Ancla", targets: ["Ancla"]),
     ],
@@ -37,6 +38,26 @@ let package = Package(
             publicHeadersPath: "include",
             cSettings: vendoredC
         ),
+        // `features/git2_features.h` is the build configuration; the module map is in `include/`.
+        .target(
+            name: "CLibgit2",
+            exclude: ["features", "deps/llhttp/LICENSE-MIT"],
+            sources: ["src/libgit2", "src/util", "deps/xdiff", "deps/llhttp"],
+            publicHeadersPath: "include",
+            cSettings: vendoredC + [
+                .headerSearchPath("features"),
+                .headerSearchPath("src/libgit2"),
+                .headerSearchPath("src/util"),
+                .headerSearchPath("deps/xdiff"),
+                .headerSearchPath("deps/llhttp"),
+                .define("_FILE_OFFSET_BITS", to: "64"),
+                .define("SHA1DC_NO_STANDARD_INCLUDES", to: "1"),
+                .define("SHA1DC_CUSTOM_INCLUDE_SHA1_C", to: "\"git2_util.h\""),
+                .define("SHA1DC_CUSTOM_INCLUDE_UBC_CHECK_C", to: "\"git2_util.h\""),
+                .unsafeFlags(["-fno-modules"]),
+            ],
+            linkerSettings: [.linkedLibrary("z"), .linkedLibrary("iconv")]
+        ),
         .target(
             name: "AnclaCore",
             dependencies: ["CTreeSitter", "CTreeSitterMarkdown", "CTreeSitterMarkdownInline"]
@@ -44,6 +65,7 @@ let package = Package(
         .target(name: "AnclaCLI", dependencies: ["AnclaCore"]),
         .executableTarget(name: "ancla-cli", dependencies: ["AnclaCLI"]),
         .target(name: "AnclaEditor", dependencies: ["AnclaCore"]),
+        .target(name: "AnclaGit", dependencies: ["CLibgit2"]),
         .executableTarget(name: "Ancla", dependencies: ["AnclaCore", "AnclaEditor"]),
         .testTarget(name: "AnclaCoreTests", dependencies: ["AnclaCore", "AnclaCLI"]),
         .testTarget(name: "AnclaEditorTests", dependencies: ["AnclaEditor", "AnclaCore"]),

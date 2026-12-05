@@ -1,4 +1,5 @@
 Sources/CTreeSitter/** linguist-vendored
 Sources/CTreeSitterMarkdown/** linguist-vendored
 Sources/CTreeSitterMarkdownInline/** linguist-vendored
+Sources/CLibgit2/** linguist-vendored
 packaging/fonts/** binary
