@@ -366,16 +366,33 @@ import Testing
         #expect(entries == [".git", "alpha.md", "beta.md"])
     }
 
-    @Test func renameByCaseNeedsAManualUpdate() throws {
+    @Test func renameByCaseIsFastForwarded() throws {
         let pair = try Fixture.remotePair()
-        let head = try Fixture.headCommit(in: pair.a)
         var files = Fixture.initialFiles
         files["alpha.md"] = nil
         files["Alpha.md"] = .file("Lorem notes.\n")
         try Fixture.commitTree(files, in: pair.remote)
 
-        #expect(try Fixture.pull(in: pair.a) == .needsManualUpdate(["Alpha.md", "alpha.md"], .caseCollision))
+        let result = try Fixture.pull(in: pair.a)
+        #expect(result == .fastForwarded(changed: ["Alpha.md", "alpha.md"]))
+        let entries = try FileManager.default.contentsOfDirectory(atPath: pair.a.path).sorted()
+        #expect(entries == [".git", "Alpha.md", "beta.md"])
+        #expect(try Fixture.read("Alpha.md", in: pair.a) == "Lorem notes.\n")
+        let after = try status(of: pair.a)
+        #expect(after.changes == [])
+    }
+
+    @Test func untrackedNameEqualOnThisDiskNeedsAManualUpdate() throws {
+        let pair = try Fixture.remotePair()
+        let head = try Fixture.headCommit(in: pair.a)
+        try Fixture.write("Mine.\n", "Gamma.md", in: pair.a)
+        var files = Fixture.initialFiles
+        files["gamma.md"] = .file("Theirs.\n")
+        try Fixture.commitTree(files, in: pair.remote)
+
+        #expect(try Fixture.pull(in: pair.a) == .needsManualUpdate(["Gamma.md", "gamma.md"], .caseCollision))
         try expectUntouched(pair, head: head)
+        #expect(try Fixture.read("Gamma.md", in: pair.a) == "Mine.\n")
     }
 
     @Test func decomposedLinkNameNeedsAManualUpdate() throws {
@@ -437,16 +454,26 @@ import Testing
         #expect(after.changes == [GitChange(path: "beta.md", kind: .modified)])
     }
 
+    private func writeMarker(old: String, new: String, in root: URL) throws {
+        try Fixture.write("\(old)\n\(new)\n", ".git/ancla-integrating", in: root)
+    }
+
+    private func pull(_ root: URL) throws -> IntegrateResult {
+        let repository = try #require(try GitRepository.open(root))
+        return try repository.integrate(try #require(try repository.remoteInfo()))
+    }
+
     @Test func interruptedUpdateIsUndoneThenApplied() throws {
         let pair = try Fixture.remotePair()
+        let head = try Fixture.headCommit(in: pair.a)
         try Fixture.write("Lorem notes, second draft.\n", "alpha.md", in: pair.b)
         try Fixture.write("Dolor notes.\n", "gamma.md", in: pair.b)
         try FileManager.default.removeItem(at: pair.b.appendingPathComponent("beta.md"))
         try Fixture.commitAndPush(in: pair.b)
         try Fixture.fetch(in: pair.a)
-        // A crash after the first file was written: the marker names the remote commit.
+        // A crash after the first file was written.
         let target = try Fixture.headCommit(in: pair.b)
-        try Fixture.write(target, ".git/ancla-integrating", in: pair.a)
+        try writeMarker(old: head, new: target, in: pair.a)
         try Fixture.write("Lorem notes, second draft.\n", "alpha.md", in: pair.a)
 
         let repository = try #require(try GitRepository.open(pair.a))
@@ -456,9 +483,12 @@ import Testing
         }
         #expect(error?.kind == .locked)
 
-        let result = try repository.integrate(try #require(try repository.remoteInfo()))
-        #expect(result == .fastForwarded(changed: ["alpha.md", "beta.md", "gamma.md"]))
-        #expect(!repository.hasInterruptedUpdate)
+        #expect(try pull(pair.a) == .recoveredInterruptedUpdate(.rolledBack(unrestored: [])))
+        try expectUntouched(pair, head: head)
+        let between = try repository.status()
+        #expect(between.changes == [])
+
+        #expect(try pull(pair.a) == .fastForwarded(changed: ["alpha.md", "beta.md", "gamma.md"]))
         #expect(try Fixture.read("alpha.md", in: pair.a) == "Lorem notes, second draft.\n")
         #expect(try Fixture.read("gamma.md", in: pair.a) == "Dolor notes.\n")
         let after = try repository.status()
@@ -466,31 +496,123 @@ import Testing
         #expect(try Fixture.headCommit(in: pair.a) == target)
     }
 
-    @Test func interruptedUpdateKeepsTextTypedSince() throws {
+    @Test func interruptedUpdateReportsWhatItCouldNotRestore() throws {
         let pair = try Fixture.remotePair()
         let head = try Fixture.headCommit(in: pair.a)
         try Fixture.write("Lorem notes, second draft.\n", "alpha.md", in: pair.b)
         try Fixture.commitAndPush(in: pair.b)
         try Fixture.fetch(in: pair.a)
-        try Fixture.write(try Fixture.headCommit(in: pair.b), ".git/ancla-integrating", in: pair.a)
-        let typed = "Lorem notes, typed after the crash.\n"
-        try Fixture.write(typed, "alpha.md", in: pair.a)
+        try writeMarker(old: head, new: try Fixture.headCommit(in: pair.b), in: pair.a)
+        let cut = "Lorem notes, sec"
+        try Fixture.write(cut, "alpha.md", in: pair.a)
 
-        let result = try Fixture.pull(in: pair.a)
-        #expect(result == .blockedByLocalChanges(["alpha.md"]))
-        #expect(try Fixture.read("alpha.md", in: pair.a) == typed)
+        #expect(try pull(pair.a) == .recoveredInterruptedUpdate(.rolledBack(unrestored: ["alpha.md"])))
+        #expect(try Fixture.read("alpha.md", in: pair.a) == cut)
         #expect(try Fixture.headCommit(in: pair.a) == head)
-        let marker = try #require(try GitRepository.open(pair.a)).hasInterruptedUpdate
-        #expect(!marker)
+        #expect(try pull(pair.a) == .blockedByLocalChanges(["alpha.md"]))
+        #expect(try Fixture.read("alpha.md", in: pair.a) == cut)
     }
 
     @Test func markerLeftAfterHeadMovedIsRemoved() throws {
         let pair = try Fixture.remotePair()
-        try Fixture.write(try Fixture.headCommit(in: pair.a), ".git/ancla-integrating", in: pair.a)
-        let result = try Fixture.pull(in: pair.a)
-        #expect(result == .upToDate)
+        let old = try Fixture.headCommit(in: pair.a)
+        try Fixture.write("Lorem notes, second draft.\n", "alpha.md", in: pair.b)
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.pull(in: pair.a).expectFastForward()
+        try writeMarker(old: old, new: try Fixture.headCommit(in: pair.a), in: pair.a)
+
+        #expect(try pull(pair.a) == .recoveredInterruptedUpdate(.completed))
+        #expect(try pull(pair.a) == .upToDate)
+        #expect(try Fixture.read("alpha.md", in: pair.a) == "Lorem notes, second draft.\n")
+    }
+
+    @Test func markerFromBeforeAnotherCommitTouchesNothing() throws {
+        let pair = try Fixture.remotePair()
+        let old = try Fixture.headCommit(in: pair.a)
+        let incoming = "Lorem notes, second draft.\n"
+        try Fixture.write(incoming, "alpha.md", in: pair.b)
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.pull(in: pair.a).expectFastForward()
+        let new = try Fixture.headCommit(in: pair.a)
+        // Another program commits on top, then the user types the incoming text back.
+        try Fixture.write("Lorem notes, third draft.\n", "alpha.md", in: pair.a)
+        let other = try Fixture.commitAll(in: pair.a)
+        try Fixture.write(incoming, "alpha.md", in: pair.a)
+        try writeMarker(old: old, new: new, in: pair.a)
+
+        #expect(try pull(pair.a) == .recoveredInterruptedUpdate(.abandoned(.headMovedElsewhere)))
+        #expect(try Fixture.read("alpha.md", in: pair.a) == incoming)
+        #expect(try Fixture.headCommit(in: pair.a) == other)
         let marker = try #require(try GitRepository.open(pair.a)).hasInterruptedUpdate
         #expect(!marker)
+    }
+
+    @Test(arguments: ["not a commit\n", "-\n0123456789012345678901234567890123456789\n", ""])
+    func unreadableMarkerIsDropped(record: String) throws {
+        let pair = try Fixture.remotePair()
+        try Fixture.write(record, ".git/ancla-integrating", in: pair.a)
+        try Fixture.write("Lorem notes, edited.\n", "alpha.md", in: pair.a)
+
+        #expect(try pull(pair.a) == .recoveredInterruptedUpdate(.abandoned(.unreadable)))
+        #expect(try Fixture.read("alpha.md", in: pair.a) == "Lorem notes, edited.\n")
+        let repository = try #require(try GitRepository.open(pair.a))
+        let commit = try repository.commitChanges(message: "Lorem", identity: Fixture.author, date: Fixture.date)
+        #expect(commit != nil)
+    }
+
+    @Test func abandoningTouchesNothingButTheRecord() throws {
+        let pair = try Fixture.remotePair()
+        let head = try Fixture.headCommit(in: pair.a)
+        try Fixture.write("Lorem notes, second draft.\n", "alpha.md", in: pair.b)
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.fetch(in: pair.a)
+        try writeMarker(old: head, new: try Fixture.headCommit(in: pair.b), in: pair.a)
+        try Fixture.write("Lorem notes, half", "alpha.md", in: pair.a)
+
+        let repository = try #require(try GitRepository.open(pair.a))
+        try repository.abandonInterruptedUpdate()
+        #expect(!repository.hasInterruptedUpdate)
+        #expect(try Fixture.read("alpha.md", in: pair.a) == "Lorem notes, half")
+        let commit = try repository.commitChanges(message: "Lorem", identity: Fixture.author, date: Fixture.date)
+        #expect(commit != nil)
+    }
+
+    @Test(arguments: ["new.md", ".DS_Store", "deeper/new.md"])
+    func folderReplacedByAFileKeepsUntrackedContent(untracked: String) throws {
+        let pair = try Fixture.remotePair()
+        var files = Fixture.initialFiles
+        files["docs/gamma.md"] = .file("Dolor notes.\n")
+        try Fixture.commitTree(files, in: pair.remote)
+        try Fixture.pull(in: pair.a).expectFastForward()
+        let head = try Fixture.headCommit(in: pair.a)
+        try Fixture.write("Mine.\n", "docs/\(untracked)", in: pair.a)
+        files["docs/gamma.md"] = nil
+        files["docs"] = .file("Now a note.\n")
+        try Fixture.commitTree(files, in: pair.remote)
+
+        #expect(try Fixture.pull(in: pair.a) == .blockedByLocalChanges(["docs"]))
+        #expect(try Fixture.read("docs/\(untracked)", in: pair.a) == "Mine.\n")
+        #expect(try Fixture.read("docs/gamma.md", in: pair.a) == "Dolor notes.\n")
+        #expect(try Fixture.headCommit(in: pair.a) == head)
+    }
+
+    @Test func folderReplacedByAFileIsFastForwarded() throws {
+        let pair = try Fixture.remotePair()
+        var files = Fixture.initialFiles
+        files["docs/gamma.md"] = .file("Dolor notes.\n")
+        files["docs/deeper/delta.md"] = .file("Sit notes.\n")
+        try Fixture.commitTree(files, in: pair.remote)
+        try Fixture.pull(in: pair.a).expectFastForward()
+        files["docs/gamma.md"] = nil
+        files["docs/deeper/delta.md"] = nil
+        files["docs"] = .file("Now a note.\n")
+        try Fixture.commitTree(files, in: pair.remote)
+
+        let result = try Fixture.pull(in: pair.a)
+        #expect(result == .fastForwarded(changed: ["docs", "docs/deeper/delta.md", "docs/gamma.md"]))
+        #expect(try Fixture.read("docs", in: pair.a) == "Now a note.\n")
+        let after = try status(of: pair.a)
+        #expect(after.changes == [])
     }
 
     @Test func untrackedFileWhereAFolderArrivesBlocks() throws {

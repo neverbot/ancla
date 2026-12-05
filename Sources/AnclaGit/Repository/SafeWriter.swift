@@ -93,6 +93,43 @@ enum SafeWriter {
         return info.st_mode & S_IFMT
     }
 
+    /// Every file and link inside the folder at `relative`, at any depth, as paths relative to `root`; folders
+    /// are entered, never through a link. Throws when the folder cannot be read.
+    static func contents(of relative: String, under root: URL) throws -> [String] {
+        let (parent, name) = try openParent(of: relative, under: root)
+        let folder = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        close(parent)
+        guard folder >= 0 else { throw failure("open", relative) }
+        var found: [String] = []
+        try list(folder, prefix: relative, into: &found)
+        return found
+    }
+
+    /// Lists the open folder `folder` into `found` and closes it.
+    private static func list(_ folder: Int32, prefix: String, into found: inout [String]) throws {
+        guard let stream = fdopendir(folder) else {
+            close(folder)
+            throw failure("list", prefix)
+        }
+        defer { closedir(stream) }
+        while let entry = readdir(stream) {
+            let name = withUnsafeBytes(of: entry.pointee.d_name) { bytes in
+                String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+            }
+            if name == "." || name == ".." { continue }
+            let path = prefix + "/" + name
+            var info = stat()
+            guard fstatat(folder, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw failure("inspect", path) }
+            if info.st_mode & S_IFMT == S_IFDIR {
+                let child = openat(folder, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                guard child >= 0 else { throw failure("open", path) }
+                try list(child, prefix: path, into: &found)
+            } else {
+                found.append(path)
+            }
+        }
+    }
+
     /// The open parent folder of `relative` and the last component. Throws `.notFound` when a folder on the way is
     /// missing, and refuses links, `.`, `..` and empty components.
     private static func openParent(of relative: String, under root: URL) throws -> (Int32, String) {

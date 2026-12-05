@@ -28,6 +28,27 @@ public enum IntegrateResult: Equatable, Sendable {
     case incomplete([String])
     /// The remote branch does not exist yet.
     case nothingOnRemote
+    /// An earlier update was interrupted; this call only dealt with it. Integrating again continues.
+    case recoveredInterruptedUpdate(InterruptedUpdate)
+}
+
+/// What happened to an update that a crash or a failure interrupted while it was writing the folder.
+public enum InterruptedUpdate: Equatable, Sendable {
+    public enum Reason: Equatable, Sendable {
+        /// HEAD is on neither the commit the update started from nor the one it was bringing in.
+        case headMovedElsewhere
+        /// The record of the update, or the commits it names, cannot be read.
+        case unreadable
+    }
+
+    /// HEAD had not moved: the folder went back to HEAD wherever it still held what the update writes or what
+    /// HEAD has. The paths that held something else (text typed since, or a file cut off mid-write) were left as
+    /// they are.
+    case rolledBack(unrestored: [String])
+    /// HEAD had already moved to the incoming commit; nothing was left to do.
+    case completed
+    /// The record was dropped without writing anything in the folder.
+    case abandoned(Reason)
 }
 
 /// The working-folder bytes a merge wrote, by path, so an undo can prove nothing was edited since.
@@ -40,7 +61,8 @@ public struct MergeSnapshot: Equatable, Sendable {
 }
 
 extension GitRepository {
-    /// Written in the git folder, holding the commit being checked out, while an update writes the folder.
+    /// Written in the git folder while an update writes the folder: the commit HEAD was on (`-` for none) and the
+    /// commit being brought in, one per line.
     static let integratingMarker = ".git/ancla-integrating"
 
     /// Whether an update was interrupted while writing the folder. Commits are refused until `integrate` runs again.
@@ -48,14 +70,24 @@ extension GitRepository {
         SafeWriter.exists(Self.integratingMarker, under: root)
     }
 
-    /// Brings `refs/remotes/<remote>/<branch>`, as the last fetch left it, into HEAD's branch, after undoing any
-    /// update an earlier call left unfinished.
+    /// Forgets an interrupted update without writing anything in the folder, so commits are accepted again. What
+    /// the update had written stays and shows as changes.
+    public func abandonInterruptedUpdate() throws {
+        try SafeWriter.remove(Self.integratingMarker, under: root)
+    }
+
+    /// Brings `refs/remotes/<remote>/<branch>`, as the last fetch left it, into HEAD's branch. When an earlier
+    /// update was left unfinished, deals with that only and returns `.recoveredInterruptedUpdate`.
     ///
     /// A fast-forward writes only the paths that differ between HEAD and the remote commit, and only in safe mode:
     /// a file that is untracked, ignored or differs from HEAD is never overwritten or removed. Guarantees:
     /// - if any such file is in the way, nothing is written and the result is `.blockedByLocalChanges`;
-    /// - if a symbolic link is added, changed or removed, or two paths would share a name on this file system,
-    ///   nothing is written and the result is `.needsManualUpdate`;
+    /// - if a symbolic link is added, changed or removed, or two paths of the incoming commit (or one of them and
+    ///   an untracked file) would share a name on this file system, nothing is written and the result is
+    ///   `.needsManualUpdate`;
+    /// - if an incoming file needs a folder where the folder holds something else, or replaces a folder that holds
+    ///   anything besides the tracked files the update removes, nothing is written and the result is
+    ///   `.blockedByLocalChanges`;
     /// - after writing, every changed path is checked against the remote commit in the folder and the index; on
     ///   any difference the written paths are restored from HEAD where they still hold what was written, and the
     ///   result is `.incomplete`;
@@ -68,7 +100,7 @@ extension GitRepository {
     ///
     /// Histories that diverged need a merge, which this does not make: they are reported as blocked with no paths.
     public func integrate(_ remote: RemoteInfo) throws -> IntegrateResult {
-        try recoverInterruptedUpdate()
+        if let recovered = try recoverInterruptedUpdate() { return .recoveredInterruptedUpdate(recovered) }
         switch state {
         case .clean: break
         case .merging: throw GitError(kind: .mergeConflict, message: "A merge is in progress.")
@@ -123,7 +155,7 @@ extension GitRepository {
         let changed = Array(Set(deltas.flatMap { [$0.oldPath, $0.newPath] }.compactMap { $0 })).sorted()
         let links = deltas.filter(\.involvesLink).flatMap { [$0.oldPath, $0.newPath] }.compactMap { $0 }
         if !links.isEmpty { return .needsManualUpdate(Array(Set(links)).sorted(), .symbolicLink) }
-        let collisions = try nameCollisions(in: newTree, alsoChecking: deltas.compactMap(\.oldPath))
+        let collisions = try nameCollisions(in: newTree, alsoChecking: try untrackedPaths())
         if !collisions.isEmpty { return .needsManualUpdate(collisions, .caseCollision) }
 
         if !changed.isEmpty {
@@ -133,7 +165,8 @@ extension GitRepository {
             if let blocked = try checkout(newTree, baseline: nil, paths: changed, dryRun: true) {
                 return .blockedByLocalChanges(blocked)
             }
-            try SafeWriter.write(Data(GitCommitID(id).hex.utf8), to: Self.integratingMarker, under: root)
+            let record = "\(oldID.map { GitCommitID($0).hex } ?? "-")\n\(GitCommitID(id).hex)\n"
+            try SafeWriter.write(Data(record.utf8), to: Self.integratingMarker, under: root)
             let mismatched: [String]
             do {
                 if let blocked = try checkout(newTree, baseline: nil, paths: changed, dryRun: false) {
@@ -143,11 +176,11 @@ extension GitRepository {
                     mismatched = try mismatches(changed, against: newTree)
                 }
             } catch {
-                try rollBack(changed, from: newTree, to: oldTree)
+                _ = try rollBack(changed, from: newTree, to: oldTree)
                 throw error
             }
             if !mismatched.isEmpty {
-                try rollBack(changed, from: newTree, to: oldTree)
+                _ = try rollBack(changed, from: newTree, to: oldTree)
                 return .incomplete(mismatched)
             }
         }
@@ -163,7 +196,7 @@ extension GitRepository {
                 try GitError.call { git_reference_create(&moved, pointer, name, &id, 0, message) }
             }
         } catch {
-            if !changed.isEmpty { try rollBack(changed, from: newTree, to: oldTree) }
+            if !changed.isEmpty { _ = try rollBack(changed, from: newTree, to: oldTree) }
             throw error
         }
         git_reference_free(moved)
@@ -171,38 +204,60 @@ extension GitRepository {
         return .fastForwarded(changed: changed)
     }
 
-    /// Undoes an update a crash interrupted: the folder goes back to HEAD for every path it would have changed,
-    /// wherever it still holds what the update writes. When HEAD already moved, only the marker is left to remove.
-    private func recoverInterruptedUpdate() throws {
-        guard let data = try SafeWriter.read(Self.integratingMarker, under: root) else { return }
-        let hex = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        var id = git_oid()
-        guard git_oid_fromstr(&id, hex) == 0 else {
-            git_error_clear()
-            throw GitError(kind: .locked, message: "An interrupted update left a marker that cannot be read.")
+    /// Deals with an update a crash or a failure interrupted, if any. With HEAD still on the commit the update
+    /// started from, the folder goes back to HEAD wherever it still holds what the update writes; with HEAD on the
+    /// incoming commit, only the record is removed; otherwise, and when the record or its commits cannot be read,
+    /// the record is dropped and nothing in the folder is touched.
+    public func recoverInterruptedUpdate() throws -> InterruptedUpdate? {
+        guard let data = try SafeWriter.read(Self.integratingMarker, under: root) else { return nil }
+        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+        var oldID = git_oid()
+        var newID = git_oid()
+        let parsed = lines.count == 2 && (lines[0] == "-" || git_oid_fromstr(&oldID, lines[0]) == 0)
+            && git_oid_fromstr(&newID, lines[1]) == 0
+        git_error_clear()
+        let head = try headCommit()
+        defer { git_commit_free(head) }
+        let headID = head.flatMap { git_commit_id($0)?.pointee }
+        guard parsed, let newTree = try? tree(of: newID) else {
+            try abandonInterruptedUpdate()
+            return .abandoned(.unreadable)
         }
-        let old = try headCommit()
-        defer { git_commit_free(old) }
-        if let old, let head = git_commit_id(old), git_oid_equal(head, &id) != 0 {
-            try SafeWriter.remove(Self.integratingMarker, under: root)
-            return
-        }
-        let newTree = try tree(of: id)
         defer { git_tree_free(newTree) }
+        func same(_ a: git_oid?, _ b: git_oid?) -> Bool {
+            guard var a, var b else { return a == nil && b == nil }
+            return git_oid_equal(&a, &b) != 0
+        }
+        if same(headID, newID) {
+            try abandonInterruptedUpdate()
+            return .completed
+        }
+        guard same(headID, lines.first == "-" ? nil : oldID) else {
+            try abandonInterruptedUpdate()
+            return .abandoned(.headMovedElsewhere)
+        }
         var oldTree: OpaquePointer?
-        if let old { try GitError.call { git_commit_tree(&oldTree, old) } }
+        if let head {
+            guard git_commit_tree(&oldTree, head) == 0 else {
+                git_error_clear()
+                try abandonInterruptedUpdate()
+                return .abandoned(.unreadable)
+            }
+        }
         defer { git_tree_free(oldTree) }
-        let changed = Array(Set(try differences(from: oldTree, to: newTree).flatMap { [$0.oldPath, $0.newPath] }.compactMap { $0 }))
-        try rollBack(changed.sorted(), from: newTree, to: oldTree)
+        let changed = Set(try differences(from: oldTree, to: newTree).flatMap { [$0.oldPath, $0.newPath] }.compactMap { $0 })
+        return .rolledBack(unrestored: try rollBack(changed.sorted(), from: newTree, to: oldTree))
     }
 
     /// Puts `paths` back as `oldTree` has them, in safe mode with `newTree` as what the folder is expected to hold:
     /// a file is restored only when it still holds what the update wrote (or what HEAD has), so text typed since is
-    /// kept. The index entries of `paths` go back to `oldTree`'s. Removes the marker once done; on failure the
-    /// marker stays and commits stay refused.
-    private func rollBack(_ paths: [String], from newTree: OpaquePointer?, to oldTree: OpaquePointer?) throws {
+    /// kept. The index entries of `paths` go back to `oldTree`'s. Removes the marker once done and returns the
+    /// paths left as they were; on failure the marker stays and commits stay refused until
+    /// `abandonInterruptedUpdate`.
+    private func rollBack(_ paths: [String], from newTree: OpaquePointer?, to oldTree: OpaquePointer?) throws -> [String] {
+        var skipped: [String] = []
         if !paths.isEmpty {
-            _ = try checkout(oldTree, baseline: newTree, paths: paths, dryRun: false, allowConflicts: true)
+            skipped = try checkout(oldTree, baseline: newTree, paths: paths, dryRun: false, allowConflicts: true) ?? []
             var index: OpaquePointer?
             try GitError.call { git_repository_index(&index, pointer) }
             defer { git_index_free(index) }
@@ -225,7 +280,10 @@ extension GitRepository {
             }
             try GitError.call { git_index_write(index) }
         }
+        // A skipped path may already hold what HEAD has (a file the update had not removed yet).
+        let unrestored = skipped.isEmpty ? [] : try mismatches(skipped, against: oldTree)
         try SafeWriter.remove(Self.integratingMarker, under: root)
+        return unrestored
     }
 
     private func tree(of commitID: git_oid) throws -> OpaquePointer? {
@@ -241,7 +299,7 @@ extension GitRepository {
     /// Checks out `tree` for exactly `paths` (never every path: an empty list writes nothing) in safe mode: a file
     /// that is untracked, ignored or differs from `baseline` (HEAD when nil) is never overwritten or removed.
     /// Returns the paths in the way, having written nothing, or nil once done. With `allowConflicts` the paths in
-    /// the way are skipped and the rest is written.
+    /// the way are skipped, the rest is written and the skipped paths are returned.
     private func checkout(
         _ tree: OpaquePointer?, baseline: OpaquePointer?, paths: [String], dryRun: Bool, allowConflicts: Bool = false
     ) throws -> [String]? {
@@ -278,7 +336,7 @@ extension GitRepository {
             return Array(Set(blocked.paths)).sorted()
         }
         try GitError.check(code)
-        return nil
+        return allowConflicts ? Array(Set(blocked.paths)).sorted() : nil
     }
 
     /// Those of `paths` where the folder or the index does not hold what `tree` has: a different or missing file,
@@ -321,7 +379,9 @@ extension GitRepository {
             defer { if found { git_tree_entry_free(expected) } }
             // A file the update replaces with a folder of the same name is absent as a file.
             let inTree = found && git_tree_entry_type(expected) != GIT_OBJECT_TREE
-            let actual = git_index_get_bypath(index, path, 0)?.pointee
+            // With `core.ignorecase` the lookup also finds an entry spelled in another case: that one does not count.
+            let actual = (git_index_get_bypath(index, path, 0)?.pointee)
+                .flatMap { entry in entry.path.map { Array(String(cString: $0).utf8) } == Array(path.utf8) ? entry : nil }
             if inTree {
                 guard var actual, actual.mode == git_tree_entry_filemode(expected).rawValue,
                       git_oid_equal(&actual.id, git_tree_entry_id(expected)) != 0
@@ -333,8 +393,10 @@ extension GitRepository {
         return wrong.sorted()
     }
 
-    /// The folders an incoming file needs that the working folder holds as something else: a link, or a file the
-    /// update does not itself remove. A checkout limited to the changed paths does not look at them.
+    /// The places where the update would lose something in the working folder that a checkout limited to the
+    /// changed paths does not look at: a folder an incoming file needs that is held by a link or by a file the
+    /// update does not remove; and a folder an incoming file replaces that holds anything besides the tracked files
+    /// the update removes (an untracked note, a link, `.DS_Store`).
     private func obstructedFolders(_ deltas: [Delta]) throws -> [String] {
         let removed = Set(deltas.compactMap { $0.newPath == nil ? $0.oldPath : nil })
         var obstructed = Set<String>()
@@ -354,8 +416,37 @@ extension GitRepository {
                 if type != S_IFREG || !removed.contains(prefix) { obstructed.insert(prefix) }
                 break
             }
+            let type: mode_t?
+            do {
+                type = try SafeWriter.type(of: path, under: root)
+            } catch {
+                continue
+            }
+            if type == S_IFDIR {
+                let held = (try? SafeWriter.contents(of: path, under: root)) ?? [path + "/"]
+                if !held.allSatisfy(removed.contains) { obstructed.insert(path) }
+            }
         }
         return obstructed.sorted()
+    }
+
+    /// The untracked files in the working folder, not counting ignored ones.
+    private func untrackedPaths() throws -> [String] {
+        var options = git_status_options()
+        try GitError.call { git_status_options_init(&options, UInt32(GIT_STATUS_OPTIONS_VERSION)) }
+        options.show = GIT_STATUS_SHOW_WORKDIR_ONLY
+        options.flags = GIT_STATUS_OPT_INCLUDE_UNTRACKED.rawValue | GIT_STATUS_OPT_RECURSE_UNTRACKED_DIRS.rawValue
+            | GIT_STATUS_OPT_EXCLUDE_SUBMODULES.rawValue
+        var list: OpaquePointer?
+        try GitError.call { git_status_list_new(&list, pointer, &options) }
+        defer { git_status_list_free(list) }
+        return (0..<git_status_list_entrycount(list)).compactMap { position in
+            guard let entry = git_status_byindex(list, position)?.pointee,
+                  entry.status.rawValue & GIT_STATUS_WT_NEW.rawValue != 0,
+                  let path = entry.index_to_workdir?.pointee.new_file.path
+            else { return nil }
+            return String(cString: path)
+        }
     }
 
     /// One difference between two trees.
@@ -386,6 +477,9 @@ extension GitRepository {
 
     /// The paths of `tree`, plus `others`, that share a name with another once letter case and Unicode
     /// composition are ignored, comparing every folder on the way as well. Sorted.
+    ///
+    /// `lowercased()` approximates the case folding of the file system (APFS folds a few characters differently);
+    /// the check after writing covers what it misses.
     private func nameCollisions(in tree: OpaquePointer?, alsoChecking others: [String]) throws -> [String] {
         final class Paths { var all: [String] = [] }
         let collected = Paths()
