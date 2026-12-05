@@ -17,7 +17,7 @@ import Testing
 
     /// Initialises a repository, writes a blob, a tree and a commit through the C API, and reads the commit back.
     @Test func commitsThroughTheCAPI() throws {
-        GitRuntime.start()
+        try GitRuntime.start()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("anclagit-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         var repo: OpaquePointer?

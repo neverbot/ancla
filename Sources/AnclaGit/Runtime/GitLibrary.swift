@@ -4,7 +4,6 @@ import CLibgit2
 public enum GitLibrary {
     /// The library's version, `major.minor.revision`.
     public static var version: String {
-        GitRuntime.start()
         var major: Int32 = 0
         var minor: Int32 = 0
         var revision: Int32 = 0
@@ -25,7 +24,6 @@ public enum GitLibrary {
 
     /// The capabilities the library was compiled with, limited to the ones `Features` names.
     public static var features: Features {
-        GitRuntime.start()
         let known: Features = [.threads, .https, .ssh, .nsec]
         return Features(rawValue: git_libgit2_features() & known.rawValue)
     }

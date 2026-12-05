@@ -60,6 +60,8 @@ let package = Package(
             ],
             linkerSettings: [.linkedLibrary("z"), .linkedLibrary("iconv")]
         ),
+        // Our own C wrappers for the variadic `git_libgit2_opts`, which Swift cannot call.
+        .target(name: "CLibgit2Options", dependencies: ["CLibgit2"]),
         .target(
             name: "AnclaCore",
             dependencies: ["CTreeSitter", "CTreeSitterMarkdown", "CTreeSitterMarkdownInline"]
@@ -67,11 +69,11 @@ let package = Package(
         .target(name: "AnclaCLI", dependencies: ["AnclaCore"]),
         .executableTarget(name: "ancla-cli", dependencies: ["AnclaCLI"]),
         .target(name: "AnclaEditor", dependencies: ["AnclaCore"]),
-        .target(name: "AnclaGit", dependencies: ["CLibgit2"]),
+        .target(name: "AnclaGit", dependencies: ["CLibgit2", "CLibgit2Options"]),
         .executableTarget(name: "Ancla", dependencies: ["AnclaCore", "AnclaEditor"]),
         .testTarget(name: "AnclaCoreTests", dependencies: ["AnclaCore", "AnclaCLI"]),
         .testTarget(name: "AnclaEditorTests", dependencies: ["AnclaEditor", "AnclaCore"]),
-        .testTarget(name: "AnclaGitTests", dependencies: ["AnclaGit", "CLibgit2"]),
+        .testTarget(name: "AnclaGitTests", dependencies: ["AnclaGit", "CLibgit2", "CLibgit2Options"]),
     ],
     cLanguageStandard: .c11
 )
