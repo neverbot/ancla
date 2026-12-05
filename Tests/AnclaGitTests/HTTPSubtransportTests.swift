@@ -269,6 +269,33 @@ private let goodCredential = HTTPCredential(username: "test", secret: secret)
         #expect(error?.message == "This address does not answer as a git repository.")
     }
 
+    @Test func cloneKeepsNoUserInformationInTheConfiguration() throws {
+        let remote = try HTTPRemote()
+        let destination = remote.scratch.path("c")
+        let address = "https://writer:\(secret)@\(remote.backend.host)/remote.git"
+        let repository = try GitRepository.clone(from: address, to: destination, context: remote.context())
+        let url = try repository.configString("remote.origin.url")
+        #expect(url == remote.address)
+        let config = try Fixture.read(".git/config", in: destination)
+        let leaked = config.contains(secret)
+        #expect(!leaked)
+        let authorizations = remote.backend.recorded.compactMap(\.authorization)
+        #expect(authorizations.isEmpty)
+    }
+
+    @Test func aRedirectToAnotherPortDropsTheCredential() throws {
+        let remote = try HTTPRemote()
+        try remote.moveRemote()
+        let host = remote.backend.host
+        remote.backend.redirects = ["/remote.git/info/refs": "https://\(host):8443/moved/remote.git/info/refs?service=git-upload-pack"]
+        try remote.fetchA(remote.context(goodCredential))
+        let authorizations = remote.backend.recorded.map(\.authorization)
+        let expected: [String?] = [goodCredential.basicAuthorization, nil, nil]
+        #expect(authorizations == expected)
+        let posts = remote.paths("POST")
+        #expect(posts == ["/moved/remote.git/git-upload-pack"])
+    }
+
     @Test func aMissingRepositoryIsNotFound() throws {
         let remote = try HTTPRemote()
         try remote.setOrigin(of: remote.a, to: "https://\(remote.backend.host)/missing.git")
@@ -431,6 +458,148 @@ private let goodCredential = HTTPCredential(username: "test", secret: secret)
         let last = backend.recorded.last
         #expect(last?.authorization == required)
         #expect(last?.query == "service=git-upload-pack")
+    }
+
+    @Test(arguments: [401, 403])
+    func refusedAccessIsAnAuthenticationFailureForAnyHost(status: Int) throws {
+        let scratch = try Scratch()
+        let backend = HTTPBackend(root: scratch.path("served"))
+        defer { backend.stop() }
+        backend.responder = { _ in
+            HTTPBackend.Answer(status: status, headers: ["Content-Type": "text/plain"], body: Data("Permission denied for test-token-1.\n".utf8))
+        }
+        let repository = try Self.repository(in: scratch, remote: "https://\(backend.host)/remote.git")
+        let error = #expect(throws: GitError.self) {
+            try repository.fetch(try #require(try repository.remoteInfo()), context: TransportContext(
+                client: HTTPBackend.client(), credential: goodCredential, for: backend.host
+            ))
+        }
+        #expect(error?.kind == .authentication)
+        let message = error?.message ?? ""
+        let leaked = message.contains(secret)
+        #expect(!leaked)
+        if status == 403 {
+            let named = message.contains("Permission denied for")
+            #expect(named)
+        }
+    }
+
+    @Test func aMissingRepositoryOnGitHubIsNotFound() throws {
+        let scratch = try Scratch()
+        let backend = HTTPBackend(root: scratch.path("served"), host: "github.com")
+        defer { backend.stop() }
+        backend.responder = { _ in HTTPBackend.Answer(status: 404, headers: [:], body: Data()) }
+        let repository = try Self.repository(in: scratch, remote: "https://github.com/remote.git")
+        let error = #expect(throws: GitError.self) {
+            try repository.fetch(try #require(try repository.remoteInfo()), context: TransportContext(
+                client: HTTPBackend.client(), credential: goodCredential, for: "github.com"
+            ))
+        }
+        #expect(error?.kind == .notFound)
+    }
+
+    @Test func anOversizedAdvertisementIsRefused() throws {
+        let scratch = try Scratch()
+        let backend = HTTPBackend(root: scratch.path("served"))
+        defer { backend.stop() }
+        var body = HTTPBackend.packetLine("# service=git-upload-pack\n") + Data("0000".utf8)
+        let id = String(repeating: "1", count: 40)
+        body += HTTPBackend.packetLine(Data("\(id) HEAD\0multi_ack side-band-64k ofs-delta\n".utf8))
+        var index = 0
+        while body.count <= 17_000_000 {
+            body += HTTPBackend.packetLine("\(id) refs/heads/lorem-\(index)\n")
+            index += 1
+        }
+        body += Data("0000".utf8)
+        let answer = HTTPBackend.Answer(status: 200, headers: ["Content-Type": "application/x-git-upload-pack-advertisement"], body: body)
+        backend.responder = { _ in answer }
+        let repository = try Self.repository(in: scratch, remote: "https://\(backend.host)/remote.git")
+        let error = #expect(throws: GitError.self) {
+            try repository.fetch(try #require(try repository.remoteInfo()), context: TransportContext(client: HTTPBackend.client()))
+        }
+        #expect(error?.kind == .network)
+        #expect(error?.message == "The remote's list of branches is too large.")
+    }
+
+    @Test func bufferedBytesStayBounded() throws {
+        let scratch = try Scratch()
+        let backend = HTTPBackend(root: scratch.path("served"))
+        defer { backend.stop() }
+        var generator = SystemRandomNumberGenerator()
+        let payload = Data((0..<4_000_000).map { _ in UInt8.random(in: 0...255, using: &generator) })
+        backend.responder = { _ in HTTPBackend.Answer(status: 200, headers: ["Content-Type": "application/octet-stream"], body: payload) }
+        backend.throttle = (64 * 1024, 0.002)
+        let limit = 256 * 1024
+        let client = URLSessionSmartHTTPClient(configuration: HTTPBackend.configuration(), requestTimeout: 10, bufferLimit: limit)
+        let request = SmartHTTPRequest(method: .get, url: URL(string: "https://\(backend.host)/large")!)
+        let response = try #require(try client.send(request, credential: nil, cancellation: CancellationFlag()) as? StreamedResponse)
+        var received = Data()
+        var buffer = [UInt8](repeating: 0, count: 16 * 1024)
+        while true {
+            let count = try buffer.withUnsafeMutableBytes { try response.read(into: $0) }
+            if count == 0 { break }
+            received.append(contentsOf: buffer[0..<count])
+            if received.count % (256 * 1024) == 0 { Thread.sleep(forTimeInterval: 0.01) }
+        }
+        #expect(received == payload)
+        let bound = limit + response.largestChunk
+        let most = response.mostBuffered
+        #expect(most <= bound, "most \(most), largest \(response.largestChunk)")
+    }
+
+    @Test func uploadProgressKeepsTheWaitAlive() throws {
+        let task = URLSession(configuration: .ephemeral).dataTask(with: URL(string: "https://git.example.invalid/")!)
+        let response = StreamedResponse(task: task, cancellation: CancellationFlag(), idleLimit: 0.3, secret: nil)
+        Thread.detachNewThread {
+            for _ in 0..<10 {
+                Thread.sleep(forTimeInterval: 0.1)
+                response.sentBody()
+            }
+            response.receive(head: HTTPURLResponse(url: URL(string: "https://git.example.invalid/")!, statusCode: 200, httpVersion: nil, headerFields: [:])!)
+        }
+        try response.waitForHead()
+        #expect(response.status == 200)
+    }
+
+    @Test func silenceBeforeTheHeadTimesOut() throws {
+        let task = URLSession(configuration: .ephemeral).dataTask(with: URL(string: "https://git.example.invalid/")!)
+        let response = StreamedResponse(task: task, cancellation: CancellationFlag(), idleLimit: 0.3, secret: nil)
+        let error = #expect(throws: GitError.self) { try response.waitForHead() }
+        #expect(error?.kind == .timeout)
+    }
+
+    @Test func onlyServerTrustChallengesAreHandled() {
+        let trust = URLSessionSmartHTTPClient.disposition(for: NSURLAuthenticationMethodServerTrust)
+        #expect(trust == .performDefaultHandling)
+        for method in [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM,
+                       NSURLAuthenticationMethodNegotiate, NSURLAuthenticationMethodClientCertificate] {
+            let disposition = URLSessionSmartHTTPClient.disposition(for: method)
+            #expect(disposition == .rejectProtectionSpace)
+        }
+    }
+
+    @Test func sameOriginMeansSchemeHostAndPort() {
+        let base = URL(string: "https://git.example.invalid/a")!
+        let samePort = URLSessionSmartHTTPClient.sameOrigin(base, URL(string: "https://GIT.example.invalid:443/b")!)
+        #expect(samePort)
+        let otherPort = URLSessionSmartHTTPClient.sameOrigin(base, URL(string: "https://git.example.invalid:8443/a")!)
+        #expect(!otherPort)
+        let otherHost = URLSessionSmartHTTPClient.sameOrigin(base, URL(string: "https://other.example.invalid/a")!)
+        #expect(!otherHost)
+    }
+
+    /// A repository with one commit whose `origin` is `remote`.
+    static func repository(in scratch: Scratch, remote: String) throws -> GitRepository {
+        let root = scratch.path("a")
+        try Fixture.initRepository(at: root)
+        try Fixture.write("Lorem notes.\n", "alpha.md", in: root)
+        try Fixture.commitAll(in: root)
+        try Fixture.withRepository(root) { repo -> Void in
+            var handle: OpaquePointer?
+            try GitError.call { git_remote_create(&handle, repo, "origin", remote) }
+            git_remote_free(handle)
+        }
+        return try #require(try GitRepository.open(root))
     }
 
     @Test func plainHTTPIsRefusedWithoutAConnection() throws {

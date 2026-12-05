@@ -247,7 +247,7 @@ final class HTTPSubtransport {
         let credential = try credential(for: request.url, endpoint: endpoint)
         let response = try operation.context.client.send(request, credential: credential, cancellation: operation.context.cancellation)
         do {
-            try check(response, for: kind, sentCredential: credential != nil, endpoint: endpoint)
+            try check(response, for: kind, credential: credential)
             if case .advertisement = kind {
                 serviceBase = try SmartHTTPEndpoint.base(answering: response.url ?? request.url)
             }
@@ -258,17 +258,18 @@ final class HTTPSubtransport {
         return response
     }
 
-    /// The credential for the remote's host, only when `url` is on that same host. The host asked about is the one
-    /// in the address the library connects to, never one parsed elsewhere. Looked up once per connection.
+    /// The credential for the remote's host, only when `url` has the remote address's scheme, host and port. The
+    /// host asked about is the one in the address the library connects to, never one parsed elsewhere. Looked up
+    /// once per connection.
     private func credential(for url: URL, endpoint: SmartHTTPEndpoint) throws -> HTTPCredential? {
-        guard url.host?.lowercased() == endpoint.host else { return nil }
+        guard URLSessionSmartHTTPClient.sameOrigin(url, endpoint.base) else { return nil }
         if let credential { return credential }
         let found = try operation.context.credentials(endpoint.host)
         credential = .some(found)
         return found
     }
 
-    private func check(_ response: any SmartHTTPResponse, for kind: HTTPStream.Request, sentCredential: Bool, endpoint: SmartHTTPEndpoint) throws {
+    private func check(_ response: any SmartHTTPResponse, for kind: HTTPStream.Request, credential: HTTPCredential?) throws {
         let status = response.status
         switch status {
         case 200:
@@ -276,10 +277,11 @@ final class HTTPSubtransport {
         case 401:
             throw GitError(
                 kind: .authentication,
-                message: sentCredential ? "The remote did not accept the sign-in." : "The remote asks for a sign-in."
+                message: credential != nil ? "The remote did not accept the sign-in." : "The remote asks for a sign-in."
             )
-        case 403 where sentCredential && endpoint.host == "github.com", 404 where sentCredential && endpoint.host == "github.com":
-            throw GitError(kind: .notInstalled, message: "The account cannot reach this repository.")
+        case 403:
+            let reason = Self.text(of: response, secret: credential?.secret)
+            throw GitError(kind: .authentication, message: "The remote refused access" + (reason.isEmpty ? "." : ": \(reason)"))
         case 404:
             throw GitError(kind: .notFound, message: "The remote repository was not found.")
         case 300..<400:
@@ -302,6 +304,17 @@ final class HTTPSubtransport {
     }
 }
 
+extension HTTPSubtransport {
+    /// The first line of a short error answer, without secrets; empty when there is none.
+    static func text(of response: any SmartHTTPResponse, secret: String?) -> String {
+        var bytes = [UInt8](repeating: 0, count: 512)
+        let count = (try? bytes.withUnsafeMutableBytes { try response.read(into: $0) }) ?? 0
+        let text = String(decoding: bytes[0..<count], as: UTF8.self)
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        return Redactor.redact(line.trimmingCharacters(in: .whitespaces), secrets: secret.map { [$0] } ?? [])
+    }
+}
+
 /// One request: the library writes its body (service requests only), and the first read sends it.
 final class HTTPStream {
     enum Request {
@@ -311,9 +324,13 @@ final class HTTPStream {
         case service(String)
     }
 
+    /// The most bytes an advertisement may have; a remote sending more is refused.
+    static let advertisementLimit = 16 << 20
+
     let owner: HTTPSubtransport
     private let request: Request
     private var body = Data()
+    private var received = 0
     private var response: (any SmartHTTPResponse)?
 
     init(owner: HTTPSubtransport, request: Request) {
@@ -335,7 +352,13 @@ final class HTTPStream {
             body = Data()
             response = sent
         }
-        return try response!.read(into: buffer)
+        let count = try response!.read(into: buffer)
+        received += count
+        if case .advertisement = request, received > Self.advertisementLimit {
+            discard()
+            throw GitError(kind: .network, message: "The remote's list of branches is too large.")
+        }
+        return count
     }
 
     /// Stops a response the library no longer reads.

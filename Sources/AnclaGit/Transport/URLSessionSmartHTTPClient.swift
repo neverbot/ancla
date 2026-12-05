@@ -10,10 +10,12 @@ public final class URLSessionSmartHTTPClient: SmartHTTPClient, @unchecked Sendab
     private let delegate: SessionDelegate
     /// How long a request waits for its head and between pieces of its body.
     let requestTimeout: TimeInterval
+    let bufferLimit: Int
 
     /// `configuration` replaces the default ephemeral one; tests pass one with their own protocol classes. Its
-    /// cookie, cache and credential settings are overridden.
-    public init(configuration: URLSessionConfiguration? = nil, requestTimeout: TimeInterval = 30, resourceTimeout: TimeInterval = 600) {
+    /// cookie, cache and credential settings are overridden. A response stops receiving while more than
+    /// `bufferLimit` bytes wait to be read.
+    public init(configuration: URLSessionConfiguration? = nil, requestTimeout: TimeInterval = 30, resourceTimeout: TimeInterval = 600, bufferLimit: Int = 8 << 20) {
         let configuration = configuration ?? URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = requestTimeout
         configuration.timeoutIntervalForResource = resourceTimeout
@@ -35,6 +37,7 @@ public final class URLSessionSmartHTTPClient: SmartHTTPClient, @unchecked Sendab
         delegate = SessionDelegate()
         session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: queue)
         self.requestTimeout = requestTimeout
+        self.bufferLimit = bufferLimit
     }
 
     deinit { session.invalidateAndCancel() }
@@ -57,11 +60,30 @@ public final class URLSessionSmartHTTPClient: SmartHTTPClient, @unchecked Sendab
         }
         urlRequest.httpBody = request.body
         let task = session.dataTask(with: urlRequest)
-        let response = StreamedResponse(task: task, cancellation: cancellation, timeout: requestTimeout, secret: credential?.secret)
-        delegate.register(response, for: task, method: request.method, host: host.lowercased())
+        let response = StreamedResponse(
+            task: task, cancellation: cancellation, idleLimit: requestTimeout + 5, bufferLimit: bufferLimit, secret: credential?.secret
+        )
+        delegate.register(response, for: task, method: request.method)
         task.resume()
         try response.waitForHead()
         return response
+    }
+
+    /// How a challenge is answered: the system checks server certificates; every request for credentials is
+    /// declined, since the only credential sent is the `Authorization` header set on the request.
+    static func disposition(for method: String) -> URLSession.AuthChallengeDisposition {
+        method == NSURLAuthenticationMethodServerTrust ? .performDefaultHandling : .rejectProtectionSpace
+    }
+
+    /// Whether two addresses have the same scheme, host and port (the scheme's default when none is written).
+    static func sameOrigin(_ first: URL, _ second: URL) -> Bool {
+        func origin(_ url: URL) -> (String, String, Int)? {
+            guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else { return nil }
+            let port = url.port ?? (scheme == "https" ? 443 : scheme == "http" ? 80 : -1)
+            return (scheme, host, port)
+        }
+        guard let first = origin(first), let second = origin(second) else { return false }
+        return first == second
     }
 
     /// Whether a redirect from `original` to `proposed` is followed: only for GET, only to HTTPS, only on the same
@@ -80,15 +102,13 @@ private final class SessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
     private struct Entry {
         let response: StreamedResponse
         let method: SmartHTTPRequest.Method
-        /// The host the request was first sent to; the only one that receives its `Authorization` header.
-        let host: String
     }
 
     private let lock = NSLock()
     private var entries: [Int: Entry] = [:]
 
-    func register(_ response: StreamedResponse, for task: URLSessionTask, method: SmartHTTPRequest.Method, host: String) {
-        lock.withLock { entries[task.taskIdentifier] = Entry(response: response, method: method, host: host) }
+    func register(_ response: StreamedResponse, for task: URLSessionTask, method: SmartHTTPRequest.Method) {
+        lock.withLock { entries[task.taskIdentifier] = Entry(response: response, method: method) }
     }
 
     private func entry(_ task: URLSessionTask) -> Entry? {
@@ -106,12 +126,27 @@ private final class SessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
             return
         }
         var next = request
-        if proposed.host?.lowercased() == entry.host {
+        // The `Authorization` header goes only to the scheme, host and port the request was first sent to.
+        if URLSessionSmartHTTPClient.sameOrigin(original, proposed) {
             next.setValue(task.originalRequest?.value(forHTTPHeaderField: "Authorization"), forHTTPHeaderField: "Authorization")
         } else {
             next.setValue(nil, forHTTPHeaderField: "Authorization")
         }
         completionHandler(next)
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        completionHandler(URLSessionSmartHTTPClient.disposition(for: challenge.protectionSpace.authenticationMethod), nil)
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64,
+        totalBytesExpectedToSend: Int64
+    ) {
+        entry(task)?.response.sentBody()
     }
 
     func urlSession(
@@ -137,20 +172,29 @@ final class StreamedResponse: SmartHTTPResponse, @unchecked Sendable {
     private let condition = NSCondition()
     private let task: URLSessionTask
     private let cancellation: CancellationFlag
-    private let timeout: TimeInterval
+    /// How long a wait may go without any sign of progress (body bytes sent, head or body bytes received).
+    private let idleLimit: TimeInterval
+    private let bufferLimit: Int
     private let secret: String?
 
     private var head: HTTPURLResponse?
     private var chunks: [Data] = []
     private var offset = 0
+    /// Bytes received and not read yet.
+    private var buffered = 0
+    private var suspended = false
+    /// The most bytes ever waiting to be read, and the largest piece received; for tests.
+    private(set) var mostBuffered = 0
+    private(set) var largestChunk = 0
     private var finished = false
     private var failure: GitError?
     private var lastActivity = Date()
 
-    init(task: URLSessionTask, cancellation: CancellationFlag, timeout: TimeInterval, secret: String?) {
+    init(task: URLSessionTask, cancellation: CancellationFlag, idleLimit: TimeInterval, bufferLimit: Int = 8 << 20, secret: String?) {
         self.task = task
         self.cancellation = cancellation
-        self.timeout = timeout
+        self.idleLimit = idleLimit
+        self.bufferLimit = bufferLimit
         self.secret = secret
     }
 
@@ -176,10 +220,23 @@ final class StreamedResponse: SmartHTTPResponse, @unchecked Sendable {
         }
     }
 
+    /// Body bytes went out: the request is still moving, though no answer has come yet.
+    func sentBody() {
+        condition.withLock { lastActivity = Date() }
+    }
+
     func receive(_ data: Data) {
         condition.withLock {
             chunks.append(data)
+            buffered += data.count
+            mostBuffered = max(mostBuffered, buffered)
+            largestChunk = max(largestChunk, data.count)
             lastActivity = Date()
+            // The reader is behind: stop receiving until it catches up, so memory stays bounded.
+            if buffered > bufferLimit, !suspended {
+                suspended = true
+                task.suspend()
+            }
             condition.broadcast()
         }
     }
@@ -221,10 +278,16 @@ final class StreamedResponse: SmartHTTPResponse, @unchecked Sendable {
                 }
                 copied += count
                 offset += count
+                buffered -= count
                 if offset == first.count {
                     chunks.removeFirst()
                     offset = 0
                 }
+            }
+            if suspended, buffered <= bufferLimit / 2 {
+                suspended = false
+                lastActivity = Date()
+                task.resume()
             }
             return copied
         }
@@ -235,7 +298,7 @@ final class StreamedResponse: SmartHTTPResponse, @unchecked Sendable {
     }
 
     /// Waits until `ready` holds (read under the lock), checking the cancellation flag and the idle time
-    /// regularly. Cancels the task when the flag is set or nothing arrived for longer than the timeout.
+    /// regularly. Cancels the task when the flag is set or nothing moved for longer than `idleLimit`.
     private func wait(until ready: @escaping () -> Bool) throws {
         condition.lock()
         defer { condition.unlock() }
@@ -245,7 +308,7 @@ final class StreamedResponse: SmartHTTPResponse, @unchecked Sendable {
                 throw GitError.cancelled
             }
             // The session times out first; this only guards against a session that never reports.
-            if Date().timeIntervalSince(lastActivity) > timeout + 5 {
+            if Date().timeIntervalSince(lastActivity) > idleLimit {
                 task.cancel()
                 throw GitError(kind: .timeout, message: "The remote stopped answering.")
             }

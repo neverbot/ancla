@@ -104,12 +104,15 @@ extension GitRepository {
     }
 
     /// Clones the repository at `address` (HTTPS or a local path) into `destination`, which must not exist or be
-    /// empty, and opens it. The new repository gets the same forced settings as any opened one before its files
+    /// empty, and opens it. User information in an HTTPS address is dropped: credentials come from `context`. The new repository gets the same forced settings as any opened one before its files
     /// are written, so links in the remote's history are written as plain files.
     public static func clone(from address: String, to destination: URL, context: TransportContext) throws -> GitRepository {
         try GitRuntime.start()
         let remote = RemoteURL(address)
         try remote.requireReachable()
+        // The address is written into the new repository's settings: a password or token in it would stay there.
+        var cleanAddress = address
+        if case .https(let url, _) = remote { cleanAddress = url.absoluteString }
         let operation = RemoteOperation(context: context)
         var options = git_clone_options()
         try GitError.call { git_clone_options_init(&options, UInt32(GIT_CLONE_OPTIONS_VERSION)) }
@@ -131,7 +134,7 @@ extension GitRepository {
         operation.install(in: &options.fetch_opts.callbacks, reaching: remote)
         try operation.run {
             var repo: OpaquePointer?
-            try GitError.call { git_clone(&repo, address, destination.path, &options) }
+            try GitError.call { git_clone(&repo, cleanAddress, destination.path, &options) }
             git_repository_free(repo)
         }
         guard let repository = try open(destination) else {

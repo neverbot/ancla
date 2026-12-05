@@ -97,7 +97,7 @@ final class HTTPBackend: @unchecked Sendable {
         set { lock.withLock { _receivePackRefusals = newValue } }
     }
 
-    /// Delivers `git-upload-pack` answers in pieces of `bytes`, waiting `delay` before each.
+    /// Delivers answers in pieces of `bytes`, waiting `delay` before each.
     var throttle: (bytes: Int, delay: TimeInterval)? {
         get { lock.withLock { _throttle } }
         set { lock.withLock { _throttle = newValue } }
@@ -319,12 +319,14 @@ final class HTTPBackendProtocol: URLProtocol, @unchecked Sendable {
         onClientThread { $0.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed) }
         let isPack = method == "POST" && url.path.hasSuffix("/git-upload-pack")
         let limit = isPack ? server.failAfterBytes : nil
-        let throttle = isPack ? server.throttle : nil
+        let throttle = server.throttle
         let size = throttle?.bytes ?? 64 * 1024
         var sent = 0
         while sent < answer.body.count {
             if isStopped { return }
             if let delay = throttle?.delay { Thread.sleep(forTimeInterval: delay) }
+            // A suspended task reads nothing more, as a real connection stops reading its socket.
+            while task?.state == .suspended, !isStopped { Thread.sleep(forTimeInterval: 0.002) }
             var count = min(size, answer.body.count - sent)
             if let limit { count = min(count, limit - sent) }
             if count <= 0 { break }
