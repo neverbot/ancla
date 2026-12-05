@@ -55,6 +55,13 @@ final class Workspace {
     /// Asks the open folder's repository, every `pullCheckInterval`, whether a pull is due.
     @ObservationIgnored private var pullTimer: Timer?
     static let pullCheckInterval: TimeInterval = 30
+    /// Fires when the open folder's automatic save is due.
+    @ObservationIgnored private var autoSaveTimer: Timer?
+    /// Whether edits are saved on their own when the setting asks for it. Snapshot runs turn it on only in the steps
+    /// that check it.
+    @ObservationIgnored var allowsAutomaticSaving = !SnapshotMode.isActive
+    /// How long quitting waits for the remote, at most.
+    static let quitLimit: Duration = .seconds(5)
 
     init(preferences: Preferences) {
         self.preferences = preferences
@@ -65,6 +72,7 @@ final class Workspace {
         // Snapshot runs sign in only through a GitHub of their own.
         signInFlow = SnapshotMode.isActive ? nil : flow
         credentials = AccountCredentials(store: store, flow: flow)
+        observeSavingPreferences()
     }
 
     /// Whether the app can sign in to GitHub.
@@ -140,6 +148,7 @@ final class Workspace {
             self.present(.identity, on: self.sheetParent)
         }
         self.git = git
+        applySavingPreferences()
         startPullTimer()
         Task {
             await git.open()
@@ -177,6 +186,108 @@ final class Workspace {
 
     func appResignedActive() {
         git?.appResignedActive()
+    }
+
+    // MARK: - Saving on its own
+
+    /// Re-armed after each change: observation reports one change and stops.
+    private func observeSavingPreferences() {
+        withObservationTracking {
+            _ = preferences.autoSave
+            _ = preferences.autoSaveQuietSeconds
+        } onChange: { [weak self] in
+            // Called before the new value is stored.
+            Task { @MainActor in
+                self?.applySavingPreferences()
+                self?.observeSavingPreferences()
+            }
+        }
+    }
+
+    /// Gives the open folder's schedule the settings' choice, and arms the timer again for it.
+    private func applySavingPreferences() {
+        guard let git else { return }
+        git.autoSave.isEnabled = preferences.autoSave
+        git.autoSave.quietPeriod = .seconds(preferences.autoSaveQuietSeconds)
+        armAutoSave()
+    }
+
+    /// Whether closing a window, showing another note and quitting commit and sync too, beyond writing the note.
+    private var savesOnItsOwn: Bool {
+        allowsAutomaticSaving && git?.autoSave.savesOnClose == true
+    }
+
+    /// The text of a note in the open folder changed: the automatic save waits for the quiet period from now.
+    func noteTextChanged() {
+        guard allowsAutomaticSaving, let git, git.autoSave.isEnabled else { return }
+        git.autoSave.edited(at: Date())
+        armAutoSave()
+    }
+
+    /// Sets the timer for the moment the open folder's automatic save is due; none when nothing waits.
+    private func armAutoSave() {
+        autoSaveTimer?.invalidate()
+        autoSaveTimer = nil
+        guard allowsAutomaticSaving, let due = git?.autoSave.dueDate() else { return }
+        let timer = Timer(fire: max(due, Date()), interval: 0, repeats: false) { [weak self] _ in
+            // Scheduled on the main run loop.
+            MainActor.assumeIsolated { self?.saveOnItsOwn() }
+        }
+        timer.tolerance = 1
+        RunLoop.main.add(timer, forMode: .common)
+        autoSaveTimer = timer
+    }
+
+    /// The quiet period after the last edit ended: every edited note that can be is written, without alerts, and
+    /// the folder is committed and synced. A note that cannot be written keeps its edits and waits for the next one.
+    private func saveOnItsOwn() {
+        autoSaveTimer = nil
+        guard allowsAutomaticSaving, let git else { return }
+        let heldElsewhere = if case .other? = git.status?.state { true } else { false }
+        guard git.autoSave.isDue(now: Date(), repositoryBusy: heldElsewhere) else {
+            // Edited again since the timer was set; or the repository is held by another program, and the save is
+            // tried again a quiet period later.
+            if heldElsewhere, git.autoSave.dueDate() != nil { git.autoSave.edited(at: Date()) }
+            armAutoSave()
+            return
+        }
+        let generation = git.autoSave.generation
+        for controller in Array(windows.values) where controller.session.files.root == files?.root {
+            controller.writeOnItsOwn()
+        }
+        // Edits a note could not take wait for the next edit, so a failing note is not tried again and again.
+        git.autoSave.saved(upTo: generation)
+        git.save(reason: .automatic)
+    }
+
+    /// A note's edits were written as its window closed or moved to another note. With automatic saving on, the
+    /// folder is committed and synced too.
+    func noteWrittenOnLeaving() {
+        guard savesOnItsOwn, let git else { return }
+        if !hasEditedNotes {
+            git.autoSave.saved(upTo: git.autoSave.generation)
+            armAutoSave()
+        }
+        git.save(reason: .automatic)
+    }
+
+    /// Every edit is in the files: nothing waits for an automatic save.
+    private func allNotesWritten() {
+        guard let git, !hasEditedNotes else { return }
+        git.autoSave.saved(upTo: git.autoSave.generation)
+        armAutoSave()
+    }
+
+    /// With automatic saving on, commits the folder's changes and pushes them as the app quits; the notes must be
+    /// written first. Calls `done` once that ends or after `quitLimit`. Returns false, without calling `done`, when
+    /// the app can quit at once.
+    func saveBeforeQuit(done: @escaping @MainActor () -> Void) -> Bool {
+        autoSaveTimer?.invalidate()
+        autoSaveTimer = nil
+        pullTimer?.invalidate()
+        pullTimer = nil
+        guard savesOnItsOwn, let git else { return false }
+        return git.saveBeforeQuit(limit: Self.quitLimit, done: done)
     }
 
     // MARK: - Identity and accounts
@@ -381,6 +492,7 @@ final class Workspace {
     /// Nothing reaches git when a note cannot be written. `anyway` commits files that hold conflict markers.
     func saveAndSync(anyway: Bool = false) {
         guard saveAllNotes() else { return }
+        allNotesWritten()
         git?.save(reason: anyway ? .anyway : .manual)
     }
 

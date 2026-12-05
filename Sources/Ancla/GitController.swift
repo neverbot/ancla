@@ -19,7 +19,7 @@ final class GitController {
         case anyway
     }
 
-    private static let log = Logger(subsystem: "com.neverbot.ancla", category: "git")
+    private nonisolated static let log = Logger(subsystem: "com.neverbot.ancla", category: "git")
     /// How long status waits after a change in the folder, so a burst of changes is read once.
     static let statusDelay: Duration = .milliseconds(500)
 
@@ -300,6 +300,8 @@ final class GitController {
     }
 
     private func run(_ operation: Operation) async {
+        TerminationHold.begin()
+        defer { TerminationHold.end() }
         let flag = CancellationFlag()
         cancellation = flag
         let hosts = HostRecorder()
@@ -463,6 +465,8 @@ final class GitController {
     /// Tries `credential` against the remote with a fetch, offering it to `host` only. Nothing is saved.
     func check(_ credential: HTTPCredential, host: String) async -> CredentialCheck {
         guard isRepository, !isClosed else { return .unverified }
+        TerminationHold.begin()
+        defer { TerminationHold.end() }
         let client = self.client
         let context = TransportContext(client: client, credential: credential, for: host)
         do {
@@ -546,6 +550,8 @@ final class GitController {
     /// accepted again, and whatever the update left shows as changes.
     func keepFolder() async {
         guard isRepository, !isBusy, !isClosed else { return }
+        TerminationHold.begin()
+        defer { TerminationHold.end() }
         do {
             try await worker.withRepository { repository in try repository.abandonInterruptedUpdate() }
         } catch {
@@ -564,6 +570,8 @@ final class GitController {
     /// folder holding `folderLock`; nothing here waits on it from the main actor.
     func keep(_ side: ConflictSide, path: String) async -> Bool {
         guard isRepository, !isClosed else { return false }
+        TerminationHold.begin()
+        defer { TerminationHold.end() }
         do {
             try await worker.withRepository { repository in try repository.keep(side, path: path) }
         } catch {
@@ -588,7 +596,9 @@ final class GitController {
     func undoMerge() async -> Bool {
         guard isRepository, !isBusy, !isClosed, let snapshot = mergeSnapshot else { return false }
         activity = .syncing
+        TerminationHold.begin()
         defer {
+            TerminationHold.end()
             if !isClosed {
                 activity = .idle
                 runPendingSave()
@@ -621,6 +631,8 @@ final class GitController {
     /// when the repository refuses it; the address is left as it was.
     func useHTTPSAddress(_ url: URL) async -> Bool {
         guard isRepository, !isBusy, !isClosed, let name = remote?.name else { return false }
+        TerminationHold.begin()
+        defer { TerminationHold.end() }
         do {
             try await worker.withRepository { repository in try repository.setRemoteURL(name, to: url) }
         } catch {
@@ -632,6 +644,74 @@ final class GitController {
         try? await readState()
         syncNow()
         return true
+    }
+
+    // MARK: - Quitting
+
+    /// Commits the folder's changes and pushes the commits the remote lacks as the app quits, on the worker, after
+    /// stopping the operation that runs now; nothing else runs afterwards. The remote's changes are not brought in.
+    /// Calls `done` once that ends, or once `limit` passed, whichever comes first; the push is stopped then. Returns
+    /// false, without calling `done`, when nothing is worth waiting for: no repository, a merge in progress, or
+    /// changes and no name and email address to sign them with. The notes must be written to the folder first.
+    func saveBeforeQuit(limit: Duration, done: @escaping @MainActor () -> Void) -> Bool {
+        guard isRepository, !isClosed, !isMerging else { return false }
+        let appIdentity = self.appIdentity()
+        let known = IdentityDecision(repository: repositoryIdentity, app: appIdentity, suggestion: nil).identity
+        if known == nil, status?.hasUncommittedChanges != false { return false }
+        isClosed = true
+        pendingSave = nil
+        statusTask?.cancel()
+        // A pull or a save running now gives way; the quit's own commit runs after it on the worker.
+        cancellation.cancel()
+
+        TerminationHold.begin()
+        let ending = QuitEnding(done)
+        let flag = CancellationFlag()
+        let hosts = HostRecorder()
+        let lookup = credentials.blockingLookup()
+        let client = self.client
+        let context: @Sendable () throws -> TransportContext = {
+            TransportContext(
+                client: client,
+                credentials: { host in
+                    hosts.record(host)
+                    return try lookup(host)
+                },
+                cancellation: flag)
+        }
+        // While the app waits to quit, the main thread runs its run loop in a mode of its own, possibly from inside a
+        // job of the main actor, which then runs nothing else: the end is announced through the run loop itself.
+        let timer = Timer(timeInterval: Self.seconds(limit), repeats: false) { _ in
+            MainActor.assumeIsolated {
+                guard !ending.isFinished else { return }
+                Self.log.info("Quitting without waiting longer for the remote")
+                flag.cancel()
+                ending.finish()
+            }
+        }
+        for mode in QuitEnding.modes { RunLoop.main.add(timer, forMode: mode) }
+        ending.timer = timer
+        let worker = self.worker
+        Task.detached {
+            let started = ContinuousClock.now
+            do {
+                let result = try await worker.withRepository { repository in
+                    let identity = IdentityDecision(
+                        repository: repository.configuredIdentity(), app: appIdentity, suggestion: nil).identity
+                    return try SyncEngine.saveBeforeQuit(identity: identity, in: repository, context: context)
+                }
+                Self.log.info("Saved before quitting in \(started.duration(to: .now), privacy: .public): \(String(describing: result), privacy: .public)")
+            } catch {
+                Self.log.error("Saving before quitting stopped: \(Self.describe(error), privacy: .private)")
+            }
+            QuitEnding.onMainRunLoop { ending.finish() }
+        }
+        return true
+    }
+
+    private nonisolated static func seconds(_ duration: Duration) -> TimeInterval {
+        let parts = duration.components
+        return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1e18
     }
 
     // MARK: - Snapshots
@@ -670,9 +750,69 @@ final class GitController {
     }
 
     /// An error's message for the log. Library errors are redacted already.
-    private static func describe(_ error: any Error) -> String {
+    private nonisolated static func describe(_ error: any Error) -> String {
         if let error = error as? GitError { return error.message }
         return Redactor.redact(String(describing: error))
+    }
+}
+
+/// Calls its closure once, when the quit's save ends or its time runs out, whichever comes first.
+@MainActor
+private final class QuitEnding {
+    private var done: (@MainActor () -> Void)?
+    /// Ends the wait once the time allowed runs out.
+    var timer: Timer?
+
+    init(_ done: @escaping @MainActor () -> Void) {
+        self.done = done
+    }
+
+    var isFinished: Bool { done == nil }
+
+    /// The run loop modes the main thread may run while the app waits to quit.
+    nonisolated static let modes: [RunLoop.Mode] = [.common, .default, .modalPanel]
+
+    /// Runs `body` on the main thread at the next turn of its run loop, in any of `modes`.
+    nonisolated static func onMainRunLoop(_ body: @escaping @MainActor @Sendable () -> Void) {
+        let main = CFRunLoopGetMain()
+        let modes = Self.modes.map { $0.rawValue as CFString } as CFArray
+        CFRunLoopPerformBlock(main, modes) {
+            MainActor.assumeIsolated { body() }
+        }
+        CFRunLoopWakeUp(main)
+    }
+
+    func finish() {
+        guard let done else { return }
+        self.done = nil
+        timer?.invalidate()
+        timer = nil
+        TerminationHold.end()
+        done()
+    }
+}
+
+/// Keeps the system from ending the app without asking (sudden termination) or on its own (automatic
+/// termination) while a git operation runs. Every `begin` is matched by one `end`.
+@MainActor
+enum TerminationHold {
+    private(set) static var count = 0
+
+    static func begin() {
+        if count == 0 {
+            ProcessInfo.processInfo.disableSuddenTermination()
+            ProcessInfo.processInfo.disableAutomaticTermination("Saving to git")
+        }
+        count += 1
+    }
+
+    static func end() {
+        guard count > 0 else { return }
+        count -= 1
+        if count == 0 {
+            ProcessInfo.processInfo.enableAutomaticTermination("Saving to git")
+            ProcessInfo.processInfo.enableSuddenTermination()
+        }
     }
 }
 

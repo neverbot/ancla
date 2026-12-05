@@ -59,7 +59,7 @@ enum SnapshotMode {
 
     static var steps: [Step] {
         start + editing + blocks + links + panels + quickOpen + watching + encodings + looks + git + gitAccount
-            + (gitClones != nil ? gitPull : [])
+            + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (ProcessInfo.processInfo.environment["ANCLA_MEMORY"] == "1" ? [memory] : [])
     }
@@ -918,6 +918,184 @@ enum SnapshotMode {
         print("snapshot: \(name): note shows the remote change \(shows), edited \(controller.session.isEdited), notice \(notice), indicator \(controller.editor.indicator.state), problem \(git?.problem.map { "\($0)" } ?? "none"), last pull \(git?.pullSchedule.lastPull != nil)")
     }
 
+    // MARK: - Saving on its own
+
+    /// Automatic saving in the user's clone: after the quiet period (shortened to two seconds), when the window
+    /// closes, refused by conflict markers the app wrote, stopped at a conflict on a file that is not a note and
+    /// resolved from the popover, and at quit (`git-manual-quit`: with automatic saving off, the note is only
+    /// written). `git-relaunch` opens the clone as a launch after `git-quit` would, then syncs.
+    private static var gitAutoSave: [Step] { [
+        gitPullStep("git-autosave-quiet") { _ in
+            guard let (controller, git) = await openForAutoSave("git-autosave-quiet") else { return }
+            let started = Date()
+            type("\nTyped, saved on its own \(stamp()).", in: controller)
+            try? await Task.sleep(for: .seconds(1))
+            type(" More.", in: controller)
+            try? await Task.sleep(for: .milliseconds(1500))
+            let early = !controller.session.isEdited
+            await waitUntil(seconds: 15) { !controller.session.isEdited && !git.isBusy && git.status?.ahead == 0 && git.status?.changes.isEmpty == true }
+            let waited = Date().timeIntervalSince(started)
+            print("snapshot: git-autosave-quiet: saved before the quiet period after the last edit \(early), saved after \(String(format: "%.1f", waited)) s")
+            autoSaveReport("git-autosave-quiet", controller)
+        },
+        gitPullStep("git-autosave-close") { _ in
+            guard let (controller, git) = await openForAutoSave("git-autosave-close") else { return }
+            git.autoSave.quietPeriod = .seconds(300)
+            type("\nTyped, saved on closing \(stamp()).", in: controller)
+            controller.window?.performClose(nil)
+            let closed = workspace?.windows[pullNote] == nil
+            await waitUntil(seconds: 10) { !git.isBusy && git.status?.ahead == 0 && git.status?.changes.isEmpty == true }
+            print("snapshot: git-autosave-close: window closed \(closed), busy \(git.isBusy), ahead \(git.status?.ahead ?? -1), changes \(git.status?.changes.count ?? -1), problem \(git.problem.map { "\($0)" } ?? "none"), terminations held \(TerminationHold.count)")
+            await openWorkClone()
+        },
+        gitPullStep("git-autosave-markers") { _ in
+            guard let (controller, git) = await openForAutoSave("git-autosave-markers") else { return }
+            caretAtEnd(controller.editor)
+            type("\n<<<<<<< mine\nOne side.\n=======\nOther side.\n>>>>>>> origin\n", in: controller)
+            await waitUntil(seconds: 10) { !controller.session.isEdited && !git.isBusy && !git.markedNotes.isEmpty }
+            try? await Task.sleep(for: .milliseconds(300))
+            print("snapshot: git-autosave-markers: marked \(git.markedNotes.sorted()), problem \(git.problem.map { "\($0)" } ?? "none"), uncommitted \(git.status?.changes.map(\.path) ?? []), notice \(controller.session.conflict.map { "\($0)" } ?? "none")")
+        } cleanup: { _ in
+            guard let controller = workspace?.windows[pullNote], let git = workspace?.git else { return }
+            let textView = controller.editor.textView
+            let text = textView.string
+            if let start = text.range(of: "\n<<<<<<< mine\n"), let end = text.range(of: ">>>>>>> origin\n") {
+                let range = NSRange(start.lowerBound..<end.upperBound, in: text)
+                textView.setSelectedRange(range)
+                textView.insertText("", replacementRange: range)
+            }
+            await waitUntil(seconds: 10) { !controller.session.isEdited && !git.isBusy && git.markedNotes.isEmpty && git.status?.changes.isEmpty == true }
+            autoSaveReport("git-autosave-markers, markers removed", controller)
+        },
+        gitPullStep("git-autosave-binary", window: { $0?.syncPopover.window }) { _ in
+            guard let (controller, git) = await openForAutoSave("git-autosave-binary") else { return }
+            let file = "picture-\(stamp()).bin"
+            _ = await pushFromOtherClone(file: file, bytes: binary("base"))
+            git.pullSchedule.resignedActive(at: Date(timeIntervalSinceNow: -120))
+            workspace?.appBecameActive()
+            guard let work = gitClones?.work else { return }
+            let url = work.appendingPathComponent(file)
+            await waitUntil(seconds: 10) { !git.isBusy && FileManager.default.fileExists(atPath: url.path) }
+            try? binary("mine").write(to: url)
+            _ = await pushFromOtherClone(file: file, bytes: binary("theirs"))
+            caretAtEnd(controller.editor)
+            type("\nTyped beside a picture \(stamp()).", in: controller)
+            await waitUntil(seconds: 15) { !git.isBusy && git.isMerging }
+            print("snapshot: git-autosave-binary: merging \(git.isMerging), conflicts \(git.status?.conflicts ?? []), file holds mine \((try? Data(contentsOf: url)) == binary("mine"))")
+            controller.showSyncPopover()
+            try? await Task.sleep(for: .milliseconds(400))
+            print("snapshot: git-autosave-binary: popover \(controller.syncPopover.model.summary.headline), lines \(controller.syncPopover.model.summary.lines.map(SyncText.line))")
+        } cleanup: { _ in
+            guard let controller = workspace?.windows[pullNote], let git = workspace?.git, let work = gitClones?.work,
+                  let file = git.status?.conflicts.first
+            else { return print("snapshot: git-autosave-binary: no conflict to resolve") }
+            // Keep Mine, then Keep Theirs, on the file's line.
+            let clicked = clickButton(1, in: controller.syncPopover.window)
+            await waitUntil(seconds: 15) { !git.isBusy && !git.isMerging && git.status?.ahead == 0 }
+            let theirs = (try? Data(contentsOf: work.appendingPathComponent(file))) == binary("theirs")
+            print("snapshot: git-autosave-binary: Keep Theirs clicked \(clicked), file holds theirs \(theirs)")
+            controller.syncPopover.close()
+            autoSaveReport("git-autosave-binary, kept theirs", controller)
+        },
+        gitPullStep("git-relaunch") { _ in
+            await openWorkClone()
+            guard let controller = workspace?.windows[pullNote], let git = workspace?.git else { return }
+            await waitUntil(seconds: 10) { git.pullSchedule.lastPull != nil && !git.isBusy }
+            autoSaveReport("git-relaunch, opened", controller)
+            git.syncNow()
+            try? await Task.sleep(for: .milliseconds(200))
+            await waitUntil(seconds: 10) { !git.isBusy }
+            autoSaveReport("git-relaunch, synced", controller)
+        },
+        gitPullStep("git-manual-quit") { _ in
+            guard let (controller, _) = await openForAutoSave("git-manual-quit") else { return }
+            workspace?.preferences.autoSave = false
+            quitsLikeTheApp = true
+            let line = "Typed before quitting with automatic saving off \(stamp())."
+            type("\n\(line)", in: controller)
+            print("snapshot: git-manual-quit: typed \"\(line)\", edited \(controller.session.isEdited)")
+        },
+        gitPullStep("git-quit") { _ in
+            guard let (controller, _) = await openForAutoSave("git-quit") else { return }
+            quitsLikeTheApp = true
+            let line = "Typed just before quitting \(stamp())."
+            type("\n\(line)", in: controller)
+            print("snapshot: git-quit: typed \"\(line)\", edited \(controller.session.isEdited)")
+        },
+    ] }
+
+    /// Opens the user's clone with automatic saving allowed and a quiet period of two seconds, once the pull made on
+    /// opening has ended.
+    private static func openForAutoSave(_ name: String) async -> (NoteWindowController, GitController)? {
+        workspace?.allowsAutomaticSaving = true
+        await openWorkClone()
+        guard let controller = workspace?.windows[pullNote], let git = workspace?.git else {
+            print("snapshot: \(name): no note")
+            return nil
+        }
+        await waitUntil(seconds: 10) { git.pullSchedule.lastPull != nil && !git.isBusy }
+        git.autoSave.quietPeriod = .seconds(2)
+        caretAtEnd(controller.editor)
+        return (controller, git)
+    }
+
+    private static func autoSaveReport(_ name: String, _ controller: NoteWindowController) {
+        let git = workspace?.git
+        let status = git?.status.map { "ahead \($0.ahead), behind \($0.behind), changes \($0.changes.count), state \($0.state)" } ?? "none"
+        print("snapshot: \(name): edited \(controller.session.isEdited), \(status), indicator \(controller.editor.indicator.state), problem \(git?.problem.map { "\($0)" } ?? "none"), terminations held \(TerminationHold.count)")
+    }
+
+    /// Bytes that read as binary, different for each `label`.
+    private static func binary(_ label: String) -> Data {
+        Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x00]) + Data(label.utf8) + Data([0x00, 0xFF])
+    }
+
+    /// In the other clone: brings in the remote's changes, writes `bytes` to `file`, commits and pushes.
+    private static func pushFromOtherClone(file: String, bytes: Data) async -> Bool {
+        guard let other = gitClones?.other else { return false }
+        let done = await Task.detached { () -> String in
+            do {
+                guard let repository = try GitRepository.open(other) else { return "not a repository" }
+                let identity = GitIdentity(name: "Test Writer", email: "writer@example.invalid")
+                let context: @Sendable () throws -> TransportContext = { TransportContext(client: URLSessionSmartHTTPClient()) }
+                _ = try SyncEngine.run(SyncRequest(commitMessage: nil, identity: identity, push: false), in: repository, context: context)
+                try bytes.write(to: other.appendingPathComponent(file))
+                let report = try SyncEngine.run(
+                    SyncRequest(commitMessage: "Update \(file)", identity: identity, push: true), in: repository, context: context)
+                return report.pushed ? "pushed" : "not pushed: \(String(describing: report.integrate))"
+            } catch {
+                return "failed: \(error)"
+            }
+        }.value
+        print("snapshot: other clone: \(file): \(done)")
+        return done == "pushed"
+    }
+
+    /// Clicks the `index`th button of `window`, counted from the top left, through the window's own event handling,
+    /// as the pointer would. Buttons are found by the focus rings the hosted views keep for them. Returns false when
+    /// there is no such button.
+    private static func clickButton(_ index: Int, in window: NSWindow?) -> Bool {
+        guard let window, let root = window.contentView else { return false }
+        var views: [NSView] = [root]
+        var frames: [NSRect] = []
+        while !views.isEmpty {
+            let next = views.removeFirst()
+            if String(describing: Swift.type(of: next)).contains("FocusRing") { frames.append(next.convert(next.bounds, to: nil)) }
+            views.append(contentsOf: next.subviews)
+        }
+        let ordered = frames.sorted { $0.maxY != $1.maxY ? $0.maxY > $1.maxY : $0.minX < $1.minX }
+        guard ordered.indices.contains(index) else { return false }
+        let point = NSPoint(x: ordered[index].midX, y: ordered[index].midY)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            else { return false }
+            window.sendEvent(event)
+        }
+        return true
+    }
+
     private static var perf: Step {
         note("perf", "long.md", snaps: false) { _ in
             guard let output, let workspace else { return }
@@ -1165,6 +1343,9 @@ enum SnapshotMode {
 
     static var isActive: Bool { directory != nil }
 
+    /// Whether the run ends through the app's own quit, saving as the app does; set by the step `git-quit`.
+    static var quitsLikeTheApp = false
+
     /// Turns off the animations of windows opening and closing, for this run only. Each one runs on a worker thread
     /// until the display has shown its frames; with the screen locked or asleep it never ends, and a run opens
     /// enough windows to hold every worker thread, which stalls the app when it quits.
@@ -1273,6 +1454,7 @@ enum SnapshotMode {
             controller.panels.maximumWindowWidth = nil
         }
         _ = workspace.closeAllNotes()
+        workspace.allowsAutomaticSaving = quitsLikeTheApp
         workspace.welcomeWindow?.orderOut(nil)
         let preferences = workspace.preferences
         preferences.leftPanelPinned = false

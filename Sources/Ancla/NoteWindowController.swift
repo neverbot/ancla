@@ -82,7 +82,10 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         }
         model.onTogglePin = { [weak self] side in self?.togglePin(side) }
         // Floating panels close when typing resumes, on a click in the page and on Escape.
-        editor.textView.onTextChange = { [weak self] in self?.panels.closeFloating() }
+        editor.textView.onTextChange = { [weak self] in
+            self?.panels.closeFloating()
+            self?.textChanged()
+        }
         editor.textView.onMouseDown = { [weak self] in self?.panels.closeFloating() }
         editor.textView.onEscape = { [weak self] in self?.panels.closeFloating() ?? false }
 
@@ -132,10 +135,10 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         return true
     }
 
-    /// Writes the text, into the folder the note was read from, when it differs from the file. On failure shows an
-    /// alert on the window and returns false.
+    /// Writes the text, into the folder the note was read from, when it differs from the file. On failure returns
+    /// false, after showing an alert on the window when `reporting`.
     @discardableResult
-    func write() -> Bool {
+    func write(reporting: Bool = true) -> Bool {
         do {
             if try withFolderLock({ try session.save(text: editor.textView.string) }), let workspace,
                 workspace.files?.root == session.files.root
@@ -146,13 +149,35 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             return true
         } catch is NoteFile.ChangedOnDisk {
             // The notice about the change shows; the user chooses which text stays.
-            window?.makeKeyAndOrderFront(nil)
-            NSSound.beep()
+            if reporting {
+                window?.makeKeyAndOrderFront(nil)
+                NSSound.beep()
+            }
             return false
         } catch {
-            showSaveError(error)
+            if reporting {
+                showSaveError(error)
+            } else {
+                Self.log.error("A note was not saved on its own: \(NoteSession.describe(error), privacy: .private)")
+            }
             return false
         }
+    }
+
+    /// Writes the note's edits for an automatic save, quietly: a note that cannot be written keeps its edits and says
+    /// why at the next save the user makes. Text still being composed, a read-only note and a note whose folder is
+    /// gone are left as they are.
+    func writeOnItsOwn() {
+        guard session.isEdited, !session.isReadOnly, session.diskNotice != .folderUnavailable,
+              !editor.textView.hasMarkedText()
+        else { return }
+        write(reporting: false)
+    }
+
+    /// The text changed through an edit: the automatic save of the note's folder waits for a quiet period from now.
+    private func textChanged() {
+        guard git != nil else { return }
+        workspace?.noteTextChanged()
     }
 
     /// Rewrites a note in another encoding as UTF-8 and shows it, editable, where the page was. On failure shows an
@@ -392,7 +417,16 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     /// replaces this one.
     private func commitAndSave() -> Bool {
         if editor.textView.hasMarkedText() { editor.textView.unmarkText() }
-        return saveIfEdited()
+        return saveOnLeaving()
+    }
+
+    /// Saves the note's edits as the window closes or shows another note; with automatic saving on, the folder is
+    /// committed and synced too. Returns false, keeping the note, when it cannot be saved.
+    private func saveOnLeaving() -> Bool {
+        let edited = session.isEdited
+        guard saveIfEdited() else { return false }
+        if edited, git != nil { workspace?.noteWrittenOnLeaving() }
+        return true
     }
 
     /// Replaces the note shown in this window with the one at `path`.
@@ -654,7 +688,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     // MARK: - NSWindowDelegate
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        saveIfEdited()
+        saveOnLeaving()
     }
 
     func windowWillClose(_ notification: Notification) {

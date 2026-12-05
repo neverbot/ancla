@@ -51,9 +51,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     /// Unsaved notes are saved without asking; when one cannot be saved the app stays open with the reason shown.
+    /// With automatic saving on, the folder's changes are then committed and pushed: the app waits for that, never
+    /// longer than `Workspace.quitLimit`.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if SnapshotMode.isActive { return .terminateNow }
-        return workspace.saveAllNotes() ? .terminateNow : .terminateCancel
+        if SnapshotMode.isActive, !SnapshotMode.quitsLikeTheApp { return .terminateNow }
+        guard workspace.saveAllNotes() else { return .terminateCancel }
+        let waits = workspace.saveBeforeQuit {
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return waits ? .terminateLater : .terminateNow
     }
 
     private var keyNoteWindow: NoteWindowController? {
