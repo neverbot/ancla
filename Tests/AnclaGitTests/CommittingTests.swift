@@ -98,6 +98,71 @@ import Testing
         #expect(try Fixture.headCommit(in: scratch.url) == head)
     }
 
+    @Test func unbornBranchWithOnlyTemporaryFilesCommitsNothing() throws {
+        let scratch = try Scratch()
+        try Fixture.initRepository(at: scratch.url)
+        try Fixture.write("Newer lorem.\n", ".alpha.md.5.tmp", in: scratch.url)
+        try Fixture.write("Finder.\n", ".DS_Store", in: scratch.url)
+        let id = try commit(scratch)
+        #expect(id == nil)
+        let repository = try #require(try GitRepository.open(scratch.url))
+        #expect(repository.isUnborn)
+    }
+
+    @Test func executableBitIsCommitted() throws {
+        let scratch = try committed()
+        try Fixture.write("#!/bin/sh\necho lorem\n", "tools/run.sh", in: scratch.url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scratch.path("tools/run.sh").path)
+        let id = try #require(try commit(scratch))
+        let info = try Fixture.commitInfo(id.hex, in: scratch.url)
+        #expect(info.files["tools/run.sh"] == UInt32(GIT_FILEMODE_BLOB_EXECUTABLE.rawValue))
+    }
+
+    @Test func fileGoneBeforeStagingIsLeftOut() throws {
+        let scratch = try committed()
+        try Fixture.write("Ipsum.\n", "beta.md", in: scratch.url)
+        try Fixture.write("Dolor.\n", "gamma.md", in: scratch.url)
+        try Fixture.write("Lorem notes, edited.\n", "alpha.md", in: scratch.url)
+        let repository = try #require(try GitRepository.open(scratch.url))
+        let stale = try repository.status().changes
+        try FileManager.default.removeItem(at: scratch.path("beta.md"))
+        try FileManager.default.moveItem(at: scratch.path("gamma.md"), to: scratch.path("delta.md"))
+        let id = try #require(try repository.commit(stale, message: "Lorem", identity: Fixture.author, date: Fixture.date))
+        let info = try Fixture.commitInfo(id.hex, in: scratch.url)
+        #expect(info.files == ["alpha.md": blob])
+        #expect(try changes(scratch) == [GitChange(path: "delta.md", kind: .added)])
+    }
+
+    @Test func renamedFileGoneBeforeStagingIsADeletion() throws {
+        let scratch = try committed()
+        try Fixture.write("Ipsum.\n", "keep.md", in: scratch.url)
+        try Fixture.commitAll(in: scratch.url)
+        try FileManager.default.moveItem(at: scratch.path("alpha.md"), to: scratch.path("beta.md"))
+        let repository = try #require(try GitRepository.open(scratch.url))
+        let stale = try repository.status().changes
+        try FileManager.default.removeItem(at: scratch.path("beta.md"))
+        let id = try #require(try repository.commit(stale, message: "Lorem", identity: Fixture.author, date: Fixture.date))
+        let info = try Fixture.commitInfo(id.hex, in: scratch.url)
+        #expect(info.files == ["keep.md": blob])
+        #expect(try changes(scratch) == [])
+    }
+
+    @Test func failedStagingLeavesTheIndexAsOnDisk() throws {
+        let scratch = try committed()
+        try Fixture.write("Ipsum.\n", "beta.md", in: scratch.url)
+        let repository = try #require(try GitRepository.open(scratch.url))
+        // `.git` is never a path the index can hold, so staging it fails after the reset.
+        let bad = [GitChange(path: "beta.md", kind: .added), GitChange(path: ".git/config", kind: .added)]
+        #expect(throws: GitError.self) {
+            try repository.commit(bad, message: "Lorem", identity: Fixture.author, date: Fixture.date)
+        }
+        let entries = try repository.indexPaths()
+        #expect(entries == ["alpha.md"])
+        let id = try #require(try repository.commitChanges(message: "Lorem", identity: Fixture.author, date: Fixture.date))
+        let info = try Fixture.commitInfo(id.hex, in: scratch.url)
+        #expect(info.files == ["alpha.md": blob, "beta.md": blob])
+    }
+
     @Test func authorAndCommitterAreTheIdentityGiven() throws {
         let scratch = try committed()
         try Fixture.write("Ipsum.\n", "beta.md", in: scratch.url)
@@ -292,5 +357,15 @@ import Testing
             }
             try GitError.call { git_index_write(index) }
         }
+    }
+}
+
+extension GitRepository {
+    /// The paths of the repository's cached in-memory index, as the next commit would see them.
+    func indexPaths() throws -> [String] {
+        var index: OpaquePointer?
+        try GitError.call { git_repository_index(&index, pointer) }
+        defer { git_index_free(index) }
+        return (0..<git_index_entrycount(index)).compactMap { git_index_get_byindex(index, $0).map { String(cString: $0.pointee.path) } }
     }
 }

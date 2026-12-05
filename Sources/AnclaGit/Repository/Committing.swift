@@ -30,6 +30,12 @@ extension GitRepository {
     /// commit (parents HEAD and every MERGE_HEAD) and clears the merge state. Refuses with `.locked` during a
     /// rebase, cherry-pick, revert, bisect or mailbox apply started elsewhere.
     public func commitChanges(message: String, identity: GitIdentity, date: Date = Date()) throws -> GitCommitID? {
+        try commit(try status().changes, message: message, identity: identity, date: date)
+    }
+
+    /// Commits `changes`, a list `status()` produced. A file the list names that is gone from the folder by the time
+    /// it is staged is recorded as absent from the commit.
+    func commit(_ changes: [GitChange], message: String, identity: GitIdentity, date: Date) throws -> GitCommitID? {
         let author = identity.trimmed
         guard author.isValid else {
             throw GitError(kind: .other(GIT_EINVALID.rawValue), message: "A commit needs a name and an email address without line breaks or angle brackets.")
@@ -49,34 +55,43 @@ extension GitRepository {
             throw GitError(kind: .mergeConflict, message: "Some files still have changes from both sides.")
         }
 
-        let changes = try status().changes
         if changes.isEmpty, !merging { return nil }
 
         let parent = try headCommit()
         defer { git_commit_free(parent) }
-        // A merge keeps the index the merge left; otherwise start from HEAD's tree.
-        if !merging {
-            if let parent {
-                var tree: OpaquePointer?
-                try GitError.call { git_commit_tree(&tree, parent) }
-                defer { git_tree_free(tree) }
-                try GitError.call { git_index_read_tree(index, tree) }
-            } else {
-                try GitError.call { git_index_clear(index) }
+        do {
+            // A merge keeps the index the merge left; otherwise start from HEAD's tree.
+            if !merging {
+                if let parent {
+                    var tree: OpaquePointer?
+                    try GitError.call { git_commit_tree(&tree, parent) }
+                    defer { git_tree_free(tree) }
+                    try GitError.call { git_index_read_tree(index, tree) }
+                } else {
+                    try GitError.call { git_index_clear(index) }
+                }
             }
-        }
-        for change in changes {
-            switch change.kind {
-            case .added, .modified, .typeChanged:
-                try GitError.call { git_index_add_bypath(index, change.path) }
-            case .deleted:
-                try GitError.call { git_index_remove_bypath(index, change.path) }
-            case .renamed(let from):
-                try GitError.call { git_index_remove_bypath(index, from) }
-                try GitError.call { git_index_add_bypath(index, change.path) }
+            for change in changes {
+                switch change.kind {
+                case .added, .modified, .typeChanged:
+                    try stage(change.path, in: index)
+                case .deleted:
+                    try GitError.call { git_index_remove_bypath(index, change.path) }
+                case .renamed(let from):
+                    try GitError.call { git_index_remove_bypath(index, from) }
+                    try stage(change.path, in: index)
+                }
             }
+            // Written before the commit is made, on purpose: the index now holds HEAD plus the eligible changes in
+            // the folder, so if the commit below fails, the index on disk still describes the folder truthfully and
+            // the next save starts again from HEAD's tree.
+            try GitError.call { git_index_write(index) }
+        } catch {
+            // The repository caches its index object: drop the half-staged state and take the file on disk again.
+            git_index_read(index, 1)
+            git_error_clear()
+            throw error
         }
-        try GitError.call { git_index_write(index) }
 
         var treeID = git_oid()
         try GitError.call { git_index_write_tree(&treeID, index) }
@@ -103,6 +118,18 @@ extension GitRepository {
             try GitError.call { git_repository_state_cleanup(pointer) }
         }
         return GitCommitID(commitID)
+    }
+
+    /// Adds the folder's `path` to the index, or removes it from the index when the file is gone from the folder.
+    private func stage(_ path: String, in index: OpaquePointer?) throws {
+        git_error_clear()
+        let code = git_index_add_bypath(index, path)
+        if code == GIT_ENOTFOUND.rawValue {
+            git_error_clear()
+            try GitError.call { git_index_remove_bypath(index, path) }
+            return
+        }
+        try GitError.check(code)
     }
 
     /// The commit HEAD points at, or nil when the branch is unborn. The caller frees it.

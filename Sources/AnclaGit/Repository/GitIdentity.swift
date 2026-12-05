@@ -15,13 +15,13 @@ public struct GitIdentity: Equatable, Sendable, Codable {
         GitIdentity(name: name.trimmingCharacters(in: .whitespacesAndNewlines), email: email.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// Both values non-empty once trimmed, with no line break, NUL or angle bracket anywhere, which a commit's
+    /// Both values, once trimmed, non-empty and free of line breaks, NUL and angle brackets, which a commit's
     /// header cannot hold.
     public var isValid: Bool {
         let values = trimmed
         guard !values.name.isEmpty, !values.email.isEmpty else { return false }
         let forbidden: Set<Unicode.Scalar> = ["\n", "\r", "\0", "<", ">"]
-        return !(name.unicodeScalars.contains { forbidden.contains($0) } || email.unicodeScalars.contains { forbidden.contains($0) })
+        return !(values.name.unicodeScalars.contains { forbidden.contains($0) } || values.email.unicodeScalars.contains { forbidden.contains($0) })
     }
 }
 

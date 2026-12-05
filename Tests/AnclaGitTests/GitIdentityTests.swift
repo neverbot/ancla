@@ -10,7 +10,10 @@ import Testing
         ("", "writer@example.invalid", false),
         ("Test Writer", "  ", false),
         ("Test\nWriter", "writer@example.invalid", false),
-        ("Test Writer", "writer@example.invalid\r", false),
+        ("Test Writer", "writer@example.invalid\r", true),
+        ("Test Writer\n", "writer@example.invalid\n", true),
+        ("Test\rWriter", "writer@example.invalid", false),
+        ("Test Writer", "writer\0@example.invalid", false),
         ("Test <Writer>", "writer@example.invalid", false),
         ("Test Writer", "<writer@example.invalid>", false),
     ])
