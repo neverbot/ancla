@@ -1,0 +1,73 @@
+import AnclaGit
+import Foundation
+import Testing
+
+@Suite struct AutoSaveScheduleTests {
+    let start = Date(timeIntervalSinceReferenceDate: 1_000_000)
+
+    func at(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seconds) }
+
+    @Test func defaults() {
+        let schedule = AutoSaveSchedule()
+        #expect(schedule.isEnabled)
+        #expect(schedule.quietPeriod == .seconds(60))
+        #expect(schedule.lastEdit == nil)
+        #expect(schedule.dueDate() == nil)
+        #expect(AutoSaveSchedule.quietPeriods == [.seconds(30), .seconds(60), .seconds(120), .seconds(300)])
+    }
+
+    @Test func offIsNeverDue() {
+        var schedule = AutoSaveSchedule(isEnabled: false)
+        schedule.edited(at: at(0))
+        #expect(schedule.dueDate() == nil)
+        #expect(schedule.isDue(now: at(10_000)) == false)
+        #expect(schedule.savesOnClose == false)
+    }
+
+    @Test func quietPeriodRestartsWithEachEdit() {
+        var schedule = AutoSaveSchedule()
+        schedule.edited(at: at(0))
+        #expect(schedule.dueDate() == at(60))
+        schedule.edited(at: at(30))
+        #expect(schedule.dueDate() == at(90))
+        #expect(schedule.isDue(now: at(89)) == false)
+        #expect(schedule.isDue(now: at(90)))
+        #expect(schedule.savesOnClose)
+    }
+
+    @Test func savingClearsTheWait() {
+        var schedule = AutoSaveSchedule()
+        schedule.edited(at: at(0))
+        schedule.saved()
+        #expect(schedule.dueDate() == nil)
+        #expect(schedule.lastEdit == nil)
+    }
+
+    @Test func anEditDuringASaveStaysDue() {
+        var schedule = AutoSaveSchedule()
+        schedule.edited(at: at(0))
+        // The save captured the text at 60 s; the user typed again at 61 s while it ran.
+        schedule.edited(at: at(61))
+        schedule.saved(editsUpTo: at(60))
+        #expect(schedule.dueDate() == at(121))
+        schedule.saved(editsUpTo: at(121))
+        #expect(schedule.dueDate() == nil)
+    }
+
+    @Test func otherQuietPeriods() {
+        var schedule = AutoSaveSchedule(quietPeriod: .seconds(300))
+        schedule.edited(at: at(5))
+        #expect(schedule.dueDate() == at(305))
+        schedule.quietPeriod = .milliseconds(30_500)
+        #expect(schedule.dueDate() == at(35.5))
+    }
+
+    @Test func turningOffAndOnKeepsTheEdit() {
+        var schedule = AutoSaveSchedule()
+        schedule.edited(at: at(0))
+        schedule.isEnabled = false
+        #expect(schedule.dueDate() == nil)
+        schedule.isEnabled = true
+        #expect(schedule.dueDate() == at(60))
+    }
+}
