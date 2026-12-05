@@ -493,6 +493,57 @@ import Testing
         try expectNothingWritten(diverged)
     }
 
+    /// Commits the initial files on `main` in `root` with `alpha.md` spelled `name`, and makes the folder and the
+    /// index match. Returns the commit.
+    private func commitSpelling(_ name: String, in root: URL) throws -> String {
+        var files = Fixture.initialFiles
+        files["alpha.md"] = nil
+        files[name] = .file("Lorem notes.\n")
+        let commit = try Fixture.commitTree(files, in: root)
+        let moved = root.appendingPathComponent("moving.tmp")
+        try FileManager.default.moveItem(at: root.appendingPathComponent("alpha.md"), to: moved)
+        try FileManager.default.moveItem(at: moved, to: root.appendingPathComponent(name))
+        try resetIndexToHead(in: root)
+        return commit
+    }
+
+    @Test func renameByCaseOnMySideOnlyIsMerged() throws {
+        let pair = try Fixture.remotePair()
+        let mineCommit = try commitSpelling("Alpha.md", in: pair.a)
+        var files = Fixture.initialFiles
+        files["beta.md"] = .file("Ipsum notes, theirs.\n")
+        try Fixture.commitTree(files, in: pair.remote)
+        try Fixture.fetch(in: pair.a)
+
+        let (repository, result) = try integrate(pair.a)
+        #expect(result == .merged(changed: ["beta.md"]))
+        let entries = try FileManager.default.contentsOfDirectory(atPath: pair.a.path).sorted()
+        #expect(entries == [".git", "Alpha.md", "beta.md"])
+        let info = try Fixture.commitInfo(try Fixture.headCommit(in: pair.a), in: pair.a)
+        #expect(info.parents.first == mineCommit)
+        #expect(info.contents["Alpha.md"] == "Lorem notes.\n")
+        #expect(info.contents["alpha.md"] == nil)
+        #expect(info.contents["beta.md"] == "Ipsum notes, theirs.\n")
+        #expect(try repository.status().changes == [])
+        let again = try repository.integrate(try #require(try repository.remoteInfo()), identity: Fixture.author)
+        #expect(again == .upToDate)
+    }
+
+    @Test func renamesByCaseOnBothSidesNeedAManualUpdate() throws {
+        let pair = try Fixture.remotePair()
+        let mineCommit = try commitSpelling("Alpha.md", in: pair.a)
+        var files = Fixture.initialFiles
+        files["alpha.md"] = nil
+        files["ALPHA.md"] = .file("Lorem notes.\n")
+        try Fixture.commitTree(files, in: pair.remote)
+        try Fixture.fetch(in: pair.a)
+        let diverged = Diverged(pair: pair, mine: mineCommit, theirs: try Fixture.headCommit(in: pair.remote))
+
+        let (_, result) = try integrate(pair.a)
+        #expect(result == .needsManualUpdate(["ALPHA.md", "Alpha.md", "alpha.md"], .caseCollision))
+        try expectNothingWritten(diverged)
+    }
+
     @Test func submoduleConflictNeedsAManualUpdate() throws {
         let pair = try Fixture.remotePair()
         var mineFiles = Fixture.initialFiles

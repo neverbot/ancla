@@ -31,8 +31,8 @@ extension GitRepository {
     ///
     /// The merge is computed in memory first, with rename detection off: a file renamed on one side and edited on
     /// the other ends up as both files. Nothing is written, and the result is `.needsManualUpdate`, when:
-    /// - a path is renamed by letter case or Unicode composition only (`.caseCollision`), which the merge, on a
-    ///   folder that takes both spellings as one name, would drop;
+    /// - the remote renamed a path by letter case or Unicode composition only (`.caseCollision`), which the merge,
+    ///   on a folder that takes both spellings as one name, would drop;
     /// - a conflicted path is a symbolic link on any side (`.symbolicLink`) or a submodule (`.submodule`);
     /// - a conflicted path is a file on one side and a folder on the other (`.fileFolder`).
     /// What the folder must hold is then written with the same checks as a fast-forward:
@@ -78,7 +78,18 @@ extension GitRepository {
         var theirTree: OpaquePointer?
         try GitError.call { git_commit_tree(&theirTree, theirs) }
         defer { git_tree_free(theirTree) }
-        let respelled = try respelledPaths(from: oldTree, to: theirTree)
+        var baseID = git_oid()
+        git_error_clear()
+        let baseCode = git_merge_base(&baseID, pointer, &oursID, &theirsID)
+        var baseTree: OpaquePointer?
+        if baseCode == GIT_ENOTFOUND.rawValue {
+            git_error_clear()
+        } else {
+            try GitError.check(baseCode)
+            baseTree = try tree(of: baseID)
+        }
+        defer { git_tree_free(baseTree) }
+        let respelled = try respelledPaths(base: baseTree, mine: oldTree, theirs: theirTree)
         if !respelled.isEmpty { return .needsManualUpdate(respelled, .caseCollision) }
 
         let conflicts = try conflictEntries(in: merged)
@@ -185,19 +196,28 @@ extension GitRepository {
         return clashing.map { String(decoding: $0, as: UTF8.self) }
     }
 
-    /// Pairs of paths, one in `oldTree` and one in `newTree`, that differ as bytes but are one name once letter case
-    /// and Unicode composition are ignored: a rename this file system cannot tell from no change. Folders count.
-    private func respelledPaths(from oldTree: OpaquePointer?, to newTree: OpaquePointer?) throws -> [String] {
-        var old: [String: Set<[UInt8]>] = [:]
-        for path in try treePaths(oldTree) {
-            old[Self.folded(path), default: []].insert(Array(path.utf8))
+    /// The paths the remote renamed by letter case or Unicode composition only: a path of `theirs` spelled
+    /// otherwise in `base` and in `mine` while the three are one name once case and composition are ignored, a
+    /// rename this file system cannot tell from no change. Returned with the other spellings. Folders count. A
+    /// respelling made only in `mine` is not reported: the merge keeps it.
+    private func respelledPaths(base: OpaquePointer?, mine: OpaquePointer?, theirs: OpaquePointer?) throws -> [String] {
+        func spellings(_ tree: OpaquePointer?) throws -> [String: Set<[UInt8]>] {
+            var found: [String: Set<[UInt8]>] = [:]
+            for path in try treePaths(tree) { found[Self.folded(path), default: []].insert(Array(path.utf8)) }
+            return found
         }
+        let inBase = try spellings(base)
+        let inMine = try spellings(mine)
         var found: Set<[UInt8]> = []
-        for path in try treePaths(newTree) {
+        for path in try treePaths(theirs) {
             let bytes = Array(path.utf8)
-            guard let spellings = old[Self.folded(path)], !spellings.contains(bytes) else { continue }
+            let name = Self.folded(path)
+            guard let before = inBase[name], !before.contains(bytes) else { continue }
+            let mineNow = inMine[name] ?? []
+            if mineNow.contains(bytes) { continue }
             found.insert(bytes)
-            found.formUnion(spellings)
+            found.formUnion(before)
+            found.formUnion(mineNow)
         }
         return found.sorted { $0.lexicographicallyPrecedes($1) }.map { String(decoding: $0, as: UTF8.self) }
     }
