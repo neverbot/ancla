@@ -13,7 +13,7 @@ final class PanelHost: NSViewController {
     static let editorMinimumWidth = CGFloat(PanelFit.pageMinimumWidth)
     static let minimumHeight: CGFloat = 240
     /// Distance from the window's top to a header below the window buttons, past the title bar.
-    static let headerGap: CGFloat = 18
+    static let headerGap: CGFloat = 4
     static let slideDuration: TimeInterval = 0.22
     static let slideTiming = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
 

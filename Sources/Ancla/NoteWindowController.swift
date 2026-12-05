@@ -31,6 +31,12 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
+        // An empty unified toolbar gives a taller title bar, so the window buttons sit lower and further in,
+        // clear of a floating panel's rounded border.
+        let toolbar = NSToolbar(identifier: "note")
+        toolbar.showsBaselineSeparator = false
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
         window.title = (session.path as NSString).lastPathComponent
         window.isReleasedWhenClosed = false
         window.contentViewController = panels

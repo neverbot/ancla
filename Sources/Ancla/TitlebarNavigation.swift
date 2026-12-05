@@ -13,6 +13,7 @@ final class TitlebarNavigation: NSTitlebarAccessoryViewController {
     private let forwardButton = TitlebarButton()
     private var hideTask: Task<Void, Never>?
     private var trackingArea: NSTrackingArea?
+    private var centerY: NSLayoutConstraint?
     private weak var trackedView: NSView?
 
     var onBack: (() -> Void)?
@@ -45,13 +46,27 @@ final class TitlebarNavigation: NSTitlebarAccessoryViewController {
         let container = TitlebarContainer(frame: NSRect(x: 0, y: 0, width: 64, height: 28))
         stack.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(stack)
+        let centerY = stack.centerYAnchor.constraint(equalTo: container.centerYAnchor)
+        self.centerY = centerY
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            centerY,
         ])
         container.alphaValue = 0
         view = container
         update(canGoBack: false, canGoForward: false)
+    }
+
+    /// Lines the arrows up with the window buttons, whose height in the title bar depends on its style.
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        guard let centerY, let close = view.window?.standardWindowButton(.closeButton),
+              let closeParent = close.superview
+        else { return }
+        let buttonMid = view.convert(NSPoint(x: 0, y: close.frame.midY), from: closeParent).y
+        let offset = (view.isFlipped ? 1 : -1) * (buttonMid - view.bounds.midY)
+        let rounded = offset.rounded()
+        if centerY.constant != rounded { centerY.constant = rounded }
     }
 
     private func configure(_ button: NSButton, symbol: String, label: String, action: Selector) {

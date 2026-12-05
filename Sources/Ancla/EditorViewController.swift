@@ -11,6 +11,9 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     static let minimumMargin: CGFloat = 48
     static let topInset: CGFloat = 56
     static let bottomSpace: CGFloat = 120
+    /// Height of a title bar without a toolbar. The window's title bar is taller, and the first line keeps the
+    /// place it would have below the shorter one.
+    static let compactTitlebarHeight: CGFloat = 28
 
     let session: NoteSession
     let textView: EditorTextView
@@ -19,7 +22,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     private let noticeLabel = NSTextField(wrappingLabelWithString: "")
     /// What happened to the file on disk, under the title bar.
     let noticeBar = NoticeBar()
-    private var appliedColumn: (width: CGFloat, inset: CGFloat)?
+    private var appliedColumn: (width: CGFloat, inset: CGFloat, top: CGFloat)?
     private var appliedTopInset: CGFloat?
 
     // MARK: Rendering state
@@ -394,10 +397,14 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             applier.pixelScale = scale
             restyleImages()
         }
-        if let appliedColumn, appliedColumn.width == column, appliedColumn.inset == inset { return }
+        let lift = noticeBar.isHidden ? max(0, view.safeAreaInsets.top - Self.compactTitlebarHeight) : 0
+        let textTop = max(0, Self.topInset - lift)
+        if let appliedColumn, appliedColumn.width == column, appliedColumn.inset == inset, appliedColumn.top == textTop {
+            return
+        }
         let anchor = columnAnchor ?? firstVisibleCharacter()
-        appliedColumn = (column, inset)
-        textView.textContainerInset = NSSize(width: inset, height: Self.topInset)
+        appliedColumn = (column, inset, textTop)
+        textView.textContainerInset = NSSize(width: inset, height: textTop)
         textView.textContainer?.size = NSSize(width: column, height: CGFloat.greatestFiniteMagnitude)
         let padding = textView.textContainer?.lineFragmentPadding ?? 0
         let textWidth = max(1, column - 2 * padding)
