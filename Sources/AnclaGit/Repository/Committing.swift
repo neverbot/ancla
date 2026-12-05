@@ -108,10 +108,7 @@ extension GitRepository {
         if merging { parents += try mergeHeads() }
         defer { for other in parents.dropFirst() { git_commit_free(other) } }
 
-        var signature: UnsafeMutablePointer<git_signature>?
-        let seconds = git_time_t(date.timeIntervalSince1970.rounded(.down))
-        let offset = Int32(TimeZone.current.secondsFromGMT(for: date) / 60)
-        try GitError.call { git_signature_new(&signature, author.name, author.email, seconds, offset) }
+        let signature = try Self.signature(author, date: date)
         defer { git_signature_free(signature) }
 
         var commitID = git_oid()
@@ -122,6 +119,15 @@ extension GitRepository {
             try GitError.call { git_repository_state_cleanup(pointer) }
         }
         return GitCommitID(commitID)
+    }
+
+    /// A signature for `identity`, already trimmed and valid, at `date` in the current time zone. The caller frees it.
+    static func signature(_ identity: GitIdentity, date: Date) throws -> UnsafeMutablePointer<git_signature>? {
+        var signature: UnsafeMutablePointer<git_signature>?
+        let seconds = git_time_t(date.timeIntervalSince1970.rounded(.down))
+        let offset = Int32(TimeZone.current.secondsFromGMT(for: date) / 60)
+        try GitError.call { git_signature_new(&signature, identity.name, identity.email, seconds, offset) }
+        return signature
     }
 
     /// Adds the folder's `path` to the index, or removes it from the index when the file is gone from the folder.
@@ -147,7 +153,7 @@ extension GitRepository {
     }
 
     /// The commits named in MERGE_HEAD, in order. The caller frees them.
-    private func mergeHeads() throws -> [OpaquePointer?] {
+    func mergeHeads() throws -> [OpaquePointer?] {
         final class Collected { var ids: [git_oid] = [] }
         let collected = Collected()
         try GitError.call {

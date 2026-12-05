@@ -1,0 +1,157 @@
+import CLibgit2
+import Foundation
+
+/// One side of a conflicted path.
+public enum ConflictSide: Equatable, Sendable {
+    /// The version committed in this folder.
+    case mine
+    /// The version that came from the remote.
+    case theirs
+}
+
+extension GitRepository {
+    /// Whether `data` holds a conflict block: a line starting with `<<<<<<< `, a later line `=======`, and a later
+    /// line starting with `>>>>>>> `. Matched as plain text, so a note that quotes a whole block (inside a code
+    /// fence, say) reads as conflicted too; keeping one side resolves it.
+    public static func conflictMarkers(in data: Data) -> Bool {
+        let start = Array("<<<<<<< ".utf8)
+        let middle = Array("=======".utf8)
+        let end = Array(">>>>>>> ".utf8)
+        var stage = 0
+        for var line in data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false) {
+            if line.last == UInt8(ascii: "\r") { line = line.dropLast() }
+            switch stage {
+            case 0 where line.starts(with: start): stage = 1
+            case 1 where line.elementsEqual(middle): stage = 2
+            case 2 where line.starts(with: end): return true
+            default: break
+            }
+        }
+        return false
+    }
+
+    /// Resolves the conflict on `path` with one side's version: writes its bytes to the file (or removes the file
+    /// when that side deleted it) and records the path as resolved. Throws `.notFound` when `path` is not in
+    /// conflict.
+    public func keep(_ side: ConflictSide, path: String) throws {
+        let index = try conflictIndex()
+        defer { git_index_free(index) }
+        let conflict = try self.conflict(at: path, in: index)
+        guard let chosen = side == .mine ? conflict.ours : conflict.theirs else {
+            try SafeWriter.remove(path, under: root)
+            try GitError.call { git_index_remove_bypath(index, path) }
+            try GitError.call { git_index_write(index) }
+            return
+        }
+        guard chosen.mode != GIT_FILEMODE_LINK.rawValue else {
+            throw GitError(kind: .other(GIT_EINVALID.rawValue), message: "\(path) is a symbolic link on that side.")
+        }
+        var id = chosen.id
+        var blob: OpaquePointer?
+        try GitError.call { git_blob_lookup(&blob, pointer, &id) }
+        defer { git_blob_free(blob) }
+        let size = Int(git_blob_rawsize(blob))
+        let data = git_blob_rawcontent(blob).map { Data(bytes: $0, count: size) } ?? Data()
+        try SafeWriter.write(data, to: path, under: root)
+        try GitError.call { git_index_add_bypath(index, path) }
+        try GitError.call { git_index_write(index) }
+    }
+
+    /// Records the conflict on `path` as resolved with what the file holds now (its absence included). Refuses
+    /// with `.mergeConflict` while the file still holds conflict markers, and with `.notFound` when `path` is not
+    /// in conflict.
+    public func markResolved(path: String) throws {
+        let index = try conflictIndex()
+        defer { git_index_free(index) }
+        _ = try conflict(at: path, in: index)
+        guard let data = try SafeWriter.read(path, under: root) else {
+            try GitError.call { git_index_remove_bypath(index, path) }
+            try GitError.call { git_index_write(index) }
+            return
+        }
+        if Self.conflictMarkers(in: data) {
+            throw GitError(kind: .mergeConflict, message: "\(path) still has conflict markers.")
+        }
+        try GitError.call { git_index_add_bypath(index, path) }
+        try GitError.call { git_index_write(index) }
+    }
+
+    /// Whether `undoMerge(snapshot)` would go ahead: the merge is still in progress and every file it wrote still
+    /// holds exactly what it wrote.
+    public func canUndoMerge(_ snapshot: MergeSnapshot) -> Bool {
+        (try? checkUndo(snapshot)) != nil
+    }
+
+    /// Ends the merge `snapshot` describes and puts the folder and the index back as HEAD has them. Local commits
+    /// stay. Refuses with `.uncommittedChanges`, writing nothing, when any file the merge wrote was changed since
+    /// (by typing, saving or keeping a side), so text written after the merge is never lost; refuses with
+    /// `.notFound` when that merge is no longer in progress.
+    ///
+    /// The folder is written in safe mode with what the merge wrote as the expected content, so a file changed
+    /// between the check and the write is left as it is; such paths are returned.
+    @discardableResult
+    public func undoMerge(_ snapshot: MergeSnapshot) throws -> [String] {
+        try checkUndo(snapshot)
+        var treeID = git_oid()
+        try GitError.call { git_oid_fromstr(&treeID, snapshot.tree) }
+        let mergedTree = try tree(of: treeID, peeling: true)
+        defer { git_tree_free(mergedTree) }
+        let head = try headCommit()
+        defer { git_commit_free(head) }
+        var headTree: OpaquePointer?
+        if let head { try GitError.call { git_commit_tree(&headTree, head) } }
+        defer { git_tree_free(headTree) }
+        let record = "\(snapshot.head)\n\(snapshot.tree)\nmerge\n"
+        try SafeWriter.write(Data(record.utf8), to: Self.integratingMarker, under: root)
+        return try rollBack(snapshot.paths, from: mergedTree, to: headTree, endingMerge: true)
+    }
+
+    private func checkUndo(_ snapshot: MergeSnapshot) throws {
+        if hasInterruptedUpdate {
+            throw GitError(kind: .locked, message: "An update from the remote did not finish. Sync again to complete it.")
+        }
+        let gone = GitError(kind: .notFound, message: "This merge is no longer in progress.")
+        guard state == .merging else { throw gone }
+        let head = try headCommit()
+        defer { git_commit_free(head) }
+        guard let head, let headID = git_commit_id(head)?.pointee, GitCommitID(headID).hex == snapshot.head else { throw gone }
+        let incoming = try mergeHeads()
+        defer { incoming.forEach { git_commit_free($0) } }
+        let incomingIDs = incoming.compactMap { git_commit_id($0)?.pointee }.map { GitCommitID($0).hex }
+        guard incomingIDs == [snapshot.incoming] else { throw gone }
+
+        var edited: [String] = []
+        for path in snapshot.paths {
+            let current: String?
+            do {
+                current = try fileID(path)
+            } catch {
+                edited.append(path)
+                continue
+            }
+            if current != snapshot.files[path] ?? nil { edited.append(path) }
+        }
+        if !edited.isEmpty {
+            throw GitError(kind: .uncommittedChanges, message: "Changed since the merge: \(edited.joined(separator: ", ")).")
+        }
+    }
+
+    /// The repository's index, once checked that a merge is in progress and no update was interrupted. The caller
+    /// frees it.
+    private func conflictIndex() throws -> OpaquePointer? {
+        if hasInterruptedUpdate {
+            throw GitError(kind: .locked, message: "An update from the remote did not finish. Sync again to complete it.")
+        }
+        guard state == .merging else { throw GitError(kind: .notFound, message: "No merge is in progress.") }
+        var index: OpaquePointer?
+        try GitError.call { git_repository_index(&index, pointer) }
+        return index
+    }
+
+    private func conflict(at path: String, in index: OpaquePointer?) throws -> ConflictEntry {
+        guard let conflict = try conflictEntries(in: index).first(where: { Array($0.path.utf8) == Array(path.utf8) }) else {
+            throw GitError(kind: .notFound, message: "\(path) has no conflict.")
+        }
+        return conflict
+    }
+}

@@ -1,0 +1,597 @@
+@testable import AnclaGit
+import CLibgit2
+import Foundation
+import Testing
+
+@Suite struct MergeTests {
+    private let threeLines = "Line one.\nLine two.\nLine three.\n"
+    private let mine = "Line one.\nMine two.\nLine three.\n"
+    private let theirs = "Line one.\nTheirs two.\nLine three.\n"
+    private let markers = "Line one.\n<<<<<<< mine\nMine two.\n=======\nTheirs two.\n>>>>>>> origin\nLine three.\n"
+
+    private struct Diverged {
+        let pair: RemotePair
+        let mine: String
+        let theirs: String
+    }
+
+    /// `alpha.md` holds three lines on both clones; then `a` commits `mine` and `b` pushes `theirs` (both written
+    /// to `alpha.md` unless `edit` says otherwise), and `a` fetches.
+    private func diverge(
+        mine edit: (URL) throws -> Void, theirs other: (URL) throws -> Void
+    ) throws -> Diverged {
+        let pair = try Fixture.remotePair()
+        try Fixture.write(threeLines, "alpha.md", in: pair.b)
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.pull(in: pair.a).expectFastForward()
+        try edit(pair.a)
+        let mineCommit = try Fixture.commitAll(in: pair.a)
+        try other(pair.b)
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.fetch(in: pair.a)
+        return Diverged(pair: pair, mine: mineCommit, theirs: try Fixture.headCommit(in: pair.b))
+    }
+
+    private func conflictOnLineTwo() throws -> Diverged {
+        try diverge(
+            mine: { try Fixture.write(mine, "alpha.md", in: $0) },
+            theirs: { try Fixture.write(theirs, "alpha.md", in: $0) }
+        )
+    }
+
+    private func integrate(_ root: URL, identity: GitIdentity? = Fixture.author) throws -> (GitRepository, IntegrateResult) {
+        let repository = try #require(try GitRepository.open(root))
+        let result = try repository.integrate(try #require(try repository.remoteInfo()), identity: identity, date: Fixture.date)
+        return (repository, result)
+    }
+
+    private func conflicts(
+        _ result: IntegrateResult, sourceLocation: SourceLocation = #_sourceLocation
+    ) throws -> ([String], MergeSnapshot) {
+        guard case .conflicts(let paths, let snapshot) = result else {
+            Issue.record("Expected conflicts, got \(result)", sourceLocation: sourceLocation)
+            throw GitError(kind: .other(-1), message: "No conflicts.")
+        }
+        return (paths, snapshot)
+    }
+
+    private func exists(_ relative: String, in root: URL) -> Bool {
+        FileManager.default.fileExists(atPath: root.appendingPathComponent(relative).path)
+    }
+
+    private func bytes(_ relative: String, in root: URL) throws -> Data {
+        try Data(contentsOf: root.appendingPathComponent(relative))
+    }
+
+    // MARK: Merges without conflicts
+
+    @Test func changesOnBothSidesAreMerged() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write("Line one, mine.\nLine two.\nLine three.\n", "alpha.md", in: $0) },
+            theirs: { try Fixture.write("Ipsum notes, theirs.\n", "beta.md", in: $0) }
+        )
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        #expect(result == .merged(changed: ["beta.md"]))
+        #expect(try Fixture.read("beta.md", in: a) == "Ipsum notes, theirs.\n")
+        #expect(try Fixture.read("alpha.md", in: a) == "Line one, mine.\nLine two.\nLine three.\n")
+
+        let head = try Fixture.headCommit(in: a)
+        let info = try Fixture.commitInfo(head, in: a)
+        #expect(info.parents == [diverged.mine, diverged.theirs])
+        #expect(info.message == "Merge changes from origin")
+        #expect(info.author == Fixture.author)
+        let status = try repository.status()
+        #expect(status.changes == [])
+        #expect(status.conflicts == [])
+        #expect(status.ahead == 2)
+        #expect(status.behind == 0)
+        #expect(status.state == .clean)
+        #expect(!repository.hasInterruptedUpdate)
+    }
+
+    @Test func linesChangedApartAreMergedInOneNote() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write("Line one, mine.\nLine two.\nLine three.\n", "alpha.md", in: $0) },
+            theirs: { try Fixture.write("Line one.\nLine two.\nLine three, theirs.\n", "alpha.md", in: $0) }
+        )
+        let (_, result) = try integrate(diverged.pair.a)
+        #expect(result == .merged(changed: ["alpha.md"]))
+        #expect(try Fixture.read("alpha.md", in: diverged.pair.a) == "Line one, mine.\nLine two.\nLine three, theirs.\n")
+    }
+
+    @Test func mergeWithoutAnIdentityWritesNothing() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write("Line one, mine.\nLine two.\nLine three.\n", "alpha.md", in: $0) },
+            theirs: { try Fixture.write("Ipsum notes, theirs.\n", "beta.md", in: $0) }
+        )
+        let a = diverged.pair.a
+        let repository = try #require(try GitRepository.open(a))
+        let remote = try #require(try repository.remoteInfo())
+        let error = #expect(throws: GitError.self) { try repository.integrate(remote) }
+        #expect(error?.kind == .identityMissing)
+        #expect(try Fixture.read("beta.md", in: a) == "Ipsum notes.\n")
+        #expect(try Fixture.headCommit(in: a) == diverged.mine)
+        #expect(repository.state == .clean)
+    }
+
+    @Test func uncommittedChangesBlockTheMerge() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write("Line one, mine.\nLine two.\nLine three.\n", "alpha.md", in: $0) },
+            theirs: { try Fixture.write("Dolor notes.\n", "gamma.md", in: $0) }
+        )
+        let a = diverged.pair.a
+        let typed = "Ipsum notes, typed here.\n"
+        try Fixture.write(typed, "beta.md", in: a)
+        try Fixture.write("Sit notes.\n", "delta.md", in: a)
+
+        let (repository, result) = try integrate(a)
+        #expect(result == .blockedByLocalChanges(["beta.md", "delta.md"]))
+        #expect(try Fixture.read("beta.md", in: a) == typed)
+        #expect(!exists("gamma.md", in: a))
+        #expect(try Fixture.headCommit(in: a) == diverged.mine)
+        #expect(repository.state == .clean)
+    }
+
+    @Test func ignoredFileInTheWayOfAMergedFileBlocks() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write("Line one, mine.\nLine two.\nLine three.\n", "alpha.md", in: $0) },
+            theirs: { try Fixture.write("Dolor notes, theirs.\n", "gamma.md", in: $0) }
+        )
+        let a = diverged.pair.a
+        try Fixture.write("gamma.md\n", ".git/info/exclude", in: a)
+        let held = "Dolor notes, kept here and ignored.\n"
+        try Fixture.write(held, "gamma.md", in: a)
+
+        let (_, result) = try integrate(a)
+        #expect(result == .blockedByLocalChanges(["gamma.md"]))
+        #expect(try Fixture.read("gamma.md", in: a) == held)
+        #expect(try Fixture.headCommit(in: a) == diverged.mine)
+    }
+
+    @Test func linkInTheMergeNeedsAManualUpdate() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write("Line one, mine.\nLine two.\nLine three.\n", "alpha.md", in: $0) },
+            theirs: { root in
+                try FileManager.default.createSymbolicLink(
+                    at: root.appendingPathComponent("link"), withDestinationURL: URL(fileURLWithPath: "/etc/hosts"))
+            }
+        )
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        #expect(result == .needsManualUpdate(["link"], .symbolicLink))
+        #expect(!exists("link", in: a))
+        #expect(try Fixture.headCommit(in: a) == diverged.mine)
+        #expect(repository.state == .clean)
+    }
+
+    @Test func folderChangedBehindTheMergeIsUndone() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write("Line one, mine.\nLine two.\nLine three.\n", "alpha.md", in: $0) },
+            theirs: { root in
+                try Fixture.write("Ipsum notes, theirs.\n", "beta.md", in: root)
+                try Fixture.write("Dolor notes.\n", "gamma.md", in: root)
+            }
+        )
+        let a = diverged.pair.a
+        let repository = try #require(try GitRepository.open(a))
+        let gamma = a.appendingPathComponent("gamma.md")
+        repository.afterCheckoutForTesting = { try? FileManager.default.removeItem(at: gamma) }
+        let result = try repository.integrate(try #require(try repository.remoteInfo()), identity: Fixture.author)
+        #expect(result == .incomplete(["gamma.md"]))
+        #expect(try Fixture.headCommit(in: a) == diverged.mine)
+        #expect(try Fixture.read("beta.md", in: a) == "Ipsum notes.\n")
+        #expect(!repository.hasInterruptedUpdate)
+        let status = try repository.status()
+        #expect(status.changes == [])
+        #expect(status.behind == 1)
+    }
+
+    // MARK: Conflicts
+
+    @Test func sameLineChangedOnBothSidesIsAConflict() throws {
+        let diverged = try conflictOnLineTwo()
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        let (paths, _) = try conflicts(result)
+        #expect(paths == ["alpha.md"])
+        #expect(repository.state == .merging)
+        #expect(try Fixture.read("alpha.md", in: a) == markers)
+        #expect(try Fixture.headCommit(in: a) == diverged.mine)
+        let ours = try Fixture.commitInfo(diverged.mine, in: a)
+        #expect(ours.contents["alpha.md"] == mine)
+        let remote = try Fixture.withRepository(a) { repo in
+            var id = git_oid()
+            try GitError.call { git_reference_name_to_id(&id, repo, "refs/remotes/origin/main") }
+            return Fixture.hex(id)
+        }
+        let incoming = try Fixture.commitInfo(remote, in: a)
+        #expect(incoming.contents["alpha.md"] == theirs)
+        let status = try repository.status()
+        #expect(status.conflicts == ["alpha.md"])
+        #expect(!repository.hasInterruptedUpdate)
+        let mergeHead = try Fixture.read(".git/MERGE_HEAD", in: a)
+        #expect(mergeHead == diverged.theirs + "\n")
+    }
+
+    @Test func conflictKeepsTheRestOfTheMerge() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write(mine, "alpha.md", in: $0) },
+            theirs: { root in
+                try Fixture.write(theirs, "alpha.md", in: root)
+                try Fixture.write("Ipsum notes, theirs.\n", "beta.md", in: root)
+            }
+        )
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        let (paths, snapshot) = try conflicts(result)
+        #expect(paths == ["alpha.md"])
+        #expect(snapshot.paths == ["alpha.md", "beta.md"])
+        #expect(try Fixture.read("beta.md", in: a) == "Ipsum notes, theirs.\n")
+        let status = try repository.status()
+        #expect(status.changes == [GitChange(path: "beta.md", kind: .modified)])
+    }
+
+    @Test func markedNoteCannotBeResolvedUntilTheMarkersAreGone() throws {
+        let diverged = try conflictOnLineTwo()
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        _ = try conflicts(result)
+
+        let early = #expect(throws: GitError.self) {
+            try repository.commitChanges(message: CommitMessage.merge, identity: Fixture.author, date: Fixture.date)
+        }
+        #expect(early?.kind == .mergeConflict)
+        let refused = #expect(throws: GitError.self) { try repository.markResolved(path: "alpha.md") }
+        #expect(refused?.kind == .mergeConflict)
+        #expect(try repository.status().conflicts == ["alpha.md"])
+
+        let settled = "Line one.\nMine and theirs two.\nLine three.\n"
+        try Fixture.write(settled, "alpha.md", in: a)
+        try repository.markResolved(path: "alpha.md")
+        #expect(try repository.status().conflicts == [])
+        let commit = try #require(try repository.commitChanges(message: CommitMessage.merge, identity: Fixture.author, date: Fixture.date))
+        let info = try Fixture.commitInfo(commit.hex, in: a)
+        #expect(info.parents == [diverged.mine, diverged.theirs])
+        #expect(info.message == "Merge changes from origin")
+        #expect(info.contents["alpha.md"] == settled)
+        #expect(repository.state == .clean)
+        let status = try repository.status()
+        #expect(status.changes == [])
+        #expect(status.behind == 0)
+    }
+
+    @Test func keepTheirsWritesTheirVersionExactly() throws {
+        let diverged = try conflictOnLineTwo()
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        _ = try conflicts(result)
+
+        try repository.keep(.theirs, path: "alpha.md")
+        #expect(try Fixture.read("alpha.md", in: a) == theirs)
+        let status = try repository.status()
+        #expect(status.conflicts == [])
+        #expect(status.changes == [GitChange(path: "alpha.md", kind: .modified)])
+        let resolvedAgain = #expect(throws: GitError.self) { try repository.keep(.mine, path: "alpha.md") }
+        #expect(resolvedAgain?.kind == .notFound)
+        #expect(try Fixture.read("alpha.md", in: a) == theirs)
+        let commit = try #require(try repository.commitChanges(message: CommitMessage.merge, identity: Fixture.author, date: Fixture.date))
+        let info = try Fixture.commitInfo(commit.hex, in: a)
+        #expect(info.contents["alpha.md"] == theirs)
+        #expect(info.parents == [diverged.mine, diverged.theirs])
+    }
+
+    @Test func keepMineWritesMyVersionExactly() throws {
+        let diverged = try conflictOnLineTwo()
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        _ = try conflicts(result)
+
+        try repository.keep(.mine, path: "alpha.md")
+        #expect(try Fixture.read("alpha.md", in: a) == mine)
+        let status = try repository.status()
+        #expect(status.conflicts == [])
+        #expect(status.changes == [])
+        let commit = try #require(try repository.commitChanges(message: CommitMessage.merge, identity: Fixture.author, date: Fixture.date))
+        let info = try Fixture.commitInfo(commit.hex, in: a)
+        #expect(info.contents["alpha.md"] == mine)
+        #expect(info.parents == [diverged.mine, diverged.theirs])
+    }
+
+    @Test func keepRefusesAPathWithoutAConflict() throws {
+        let diverged = try conflictOnLineTwo()
+        let (repository, result) = try integrate(diverged.pair.a)
+        _ = try conflicts(result)
+        let error = #expect(throws: GitError.self) { try repository.keep(.theirs, path: "beta.md") }
+        #expect(error?.kind == .notFound)
+        #expect(try Fixture.read("beta.md", in: diverged.pair.a) == "Ipsum notes.\n")
+    }
+
+    @Test func binaryConflictKeepsMineWithoutMarkers() throws {
+        let original = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01, 0x02])
+        let minePicture = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x0A, 0x0B])
+        let theirPicture = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x1A, 0x1B])
+        let pair = try Fixture.remotePair()
+        try original.write(to: pair.b.appendingPathComponent("x.png"))
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.pull(in: pair.a).expectFastForward()
+        try minePicture.write(to: pair.a.appendingPathComponent("x.png"))
+        try Fixture.commitAll(in: pair.a)
+        try theirPicture.write(to: pair.b.appendingPathComponent("x.png"))
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.fetch(in: pair.a)
+
+        let (repository, result) = try integrate(pair.a)
+        let (paths, _) = try conflicts(result)
+        #expect(paths == ["x.png"])
+        #expect(try bytes("x.png", in: pair.a) == minePicture)
+        #expect(repository.state == .merging)
+        try repository.keep(.theirs, path: "x.png")
+        #expect(try bytes("x.png", in: pair.a) == theirPicture)
+        #expect(try repository.status().conflicts == [])
+    }
+
+    @Test func noteDeletedHereAndChangedThereIsAConflict() throws {
+        let diverged = try diverge(
+            mine: { try FileManager.default.removeItem(at: $0.appendingPathComponent("alpha.md")) },
+            theirs: { try Fixture.write(theirs, "alpha.md", in: $0) }
+        )
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        let (paths, _) = try conflicts(result)
+        #expect(paths == ["alpha.md"])
+        #expect(try Fixture.read("alpha.md", in: a) == theirs)
+        #expect(try repository.status().conflicts == ["alpha.md"])
+
+        try repository.keep(.mine, path: "alpha.md")
+        #expect(!exists("alpha.md", in: a))
+        #expect(try repository.status().conflicts == [])
+        let commit = try #require(try repository.commitChanges(message: CommitMessage.merge, identity: Fixture.author, date: Fixture.date))
+        let info = try Fixture.commitInfo(commit.hex, in: a)
+        #expect(info.contents["alpha.md"] == nil)
+        #expect(info.parents.count == 2)
+    }
+
+    @Test func noteChangedHereAndDeletedThereIsAConflict() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write(mine, "alpha.md", in: $0) },
+            theirs: { try FileManager.default.removeItem(at: $0.appendingPathComponent("alpha.md")) }
+        )
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        let (paths, _) = try conflicts(result)
+        #expect(paths == ["alpha.md"])
+        #expect(try Fixture.read("alpha.md", in: a) == mine)
+        try repository.keep(.theirs, path: "alpha.md")
+        #expect(!exists("alpha.md", in: a))
+        #expect(try repository.status().conflicts == [])
+    }
+
+    @Test func noteAddedOnBothSidesIsAConflict() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write("Dolor, mine.\n", "gamma.md", in: $0) },
+            theirs: { try Fixture.write("Dolor, theirs.\n", "gamma.md", in: $0) }
+        )
+        let (_, result) = try integrate(diverged.pair.a)
+        let (paths, _) = try conflicts(result)
+        #expect(paths == ["gamma.md"])
+        let text = try Fixture.read("gamma.md", in: diverged.pair.a)
+        #expect(text == "<<<<<<< mine\nDolor, mine.\n=======\nDolor, theirs.\n>>>>>>> origin\n")
+    }
+
+    @Test func conflictingMergeBlockedByAnIgnoredFileWritesNothing() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write(mine, "alpha.md", in: $0) },
+            theirs: { root in
+                try Fixture.write(theirs, "alpha.md", in: root)
+                try Fixture.write("Dolor notes, theirs.\n", "gamma.md", in: root)
+            }
+        )
+        let a = diverged.pair.a
+        try Fixture.write("gamma.md\n", ".git/info/exclude", in: a)
+        let held = "Dolor notes, kept here and ignored.\n"
+        try Fixture.write(held, "gamma.md", in: a)
+
+        let (repository, result) = try integrate(a)
+        #expect(result == .blockedByLocalChanges(["gamma.md"]))
+        #expect(try Fixture.read("gamma.md", in: a) == held)
+        #expect(try Fixture.read("alpha.md", in: a) == mine)
+        #expect(repository.state == .clean)
+        #expect(!repository.hasInterruptedUpdate)
+        #expect(try repository.status().conflicts == [])
+    }
+
+    @Test func folderChangedBehindAConflictingMergeIsUndone() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write(mine, "alpha.md", in: $0) },
+            theirs: { root in
+                try Fixture.write(theirs, "alpha.md", in: root)
+                try Fixture.write("Ipsum notes, theirs.\n", "beta.md", in: root)
+            }
+        )
+        let a = diverged.pair.a
+        let repository = try #require(try GitRepository.open(a))
+        let typed = "Ipsum notes, typed meanwhile.\n"
+        repository.afterCheckoutForTesting = { try? Fixture.write(typed, "beta.md", in: a) }
+        let result = try repository.integrate(try #require(try repository.remoteInfo()), identity: Fixture.author)
+        #expect(result == .incomplete(["beta.md"]))
+        #expect(repository.state == .clean)
+        #expect(!repository.hasInterruptedUpdate)
+        #expect(try Fixture.read("alpha.md", in: a) == mine)
+        #expect(try Fixture.read("beta.md", in: a) == typed)
+        #expect(try Fixture.headCommit(in: a) == diverged.mine)
+        let status = try repository.status()
+        #expect(status.conflicts == [])
+        #expect(status.changes == [GitChange(path: "beta.md", kind: .modified)])
+    }
+
+    @Test func mergeInProgressRefusesAnotherIntegrate() throws {
+        let diverged = try conflictOnLineTwo()
+        let (repository, result) = try integrate(diverged.pair.a)
+        _ = try conflicts(result)
+        let error = #expect(throws: GitError.self) {
+            try repository.integrate(try #require(try repository.remoteInfo()), identity: Fixture.author)
+        }
+        #expect(error?.kind == .mergeConflict)
+    }
+
+    // MARK: Undo
+
+    @Test func undoRestoresTheStateBeforeTheMerge() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write(mine, "alpha.md", in: $0) },
+            theirs: { root in
+                try Fixture.write(theirs, "alpha.md", in: root)
+                try Fixture.write("Ipsum notes, theirs.\n", "beta.md", in: root)
+                try Fixture.write("Dolor notes.\n", "folder/gamma.md", in: root)
+            }
+        )
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        let (_, snapshot) = try conflicts(result)
+        #expect(repository.canUndoMerge(snapshot))
+
+        let unrestored = try repository.undoMerge(snapshot)
+        #expect(unrestored == [])
+        #expect(try Fixture.read("alpha.md", in: a) == mine)
+        #expect(try Fixture.read("beta.md", in: a) == "Ipsum notes.\n")
+        #expect(!exists("folder/gamma.md", in: a))
+        #expect(repository.state == .clean)
+        #expect(try Fixture.headCommit(in: a) == diverged.mine)
+        #expect(!exists(".git/MERGE_HEAD", in: a))
+        #expect(!repository.hasInterruptedUpdate)
+        let status = try repository.status()
+        #expect(status.changes == [])
+        #expect(status.conflicts == [])
+        #expect(status.ahead == 1)
+        #expect(status.behind == 1)
+        #expect(!repository.canUndoMerge(snapshot))
+    }
+
+    @Test func undoAfterAnEditIsRefusedAndKeepsTheText() throws {
+        let diverged = try conflictOnLineTwo()
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        let (_, snapshot) = try conflicts(result)
+        let typed = "Line one.\nTyped after the merge.\nLine three.\n"
+        try Fixture.write(typed, "alpha.md", in: a)
+        #expect(!repository.canUndoMerge(snapshot))
+
+        let error = #expect(throws: GitError.self) { try repository.undoMerge(snapshot) }
+        #expect(error?.kind == .uncommittedChanges)
+        #expect(try Fixture.read("alpha.md", in: a) == typed)
+        #expect(repository.state == .merging)
+        #expect(try repository.status().conflicts == ["alpha.md"])
+    }
+
+    @Test func undoAfterAnEditToAMergedFileIsRefused() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write(mine, "alpha.md", in: $0) },
+            theirs: { root in
+                try Fixture.write(theirs, "alpha.md", in: root)
+                try Fixture.write("Ipsum notes, theirs.\n", "beta.md", in: root)
+            }
+        )
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        let (_, snapshot) = try conflicts(result)
+        let typed = "Ipsum notes, typed after the merge.\n"
+        try Fixture.write(typed, "beta.md", in: a)
+
+        let error = #expect(throws: GitError.self) { try repository.undoMerge(snapshot) }
+        #expect(error?.kind == .uncommittedChanges)
+        #expect(try Fixture.read("beta.md", in: a) == typed)
+        #expect(try Fixture.read("alpha.md", in: a) == markers)
+        #expect(repository.state == .merging)
+    }
+
+    @Test func undoAfterKeepingASideIsRefused() throws {
+        let diverged = try conflictOnLineTwo()
+        let (repository, result) = try integrate(diverged.pair.a)
+        let (_, snapshot) = try conflicts(result)
+        try repository.keep(.theirs, path: "alpha.md")
+        let error = #expect(throws: GitError.self) { try repository.undoMerge(snapshot) }
+        #expect(error?.kind == .uncommittedChanges)
+        #expect(try Fixture.read("alpha.md", in: diverged.pair.a) == theirs)
+    }
+
+    @Test func undoOfABinaryConflictEndsTheMerge() throws {
+        let pair = try Fixture.remotePair()
+        try Data([0x00, 0x01]).write(to: pair.b.appendingPathComponent("x.png"))
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.pull(in: pair.a).expectFastForward()
+        try Data([0x00, 0x02]).write(to: pair.a.appendingPathComponent("x.png"))
+        let mineCommit = try Fixture.commitAll(in: pair.a)
+        try Data([0x00, 0x03]).write(to: pair.b.appendingPathComponent("x.png"))
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.fetch(in: pair.a)
+
+        let (repository, result) = try integrate(pair.a)
+        let (_, snapshot) = try conflicts(result)
+        #expect(snapshot.paths == [])
+        try repository.undoMerge(snapshot)
+        #expect(repository.state == .clean)
+        #expect(try bytes("x.png", in: pair.a) == Data([0x00, 0x02]))
+        #expect(try Fixture.headCommit(in: pair.a) == mineCommit)
+        let status = try repository.status()
+        #expect(status.conflicts == [])
+        #expect(status.changes == [])
+    }
+
+    @Test func undoOutsideAMergeIsRefused() throws {
+        let diverged = try conflictOnLineTwo()
+        let (repository, result) = try integrate(diverged.pair.a)
+        let (_, snapshot) = try conflicts(result)
+        try repository.keep(.mine, path: "alpha.md")
+        _ = try repository.commitChanges(message: CommitMessage.merge, identity: Fixture.author, date: Fixture.date)
+        let head = try Fixture.headCommit(in: diverged.pair.a)
+        #expect(throws: GitError.self) { try repository.undoMerge(snapshot) }
+        #expect(try Fixture.headCommit(in: diverged.pair.a) == head)
+    }
+
+    // MARK: Interrupted merges
+
+    @Test func interruptedConflictingMergeIsUndone() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write(mine, "alpha.md", in: $0) },
+            theirs: { root in
+                try Fixture.write(theirs, "alpha.md", in: root)
+                try Fixture.write("Ipsum notes, theirs.\n", "beta.md", in: root)
+            }
+        )
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        let (_, snapshot) = try conflicts(result)
+        // A crash after the merge state was written and before the record was removed.
+        try Fixture.write("\(diverged.mine)\n\(snapshot.tree)\nmerge\n", ".git/ancla-integrating", in: a)
+        let blocked = #expect(throws: GitError.self) {
+            try repository.commitChanges(message: CommitMessage.merge, identity: Fixture.author, date: Fixture.date)
+        }
+        #expect(blocked?.kind == .locked)
+
+        let recovered = try repository.integrate(try #require(try repository.remoteInfo()), identity: Fixture.author)
+        #expect(recovered == .recoveredInterruptedUpdate(.rolledBack(unrestored: [])))
+        #expect(repository.state == .clean)
+        #expect(try Fixture.read("alpha.md", in: a) == mine)
+        #expect(try Fixture.read("beta.md", in: a) == "Ipsum notes.\n")
+        let status = try repository.status()
+        #expect(status.conflicts == [])
+        #expect(status.changes == [])
+        #expect(!repository.hasInterruptedUpdate)
+    }
+
+    @Test func interruptedCleanMergeIsCompletedOrUndone() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write("Line one, mine.\nLine two.\nLine three.\n", "alpha.md", in: $0) },
+            theirs: { try Fixture.write("Ipsum notes, theirs.\n", "beta.md", in: $0) }
+        )
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        #expect(result == .merged(changed: ["beta.md"]))
+        let merge = try Fixture.headCommit(in: a)
+        try Fixture.write("\(diverged.mine)\n\(merge)\n", ".git/ancla-integrating", in: a)
+        let completed = try repository.integrate(try #require(try repository.remoteInfo()), identity: Fixture.author)
+        #expect(completed == .recoveredInterruptedUpdate(.completed))
+        #expect(try Fixture.read("beta.md", in: a) == "Ipsum notes, theirs.\n")
+    }
+}

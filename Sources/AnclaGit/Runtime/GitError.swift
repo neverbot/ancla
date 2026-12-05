@@ -23,6 +23,8 @@ public struct GitError: Error, Equatable, Sendable, CustomStringConvertible {
         case cancelled
         case unsupportedRemote
         case uncommittedChanges
+        /// A commit is needed and no name and email address were given for it.
+        case identityMissing
         case other(Int32)
     }
 

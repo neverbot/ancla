@@ -178,7 +178,7 @@ extension Fixture {
     static func pull(in root: URL) throws -> IntegrateResult {
         try fetch(in: root)
         let repository = try #require(try GitRepository.open(root))
-        return try repository.integrate(try #require(try repository.remoteInfo()))
+        return try repository.integrate(try #require(try repository.remoteInfo()), identity: author, date: date)
     }
 
     static func read(_ relative: String, in root: URL) throws -> String {
