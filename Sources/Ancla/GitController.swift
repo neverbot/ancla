@@ -3,8 +3,9 @@ import Foundation
 import Observation
 import os
 
-/// The git side of the open folder: whether it is a repository, its remote and status, and saving as commit and
-/// push. Every library call runs on the folder's own `GitWorker`; one operation runs at a time.
+/// The git side of the open folder: whether it is a repository, its remote and status, saving as commit and push,
+/// and bringing in the remote's changes when `pullSchedule` says so. Every library call runs on the folder's own
+/// `GitWorker`; one operation runs at a time.
 @Observable @MainActor
 final class GitController {
     enum SaveReason {
@@ -48,6 +49,9 @@ final class GitController {
     @ObservationIgnored private var statusTask: Task<Void, Never>?
     /// Counts reads of the repository's state, syncs included; a result older than the latest read is dropped.
     @ObservationIgnored private var stateSequence = 0
+    /// Told the paths a sync changed in the folder because of the remote, so open notes are compared with them at
+    /// once, whenever the folder's own change events arrive.
+    @ObservationIgnored var onFilesChanged: (([String]) -> Void)?
 
     init(root: URL, credentials: AccountCredentials, client: any SmartHTTPClient = URLSessionSmartHTTPClient()) {
         self.root = root
@@ -64,6 +68,14 @@ final class GitController {
 
     /// Whether an operation runs or is about to.
     var isBusy: Bool { activity == .syncing || isOpening }
+
+    /// What one operation does.
+    private enum Operation: Equatable {
+        /// Commit (unless syncing only), bring in the remote's changes and push.
+        case save(SaveReason)
+        /// Bring in the remote's changes only: nothing is committed or pushed.
+        case pull
+    }
 
     // MARK: - Opening and closing
 
@@ -153,7 +165,13 @@ final class GitController {
             return
         }
         guard isRepository else { return }
-        Task { await self.sync(reason: reason) }
+        start(.save(reason))
+    }
+
+    /// Marks the operation as running at once, so nothing else starts before it does, and runs it.
+    private func start(_ operation: Operation) {
+        activity = .syncing
+        Task { await self.run(operation) }
     }
 
     /// Brings in the remote's changes and sends the commits it lacks, committing nothing; waits like `save` while
@@ -178,8 +196,7 @@ final class GitController {
         save(reason: reason)
     }
 
-    private func sync(reason: SaveReason) async {
-        activity = .syncing
+    private func run(_ operation: Operation) async {
         let flag = CancellationFlag()
         cancellation = flag
         let hosts = HostRecorder()
@@ -201,34 +218,87 @@ final class GitController {
         do {
             let (report, used) = try await worker.withRepository { repository in
                 let used = try repository.remoteInfo()
-                let status = try repository.status()
-                let request = SyncRequest(
-                    commitMessage: reason == .syncOnly ? nil : CommitMessage.describe(status.changes),
-                    identity: repository.configuredIdentity(), push: true)
+                let request: SyncRequest
+                switch operation {
+                case .save(let reason):
+                    let status = try repository.status()
+                    request = SyncRequest(
+                        commitMessage: reason == .syncOnly ? nil : CommitMessage.describe(status.changes),
+                        identity: repository.configuredIdentity(), push: true)
+                case .pull:
+                    // The identity signs a merge commit; a folder with uncommitted changes is never merged into.
+                    request = SyncRequest(commitMessage: nil, identity: repository.configuredIdentity(), push: false)
+                }
                 return (try SyncEngine.run(request, in: repository, context: context), used)
             }
             remote = used
             guard !isClosed else { return }
             if sequence == stateSequence { apply(status: report.status, remote: used) }
             problem = report.integrate.flatMap { SyncProblem(integrate: $0) }
-            if used != nil, report.integrate != nil {
+            if used != nil, report.integrate != nil || operation == .pull {
                 pullSchedule.pulled(at: Date())
-                if problem == nil { lastSynced = Date() }
+                if problem == nil, report.integrate != nil { lastSynced = Date() }
             }
             if let committed = report.committed {
                 Self.log.info("Saved as commit \(committed.hex, privacy: .public)")
             }
+            if !report.changed.isEmpty { onFilesChanged?(report.changed) }
         } catch {
             guard !isClosed else { return }
-            let found = SyncProblem(error: error, host: hosts.last, remote: remote)
+            var found = SyncProblem(error: error, host: hosts.last, remote: remote)
+            // An update that could not be undone keeps refusing commits until the user keeps the folder as it is.
+            if case .other = found, (try? await worker.withRepository { $0.hasInterruptedUpdate }) == true {
+                found = .unfinishedUpdate
+            }
+            guard !isClosed else { return }
             problem = found
-            Self.log.error("Saving stopped: \(Self.describe(error), privacy: .private)")
-            if remote != nil, found != .identityMissing { pullSchedule.pulled(at: Date()) }
+            Self.log.error("Syncing stopped: \(Self.describe(error), privacy: .private)")
+            // A pull counts even when it failed, so a remote that fails is tried again only after a full interval.
+            if remote != nil, found != .identityMissing || operation == .pull { pullSchedule.pulled(at: Date()) }
             try? await readState()
         }
         guard !isClosed else { return }
         activity = .idle
         runPendingSave()
+    }
+
+    // MARK: - Pulling
+
+    /// Brings in the remote's changes when `pullSchedule` says one is due: on the first call after the folder opens,
+    /// every `PullSchedule.interval` while the app is active, when it comes back after a while away, and as soon as
+    /// nothing holds back a pull that came due earlier. Never while a note has unwritten edits (`hasUnwrittenEdits`),
+    /// while another operation runs or waits, during a merge or while an operation started outside the app holds the
+    /// repository. Does nothing without a remote.
+    func pullIfDue(isActive: Bool, becameActive: Bool = false, hasUnwrittenEdits: Bool) {
+        guard isRepository, !isClosed, !isOpening, remote != nil else { return }
+        let state = status?.state
+        let isMerging = state == .merging || status?.conflicts.isEmpty == false
+        let heldElsewhere = if case .other = state { true } else { false }
+        guard pullSchedule.shouldPull(
+            now: Date(), isActive: isActive, becameActive: becameActive, hasUnwrittenEdits: hasUnwrittenEdits,
+            isBusy: isBusy || pendingSave != nil, isMerging: isMerging, isRepositoryBusy: heldElsewhere)
+        else { return }
+        start(.pull)
+    }
+
+    /// The app stopped being active: coming back after `PullSchedule.awayThreshold` pulls.
+    func appResignedActive() {
+        pullSchedule.resignedActive(at: Date())
+    }
+
+    /// Accepts the folder as an interrupted update left it: the record of the update is dropped, commits are
+    /// accepted again, and whatever the update left shows as changes.
+    func keepFolder() async {
+        guard isRepository, !isBusy, !isClosed else { return }
+        do {
+            try await worker.withRepository { repository in try repository.abandonInterruptedUpdate() }
+        } catch {
+            Self.log.error("The interrupted update was not dropped: \(Self.describe(error), privacy: .private)")
+            return
+        }
+        guard !isClosed else { return }
+        problem = nil
+        try? await readState()
     }
 
     // MARK: - Remote address

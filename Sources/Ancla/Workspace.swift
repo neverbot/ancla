@@ -45,6 +45,9 @@ final class Workspace {
     private(set) var git: GitController?
     /// The credentials of every remote host, for every folder opened.
     @ObservationIgnored let credentials: AccountCredentials
+    /// Asks the open folder's repository, every `pullCheckInterval`, whether a pull is due.
+    @ObservationIgnored private var pullTimer: Timer?
+    static let pullCheckInterval: TimeInterval = 30
 
     init(preferences: Preferences) {
         self.preferences = preferences
@@ -113,8 +116,47 @@ final class Workspace {
         // Started while the security-scoped access is active, which the sandbox requires.
         watcher = FolderWatcher(root: folder) { [weak self] batch in self?.filesChanged(batch) }
         let git = GitController(root: folder, credentials: credentials)
+        git.onFilesChanged = { [weak self, weak git] paths in
+            guard let self, let git, self.git === git else { return }
+            self.filesChanged(FolderWatcher.Batch(changed: paths))
+        }
         self.git = git
-        Task { await git.open() }
+        startPullTimer()
+        Task {
+            await git.open()
+            // The pull due on opening.
+            if self.git === git { self.considerPull() }
+        }
+    }
+
+    // MARK: - Pulling
+
+    /// Whether any open note has edits not written to its file. A pull waits until none has.
+    var hasEditedNotes: Bool { !editedNotes.isEmpty }
+
+    private func startPullTimer() {
+        guard pullTimer == nil else { return }
+        pullTimer = Timer.scheduledTimer(withTimeInterval: Self.pullCheckInterval, repeats: true) { [weak self] _ in
+            // Scheduled on the main run loop.
+            MainActor.assumeIsolated { self?.considerPull() }
+        }
+        pullTimer?.tolerance = 5
+    }
+
+    /// Starts a pull in the open folder when one is due; see `GitController.pullIfDue`.
+    private func considerPull(becameActive: Bool = false) {
+        git?.pullIfDue(isActive: NSApp.isActive, becameActive: becameActive, hasUnwrittenEdits: hasEditedNotes)
+    }
+
+    /// The app became active: the repository's state is read again, and the remote's changes are brought in when
+    /// the app was away long enough.
+    func appBecameActive() {
+        considerPull(becameActive: true)
+        git?.refreshStatus()
+    }
+
+    func appResignedActive() {
+        git?.appResignedActive()
     }
 
     // MARK: - Changes on disk

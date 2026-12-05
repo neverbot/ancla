@@ -137,6 +137,25 @@ import Testing
         #expect(make(status: status(), remote: remote(), problem: incomplete).lines == [.path("gamma.md")])
     }
 
+    @Test func filesLeftToTheUserCanBeShown() {
+        let manual = SyncProblem.needsManualUpdate(["link.md"], .symbolicLink)
+        #expect(make(status: status(), remote: remote(), problem: manual).actions == [.syncNow, .showInFinder(["link.md"])])
+        let collision = SyncProblem.needsManualUpdate(["Alpha.md", "alpha.md"], .caseCollision)
+        let shown = make(status: status(), remote: remote(), problem: collision)
+        #expect(shown.actions == [.syncNow, .showInFinder(["Alpha.md", "alpha.md"])])
+        let incomplete = SyncProblem.incomplete(["gamma.md"])
+        #expect(make(status: status(), remote: remote(), problem: incomplete).actions == [.syncNow, .showInFinder(["gamma.md"])])
+    }
+
+    @Test func interruptedUpdateOffersToKeepTheFolder() {
+        let rolledBack = SyncProblem.interruptedUpdate(.rolledBack(unrestored: ["beta.md"]))
+        let summary = make(status: status(changes: [alpha]), remote: remote(), problem: rolledBack)
+        #expect(summary.actions == [.save, .syncNow, .showInFinder(["beta.md"]), .keepFolder])
+        let unfinished = make(status: status(), remote: remote(), problem: .unfinishedUpdate)
+        #expect(unfinished.headline == .problem(.unfinishedUpdate))
+        #expect(unfinished.actions == [.syncNow, .keepFolder])
+    }
+
     @Test func credentialsOnGitHub() {
         let problem = SyncProblem.needsCredential(host: "github.com")
         let summary = make(status: status(), remote: remote(), problem: problem)

@@ -40,6 +40,9 @@ public enum SyncProblem: Equatable, Sendable {
     case incomplete([String])
     /// An update interrupted earlier was dealt with.
     case interruptedUpdate(InterruptedUpdate)
+    /// An update interrupted earlier could not be dealt with; commits are refused until the user keeps the folder
+    /// as it is.
+    case unfinishedUpdate
     /// Any other failure, its message redacted.
     case other(String)
 

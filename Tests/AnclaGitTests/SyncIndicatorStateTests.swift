@@ -79,7 +79,7 @@ import Testing
             .needsManualUpdate(["dolor"], .fileFolder), .needsManualUpdate(["vendor"], .submodule),
             .incomplete(["alpha.md"]), .interruptedUpdate(.rolledBack(unrestored: ["alpha.md"])),
             .interruptedUpdate(.abandoned(.headMovedElsewhere)), .interruptedUpdate(.abandoned(.unreadable)),
-            .remoteMovedAgain, .repositoryNotFound(host: "github.com"), .repositoryBusy(operation: "rebase"),
+            .unfinishedUpdate, .remoteMovedAgain, .repositoryNotFound(host: "github.com"), .repositoryBusy(operation: "rebase"),
             .other("The remote hung up."),
         ]
         for problem in problems {

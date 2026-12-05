@@ -18,6 +18,10 @@ public enum SyncAction: Equatable, Sendable {
     case enterIdentity
     /// Go back to the state before the merge that stopped at conflicts.
     case undoMerge
+    /// Show these paths of the folder in the file browser.
+    case showInFinder([String])
+    /// Accept the folder as an interrupted update left it: its files count as changes, and saving works again.
+    case keepFolder
 }
 
 /// What the indicator's popover says: one sentence, the paths it is about, and what can be done.
@@ -155,6 +159,12 @@ extension SyncProblem {
             return gitHubSignIn && host == Self.gitHubHost ? [.allowAccess(host: host)] : []
         case .identityMissing:
             return [.enterIdentity]
+        case .needsManualUpdate(let paths, _), .incomplete(let paths):
+            return paths.isEmpty ? [] : [.showInFinder(paths)]
+        case .interruptedUpdate(.rolledBack(let unrestored)) where !unrestored.isEmpty:
+            return [.showInFinder(unrestored), .keepFolder]
+        case .unfinishedUpdate:
+            return [.keepFolder]
         case .unsupportedRemote(let url):
             // Only the fetch address is rewritten: a separate push address that is not HTTPS would stay, and the
             // offer would come back after the next sync.

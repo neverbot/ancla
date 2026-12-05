@@ -201,6 +201,8 @@ enum SyncText {
             String(localized: "An update from the remote that was interrupted has finished.")
         case .interruptedUpdate(.abandoned):
             String(localized: "An update from the remote was interrupted and could not be finished. The folder was left as it is.")
+        case .unfinishedUpdate:
+            String(localized: "An update from the remote was interrupted and could not be undone. Keep the folder as it is to save again.")
         case .other(let message):
             String(format: String(localized: "Syncing stopped: %@"), message)
         }
@@ -264,6 +266,8 @@ enum SyncText {
         case .allowAccess: String(localized: "Allow Access on GitHub…")
         case .enterIdentity: String(localized: "Add Name and Email…")
         case .undoMerge: String(localized: "Undo the Merge")
+        case .showInFinder: String(localized: "Show in Finder")
+        case .keepFolder: String(localized: "Keep the Folder as It Is")
         }
     }
 }

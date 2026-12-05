@@ -18,6 +18,19 @@ final class FolderWatcher {
         var rootChanged = false
         /// A note (`.md`, `.markdown`) or a folder is among the changed paths.
         var touchesNotesOrFolders = false
+
+        init() {}
+
+        /// A batch of files known to have changed, such as the ones an update from the remote wrote.
+        init(changed files: [String]) {
+            paths = Set(files)
+            touchesNotesOrFolders = files.contains(where: FolderWatcher.isNote)
+        }
+    }
+
+    nonisolated static func isNote(_ path: String) -> Bool {
+        let fileExtension = (path as NSString).pathExtension.lowercased()
+        return fileExtension == "md" || fileExtension == "markdown"
     }
 
     private static let log = Logger(subsystem: "com.neverbot.ancla", category: "watch")
@@ -106,10 +119,7 @@ final class FolderWatcher {
                   !relative.split(separator: "/").contains(where: { $0.hasPrefix(".") })
             else { continue }
             batch.paths.insert(relative)
-            let fileExtension = (relative as NSString).pathExtension.lowercased()
-            if flag & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir) != 0
-                || fileExtension == "md" || fileExtension == "markdown"
-            {
+            if flag & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir) != 0 || isNote(relative) {
                 batch.touchesNotesOrFolders = true
             }
         }

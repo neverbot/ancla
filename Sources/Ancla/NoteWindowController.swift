@@ -488,7 +488,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     /// The popover's actions this window can run.
     private static func isAvailable(_ action: SyncAction) -> Bool {
         switch action {
-        case .save, .syncNow, .useHTTPSAddress: true
+        case .save, .syncNow, .useHTTPSAddress, .showInFinder, .keepFolder: true
         case .signIn, .useToken, .allowAccess, .enterIdentity, .undoMerge: false
         }
     }
@@ -507,9 +507,31 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         case .useHTTPSAddress(let url):
             syncPopover.close()
             confirmHTTPSAddress(url)
+        case .showInFinder(let paths):
+            syncPopover.close()
+            showInFinder(paths)
+        case .keepFolder:
+            guard let git else { return }
+            Task { await git.keepFolder() }
         case .signIn, .useToken, .allowAccess, .enterIdentity, .undoMerge:
             break
         }
+    }
+
+    /// Selects `paths` of the note's folder in Finder; those that are gone are shown through the nearest folder that
+    /// still exists.
+    private func showInFinder(_ paths: [String]) {
+        let root = session.files.root
+        let manager = FileManager.default
+        var urls: [URL] = []
+        for path in paths {
+            var url = root.appendingPathComponent(path)
+            while !manager.fileExists(atPath: url.path), url.path.count > root.path.count {
+                url.deleteLastPathComponent()
+            }
+            if !urls.contains(url) { urls.append(url) }
+        }
+        NSWorkspace.shared.activateFileViewerSelecting(urls.isEmpty ? [root] : urls)
     }
 
     /// Asks before changing the remote's address to `url`, then changes it and syncs.

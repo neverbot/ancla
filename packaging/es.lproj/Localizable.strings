@@ -159,6 +159,7 @@
 "An update from the remote was interrupted. These files were left as they were; check them." = "Una actualización desde el remoto se interrumpió. Estos archivos se han quedado como estaban; revísalos.";
 "An update from the remote that was interrupted has finished." = "Ha terminado una actualización desde el remoto que se había interrumpido.";
 "An update from the remote was interrupted and could not be finished. The folder was left as it is." = "Una actualización desde el remoto se interrumpió y no se ha podido terminar. La carpeta se ha quedado como está.";
+"An update from the remote was interrupted and could not be undone. Keep the folder as it is to save again." = "Una actualización desde el remoto se interrumpió y no se ha podido deshacer. Deja la carpeta como está para volver a guardar.";
 "Syncing stopped: %@" = "La sincronización se ha detenido: %@";
 "This folder's remote uses SSH, which ancla does not support. Change it to HTTPS to sync." = "El remoto de esta carpeta usa SSH, que ancla no admite. Cámbialo a HTTPS para sincronizar.";
 "This folder's remote uses plain HTTP, which would send your sign-in unprotected. Change it to HTTPS to sync." = "El remoto de esta carpeta usa HTTP sin cifrar, que enviaría tu sesión sin protección. Cámbialo a HTTPS para sincronizar.";
@@ -181,6 +182,8 @@
 "Allow Access on GitHub…" = "Permitir el acceso en GitHub…";
 "Add Name and Email…" = "Añadir nombre y correo…";
 "Undo the Merge" = "Deshacer la fusión";
+"Show in Finder" = "Mostrar en el Finder";
+"Keep the Folder as It Is" = "Dejar la carpeta como está";
 "Change the remote's address to %@?" = "¿Cambiar la dirección del remoto a %@?";
 "The folder then syncs over HTTPS. Only this repository's settings change." = "La carpeta pasará a sincronizarse por HTTPS. Solo cambian los ajustes de este repositorio.";
 "Cancel" = "Cancelar";

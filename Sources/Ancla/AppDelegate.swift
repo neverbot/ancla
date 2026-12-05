@@ -41,7 +41,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        workspace.git?.refreshStatus()
+        workspace.appBecameActive()
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        workspace.appResignedActive()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

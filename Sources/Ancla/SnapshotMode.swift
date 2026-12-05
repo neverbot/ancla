@@ -59,6 +59,7 @@ enum SnapshotMode {
 
     static var steps: [Step] {
         start + editing + blocks + links + panels + quickOpen + watching + encodings + looks + git
+            + (gitClones != nil ? gitPull : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (ProcessInfo.processInfo.environment["ANCLA_MEMORY"] == "1" ? [memory] : [])
     }
@@ -480,6 +481,12 @@ enum SnapshotMode {
             ("problem", .init(status: gitStatus(ahead: 1), remote: ssh, problem: .unsupportedRemote(ssh.url))),
             ("conflict", .init(status: gitStatus(conflicts: ["readme.md"], state: .merging), remote: gitRemote)),
             ("not-repository", .init(status: nil)),
+            ("case-collision", .init(
+                status: gitStatus(behind: 1), remote: gitRemote,
+                problem: .needsManualUpdate(["Guides/setup.md", "guides/setup.md"], .caseCollision))),
+            ("interrupted", .init(
+                status: gitStatus(changes: [setup]), remote: gitRemote,
+                problem: .interruptedUpdate(.rolledBack(unrestored: ["guides/setup.md"])))),
         ]
         let appearances: [Appearance] = [.day, .night]
         return appearances.flatMap { appearance in
@@ -550,6 +557,163 @@ enum SnapshotMode {
         await waitUntil { workspace.git?.isBusy == false }
         workspace.git?.snapshotState(state)
         try? await Task.sleep(for: .milliseconds(100))
+    }
+
+    // MARK: - Pulling
+
+    /// With `ANCLA_SNAPSHOT_GIT=<clone>` and `ANCLA_SNAPSHOT_GIT_OTHER=<clone>`, two clones of one remote: steps open
+    /// the first, as the user's folder, and commit and push from the second, as another device would. Both are
+    /// changed for real.
+    private static var gitClones: (work: URL, other: URL)? {
+        let environment = ProcessInfo.processInfo.environment
+        guard let work = environment["ANCLA_SNAPSHOT_GIT"], !work.isEmpty,
+              let other = environment["ANCLA_SNAPSHOT_GIT_OTHER"], !other.isEmpty
+        else { return nil }
+        return (URL(fileURLWithPath: work, isDirectory: true), URL(fileURLWithPath: other, isDirectory: true))
+    }
+
+    private nonisolated static let pullNote = "alpha.md"
+
+    /// Remote changes reaching the open note: when the folder opens, when the app comes back after a while away,
+    /// held back while the note has unwritten edits and merged in by the save, and a pull blocked by a change on
+    /// disk that the save brings in.
+    private static var gitPull: [Step] { [
+        gitPullStep("git-pull-open") { _ in
+            let heading = await pushFromOtherClone(firstLine: "# Alpha, from the other device \(stamp())")
+            await openWorkClone()
+            guard let controller = workspace?.windows[pullNote] else { return print("snapshot: git-pull-open: no note") }
+            await waitForPull(controller, showing: heading)
+            report("git-pull-open", controller, expecting: heading)
+        },
+        gitPullStep("git-pull-activation") { _ in
+            await openWorkClone()
+            guard let controller = workspace?.windows[pullNote], let git = workspace?.git else { return }
+            await waitUntil(seconds: 10) { git.pullSchedule.lastPull != nil && !git.isBusy }
+            let heading = await pushFromOtherClone(firstLine: "# Alpha, revised elsewhere \(stamp())")
+            // As if the app had been in the background for two minutes.
+            git.pullSchedule.resignedActive(at: Date(timeIntervalSinceNow: -120))
+            workspace?.appBecameActive()
+            await waitForPull(controller, showing: heading)
+            report("git-pull-activation", controller, expecting: heading)
+        },
+        gitPullStep("git-pull-edited") { _ in
+            await openWorkClone()
+            guard let controller = workspace?.windows[pullNote], let git = workspace?.git else { return }
+            await waitUntil(seconds: 10) { git.pullSchedule.lastPull != nil && !git.isBusy }
+            caretAtEnd(controller.editor)
+            type("\nTyped while the remote moved \(stamp()).", in: controller)
+            await settle(controller.editor)
+            let heading = await pushFromOtherClone(firstLine: "# Alpha, edited elsewhere \(stamp())")
+            git.pullSchedule.resignedActive(at: Date(timeIntervalSinceNow: -120))
+            workspace?.appBecameActive()
+            try? await Task.sleep(for: .seconds(1))
+            let text = controller.editor.textView.string
+            print("snapshot: git-pull-edited: before saving, busy \(git.isBusy), deferred \(git.pullSchedule.pullDeferred), note reloaded \(text.hasPrefix(heading)), typed kept \(text.contains("Typed while the remote moved")), notice \(controller.session.diskNotice.map { "\($0)" } ?? "none")")
+            controller.save()
+            await waitForPull(controller, showing: heading)
+            report("git-pull-edited", controller, expecting: heading)
+            let typed = controller.editor.textView.string.contains("Typed while the remote moved")
+            print("snapshot: git-pull-edited: after saving, typed text kept \(typed), edited \(controller.session.isEdited)")
+        },
+        gitPullStep("git-pull-blocked", window: { $0?.syncPopover.window }) { _ in
+            await openWorkClone()
+            guard let controller = workspace?.windows[pullNote], let git = workspace?.git,
+                  let work = gitClones?.work else { return }
+            await waitUntil(seconds: 10) { git.pullSchedule.lastPull != nil && !git.isBusy }
+            // A change on disk to the note the remote changes too, made outside the editor.
+            let url = work.appendingPathComponent(pullNote)
+            let disk = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+            try? (disk + "\nWritten on disk \(stamp()).").write(to: url, atomically: true, encoding: .utf8)
+            await waitUntil { controller.editor.textView.string.contains("Written on disk") }
+            let heading = await pushFromOtherClone(firstLine: "# Alpha, changed while blocked \(stamp())")
+            git.pullSchedule.resignedActive(at: Date(timeIntervalSinceNow: -120))
+            workspace?.appBecameActive()
+            await waitUntil(seconds: 10) { !git.isBusy && git.problem != nil }
+            print("snapshot: git-pull-blocked: problem \(git.problem.map { "\($0)" } ?? "none"), indicator \(controller.editor.indicator.state), note reloaded \(controller.editor.textView.string.hasPrefix(heading))")
+            controller.showSyncPopover()
+            try? await Task.sleep(for: .milliseconds(300))
+            print("snapshot: git-pull-blocked: popover \(controller.syncPopover.model.summary.headline), actions \(controller.syncPopover.model.summary.actions)")
+        } cleanup: { _ in
+            guard let controller = workspace?.windows[pullNote] else { return }
+            controller.syncPopover.close()
+            controller.save()
+            await waitForPull(controller, showing: "# Alpha, changed while blocked")
+            report("git-pull-blocked, saved", controller, expecting: "# Alpha, changed while blocked")
+        },
+    ] }
+
+    private static func gitPullStep(
+        _ name: String, window: (@MainActor (NoteWindowController?) -> NSWindow?)? = nil,
+        _ setup: @escaping @MainActor (NoteWindowController?) async -> Void,
+        cleanup: @escaping @MainActor (NoteWindowController?) async -> Void = { _ in }
+    ) -> Step {
+        Step(
+            name: name, folder: .none,
+            window: { _ in window?(workspace?.windows[pullNote]) ?? workspace?.windows[pullNote]?.window },
+            setup: setup, cleanup: cleanup)
+    }
+
+    /// A word that changes every run, so each step's remote change differs from the last.
+    private static func stamp() -> String {
+        String(Int(Date().timeIntervalSince1970) % 100_000)
+    }
+
+    /// Opens the user's clone and its note `pullNote`.
+    private static func openWorkClone() async {
+        guard let workspace, let work = gitClones?.work else { return }
+        workspace.open(folder: work)
+        for _ in 0..<100 where workspace.index == nil || workspace.isIndexing {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        if workspace.windows[pullNote] == nil {
+            for controller in Array(workspace.windows.values) { controller.window?.close() }
+            workspace.openNote(path: pullNote)
+        }
+        if let controller = workspace.windows[pullNote] {
+            if let window = controller.window { place(window) }
+            await settle(controller.editor)
+        }
+    }
+
+    /// In the other clone: brings in the remote's changes, replaces the first line of `pullNote`, commits and pushes.
+    /// Returns the line.
+    private static func pushFromOtherClone(firstLine: String) async -> String {
+        guard let other = gitClones?.other else { return firstLine }
+        let done = await Task.detached { () -> String in
+            do {
+                guard let repository = try GitRepository.open(other) else { return "not a repository" }
+                let identity = GitIdentity(name: "Test Writer", email: "writer@example.invalid")
+                let context: @Sendable () throws -> TransportContext = { TransportContext(client: URLSessionSmartHTTPClient()) }
+                _ = try SyncEngine.run(SyncRequest(commitMessage: nil, identity: identity, push: false), in: repository, context: context)
+                let url = other.appendingPathComponent(pullNote)
+                var lines = (try String(contentsOf: url, encoding: .utf8)).components(separatedBy: "\n")
+                lines[0] = firstLine
+                try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+                let report = try SyncEngine.run(
+                    SyncRequest(commitMessage: "Update \(pullNote)", identity: identity, push: true), in: repository, context: context)
+                return report.pushed ? "pushed" : "not pushed: \(String(describing: report.integrate))"
+            } catch {
+                return "failed: \(error)"
+            }
+        }.value
+        print("snapshot: other clone: \(done)")
+        return firstLine
+    }
+
+    /// Waits for the folder's operation to end and the note to start with `heading`.
+    private static func waitForPull(_ controller: NoteWindowController, showing heading: String) async {
+        try? await Task.sleep(for: .milliseconds(200))
+        await waitUntil(seconds: 10) {
+            workspace?.git?.isBusy == false && controller.editor.textView.string.hasPrefix(heading)
+        }
+        await settle(controller.editor)
+    }
+
+    private static func report(_ name: String, _ controller: NoteWindowController, expecting heading: String) {
+        let git = workspace?.git
+        let shows = controller.editor.textView.string.hasPrefix(heading)
+        let notice = controller.session.diskNotice.map { "\($0)" } ?? "none"
+        print("snapshot: \(name): note shows the remote change \(shows), edited \(controller.session.isEdited), notice \(notice), indicator \(controller.editor.indicator.state), problem \(git?.problem.map { "\($0)" } ?? "none"), last pull \(git?.pullSchedule.lastPull != nil)")
     }
 
     private static var perf: Step {
@@ -757,9 +921,9 @@ enum SnapshotMode {
         try? await Task.sleep(for: .milliseconds(100))
     }
 
-    /// Waits up to three seconds for `condition`, long enough for a batch of file events.
-    private static func waitUntil(_ condition: @MainActor () -> Bool) async {
-        for _ in 0..<60 where !condition() {
+    /// Waits up to three seconds (or `seconds`) for `condition`, long enough for a batch of file events.
+    private static func waitUntil(seconds: Int = 3, _ condition: @MainActor () -> Bool) async {
+        for _ in 0..<(seconds * 20) where !condition() {
             try? await Task.sleep(for: .milliseconds(50))
         }
     }
