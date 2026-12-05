@@ -10,6 +10,8 @@ public enum CredentialError: Error, Equatable, Sendable {
     case keychain(Int32)
     /// A stored account is not in the expected format.
     case unreadableAccount
+    /// The account can no longer be renewed; the user signs in again.
+    case signInAgain
 }
 
 /// A place for secrets, one value per account name.
