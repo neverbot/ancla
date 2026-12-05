@@ -211,7 +211,8 @@ import Testing
         #expect(status.conflicts == ["alpha.md"])
         #expect(!repository.hasInterruptedUpdate)
         let mergeHead = try Fixture.read(".git/MERGE_HEAD", in: a)
-        #expect(mergeHead == diverged.theirs + "\n")
+        let expectedMergeHead = diverged.theirs + "\n"
+        #expect(mergeHead == expectedMergeHead)
     }
 
     @Test func conflictKeepsTheRestOfTheMerge() throws {
@@ -425,6 +426,129 @@ import Testing
         #expect(status.changes == [GitChange(path: "beta.md", kind: .modified)])
     }
 
+    private func manual(
+        _ result: IntegrateResult, sourceLocation: SourceLocation = #_sourceLocation
+    ) throws -> ([String], IntegrateResult.ManualReason) {
+        guard case .needsManualUpdate(let paths, let reason) = result else {
+            Issue.record("Expected a manual update, got \(result)", sourceLocation: sourceLocation)
+            throw GitError(kind: .other(-1), message: "No manual update.")
+        }
+        return (paths, reason)
+    }
+
+    /// Asserts that `a` is as it was before the merge: HEAD on `mine`, no merge in progress, no marker.
+    private func expectNothingWritten(_ diverged: Diverged, sourceLocation: SourceLocation = #_sourceLocation) throws {
+        let repository = try #require(try GitRepository.open(diverged.pair.a))
+        #expect(try Fixture.headCommit(in: diverged.pair.a) == diverged.mine, sourceLocation: sourceLocation)
+        #expect(repository.state == .clean, sourceLocation: sourceLocation)
+        #expect(!repository.hasInterruptedUpdate, sourceLocation: sourceLocation)
+        let status = try repository.status()
+        #expect(status.changes == [], sourceLocation: sourceLocation)
+        #expect(status.conflicts == [], sourceLocation: sourceLocation)
+    }
+
+    @Test func fileHereAndFolderThereNeedsAManualUpdate() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write("Lorem x.\n", "x", in: $0) },
+            theirs: { try Fixture.write("Lorem y.\n", "x/y.md", in: $0) }
+        )
+        let a = diverged.pair.a
+        let (_, result) = try integrate(a)
+        let (paths, reason) = try manual(result)
+        #expect(reason == .fileFolder)
+        #expect(paths.contains("x"))
+        #expect(try Fixture.read("x", in: a) == "Lorem x.\n")
+        try expectNothingWritten(diverged)
+    }
+
+    @Test func folderHereAndFileThereNeedsAManualUpdate() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write("Lorem y.\n", "x/y.md", in: $0) },
+            theirs: { try Fixture.write("Lorem x.\n", "x", in: $0) }
+        )
+        let a = diverged.pair.a
+        let (_, result) = try integrate(a)
+        let (paths, reason) = try manual(result)
+        #expect(reason == .fileFolder)
+        #expect(paths.contains("x"))
+        #expect(try Fixture.read("x/y.md", in: a) == "Lorem y.\n")
+        try expectNothingWritten(diverged)
+    }
+
+    @Test func renameByCaseFromTheRemoteNeedsAManualUpdate() throws {
+        let pair = try Fixture.remotePair()
+        try Fixture.write("Ipsum notes, mine.\n", "beta.md", in: pair.a)
+        let mineCommit = try Fixture.commitAll(in: pair.a)
+        var files = Fixture.initialFiles
+        files["alpha.md"] = nil
+        files["Alpha.md"] = .file("Lorem notes.\n")
+        try Fixture.commitTree(files, in: pair.remote)
+        try Fixture.fetch(in: pair.a)
+        let diverged = Diverged(pair: pair, mine: mineCommit, theirs: try Fixture.headCommit(in: pair.remote))
+
+        let (_, result) = try integrate(pair.a)
+        #expect(result == .needsManualUpdate(["Alpha.md", "alpha.md"], .caseCollision))
+        let entries = try FileManager.default.contentsOfDirectory(atPath: pair.a.path).sorted()
+        #expect(entries == [".git", "alpha.md", "beta.md"])
+        try expectNothingWritten(diverged)
+    }
+
+    @Test func submoduleConflictNeedsAManualUpdate() throws {
+        let pair = try Fixture.remotePair()
+        var mineFiles = Fixture.initialFiles
+        mineFiles["sub"] = .gitlink(String(repeating: "1", count: 40))
+        let mineCommit = try Fixture.commitTree(mineFiles, in: pair.a)
+        try resetIndexToHead(in: pair.a)
+        var theirFiles = Fixture.initialFiles
+        theirFiles["sub"] = .gitlink(String(repeating: "2", count: 40))
+        try Fixture.commitTree(theirFiles, in: pair.remote)
+        try Fixture.fetch(in: pair.a)
+        let diverged = Diverged(pair: pair, mine: mineCommit, theirs: try Fixture.headCommit(in: pair.remote))
+
+        let (_, result) = try integrate(pair.a)
+        #expect(result == .needsManualUpdate(["sub"], .submodule))
+        try expectNothingWritten(diverged)
+    }
+
+    @Test func textTheMergeCannotReadKeepsMine() throws {
+        let diverged = try conflictOnLineTwo()
+        let a = diverged.pair.a
+        let repository = try #require(try GitRepository.open(a))
+        repository.mergedTextForTesting = { result in
+            git_merge_file_result_free(&result)
+            result = git_merge_file_result()
+        }
+        let result = try repository.integrate(try #require(try repository.remoteInfo()), identity: Fixture.author)
+        let (paths, _) = try conflicts(result)
+        #expect(paths == ["alpha.md"])
+        #expect(try Fixture.read("alpha.md", in: a) == mine)
+        #expect(try repository.status().conflicts == ["alpha.md"])
+    }
+
+    @Test func markersLeftWithoutTheSeparatorAreRefused() throws {
+        let diverged = try conflictOnLineTwo()
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        _ = try conflicts(result)
+        try Fixture.write("Line one.\n<<<<<<< mine\nMine two.\nTheirs two.\n>>>>>>> origin\nLine three.\n", "alpha.md", in: a)
+        let error = #expect(throws: GitError.self) { try repository.markResolved(path: "alpha.md") }
+        #expect(error?.kind == .mergeConflict)
+        #expect(try repository.status().conflicts == ["alpha.md"])
+    }
+
+    private func resetIndexToHead(in root: URL) throws {
+        try Fixture.withRepository(root) { repo in
+            var head: OpaquePointer?
+            try GitError.call { git_revparse_single(&head, repo, "HEAD^{tree}") }
+            defer { git_object_free(head) }
+            var index: OpaquePointer?
+            try GitError.call { git_repository_index(&index, repo) }
+            defer { git_index_free(index) }
+            try GitError.call { git_index_read_tree(index, head) }
+            try GitError.call { git_index_write(index) }
+        }
+    }
+
     @Test func mergeInProgressRefusesAnotherIntegrate() throws {
         let diverged = try conflictOnLineTwo()
         let (repository, result) = try integrate(diverged.pair.a)
@@ -593,5 +717,61 @@ import Testing
         let completed = try repository.integrate(try #require(try repository.remoteInfo()), identity: Fixture.author)
         #expect(completed == .recoveredInterruptedUpdate(.completed))
         #expect(try Fixture.read("beta.md", in: a) == "Ipsum notes, theirs.\n")
+    }
+
+    @Test func interruptedCleanMergeBeforeTheBranchMovedIsUndone() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write("Line one, mine.\nLine two.\nLine three.\n", "alpha.md", in: $0) },
+            theirs: { try Fixture.write("Ipsum notes, theirs.\n", "beta.md", in: $0) }
+        )
+        let a = diverged.pair.a
+        let (_, result) = try integrate(a)
+        #expect(result == .merged(changed: ["beta.md"]))
+        let merge = try Fixture.headCommit(in: a)
+        // A crash after the folder was written and before the branch moved.
+        try Fixture.setReference("refs/heads/main", to: diverged.mine, in: a)
+        try Fixture.write("\(diverged.mine)\n\(merge)\n", ".git/ancla-integrating", in: a)
+
+        let repository = try #require(try GitRepository.open(a))
+        let recovered = try repository.integrate(try #require(try repository.remoteInfo()), identity: Fixture.author)
+        #expect(recovered == .recoveredInterruptedUpdate(.rolledBack(unrestored: [])))
+        #expect(try Fixture.read("beta.md", in: a) == "Ipsum notes.\n")
+        #expect(try Fixture.headCommit(in: a) == diverged.mine)
+        let status = try repository.status()
+        #expect(status.changes == [])
+        #expect(status.behind == 1)
+        #expect(!repository.hasInterruptedUpdate)
+    }
+
+    @Test func interruptedUndoIsCompletedByTheNextIntegrate() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write(mine, "alpha.md", in: $0) },
+            theirs: { root in
+                try Fixture.write(theirs, "alpha.md", in: root)
+                try Fixture.write("Ipsum notes, theirs.\n", "beta.md", in: root)
+            }
+        )
+        let a = diverged.pair.a
+        let (_, result) = try integrate(a)
+        let (_, snapshot) = try conflicts(result)
+        // A crash in the middle of `undoMerge`: its record is written and one file is already back.
+        try Fixture.write("\(diverged.mine)\n\(snapshot.tree)\nmerge\n", ".git/ancla-integrating", in: a)
+        try Fixture.write("Ipsum notes.\n", "beta.md", in: a)
+
+        let repository = try #require(try GitRepository.open(a))
+        #expect(repository.hasInterruptedUpdate)
+        let blocked = #expect(throws: GitError.self) {
+            try repository.commitChanges(message: CommitMessage.merge, identity: Fixture.author, date: Fixture.date)
+        }
+        #expect(blocked?.kind == .locked)
+        let recovered = try repository.integrate(try #require(try repository.remoteInfo()), identity: Fixture.author)
+        #expect(recovered == .recoveredInterruptedUpdate(.rolledBack(unrestored: [])))
+        #expect(try Fixture.read("alpha.md", in: a) == mine)
+        #expect(try Fixture.read("beta.md", in: a) == "Ipsum notes.\n")
+        #expect(repository.state == .clean)
+        #expect(!exists(".git/MERGE_HEAD", in: a))
+        let status = try repository.status()
+        #expect(status.changes == [])
+        #expect(status.conflicts == [])
     }
 }

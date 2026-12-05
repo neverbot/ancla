@@ -10,6 +10,10 @@ public enum IntegrateResult: Equatable, Sendable {
         case symbolicLink
         /// Two paths differ only in letter case or Unicode composition, which this file system takes as one name.
         case caseCollision
+        /// One side has a file where the other has a folder of the same name.
+        case fileFolder
+        /// A submodule entry is in conflict.
+        case submodule
     }
 
     case upToDate
@@ -544,12 +548,9 @@ extension GitRepository {
         }
     }
 
-    /// The paths of `tree`, plus `others`, that share a name with another once letter case and Unicode
-    /// composition are ignored, comparing every folder on the way as well. Sorted.
-    ///
-    /// `lowercased()` approximates the case folding of the file system (APFS folds a few characters differently);
-    /// the check after writing covers what it misses.
-    private func nameCollisions(in tree: OpaquePointer?, alsoChecking others: [String]) throws -> [String] {
+    /// Every path of `tree`, folders included, in walk order (a nil tree has none).
+    func treePaths(_ tree: OpaquePointer?) throws -> [String] {
+        guard let tree else { return [] }
         final class Paths { var all: [String] = [] }
         let collected = Paths()
         try GitError.call {
@@ -560,15 +561,31 @@ extension GitRepository {
                 return 0
             }, Unmanaged.passUnretained(collected).toOpaque())
         }
+        return collected.all
+    }
+
+    /// `path` with letter case and Unicode composition folded, the way this file system compares names.
+    /// `lowercased()` approximates APFS's case folding.
+    static func folded(_ path: String) -> String {
+        path.precomposedStringWithCanonicalMapping.lowercased()
+    }
+
+    /// The paths of `tree`, plus `others`, that share a name with another once letter case and Unicode
+    /// composition are ignored, comparing every folder on the way as well. Sorted.
+    ///
+    /// `lowercased()` approximates the case folding of the file system (APFS folds a few characters differently);
+    /// the check after writing covers what it misses.
+    private func nameCollisions(in tree: OpaquePointer?, alsoChecking others: [String]) throws -> [String] {
+        let all = try treePaths(tree)
         // Compared as bytes: Swift strings that differ only in composition compare equal.
         var seen: [String: [UInt8]] = [:]
         var colliding: [[UInt8]: String] = [:]
-        for path in collected.all + others {
+        for path in all + others {
             var exact = ""
             var folded = ""
             for component in path.split(separator: "/").map(String.init) {
                 exact += (exact.isEmpty ? "" : "/") + component
-                folded += (folded.isEmpty ? "" : "/") + component.precomposedStringWithCanonicalMapping.lowercased()
+                folded += (folded.isEmpty ? "" : "/") + Self.folded(component)
                 let bytes = Array(exact.utf8)
                 if let first = seen[folded] {
                     if first != bytes {

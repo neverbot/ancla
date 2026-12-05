@@ -17,6 +17,8 @@ public final class GitRepository {
     public let root: URL
     /// Set by tests to change the folder while an update is between writing it and checking it.
     var afterCheckoutForTesting: (() -> Void)?
+    /// Set by tests to change the text a merge produced for a conflicted file before it is used.
+    var mergedTextForTesting: ((inout git_merge_file_result) -> Void)?
 
     /// Settings forced on every repository, above anything its own configuration says. Held in memory only.
     static let overrides = """

@@ -18,23 +18,31 @@ extension GitRepository {
         var ours: Side?
         var theirs: Side?
 
-        var involvesLink: Bool {
-            [ancestor, ours, theirs].contains { $0?.mode == GIT_FILEMODE_LINK.rawValue }
+        var involvesLink: Bool { involves(GIT_FILEMODE_LINK) }
+
+        var involvesSubmodule: Bool { involves(GIT_FILEMODE_COMMIT) }
+
+        private func involves(_ mode: git_filemode_t) -> Bool {
+            [ancestor, ours, theirs].contains { $0?.mode == mode.rawValue }
         }
     }
 
     /// Merges the commit `incoming` into HEAD's branch, whose history diverged from it.
     ///
-    /// The merge is computed in memory first (rename detection off, so every conflict concerns one path). What the
-    /// folder must hold is then written with the same checks as a fast-forward:
+    /// The merge is computed in memory first, with rename detection off: a file renamed on one side and edited on
+    /// the other ends up as both files. Nothing is written, and the result is `.needsManualUpdate`, when:
+    /// - a path is renamed by letter case or Unicode composition only (`.caseCollision`), which the merge, on a
+    ///   folder that takes both spellings as one name, would drop;
+    /// - a conflicted path is a symbolic link on any side (`.symbolicLink`) or a submodule (`.submodule`);
+    /// - a conflicted path is a file on one side and a folder on the other (`.fileFolder`).
+    /// What the folder must hold is then written with the same checks as a fast-forward:
     /// - with no conflict, the merge commit (parents HEAD and `incoming`) is made before the folder is written and
     ///   HEAD's branch moves to it after the check, returning `.merged`;
     /// - with conflicts, each conflicted text file is written with conflict markers, a binary file keeps the local
     ///   version, and a file deleted on one side and changed on the other holds the changed version. The index then
     ///   records the conflicts and MERGE_HEAD the incoming commit, HEAD does not move, and the result is
     ///   `.conflicts` with a snapshot for `undoMerge`.
-    /// Refuses with `.blockedByLocalChanges` while the folder has changes, and with `.needsManualUpdate` when a
-    /// conflicted path is a symbolic link on any side.
+    /// Refuses with `.blockedByLocalChanges` while the folder has changes.
     func merge(branch: String, remote: RemoteInfo, incoming: git_oid, identity: GitIdentity?, date: Date) throws -> IntegrateResult {
         let pending = try status()
         let local = pending.changes.flatMap { change -> [String] in
@@ -64,9 +72,25 @@ extension GitRepository {
         try GitError.call { git_merge_commits(&merged, pointer, ours, theirs, &options) }
         defer { git_index_free(merged) }
 
+        var oldTree: OpaquePointer?
+        try GitError.call { git_commit_tree(&oldTree, ours) }
+        defer { git_tree_free(oldTree) }
+        var theirTree: OpaquePointer?
+        try GitError.call { git_commit_tree(&theirTree, theirs) }
+        defer { git_tree_free(theirTree) }
+        let respelled = try respelledPaths(from: oldTree, to: theirTree)
+        if !respelled.isEmpty { return .needsManualUpdate(respelled, .caseCollision) }
+
         let conflicts = try conflictEntries(in: merged)
+        func sorted(_ paths: [String]) -> [String] {
+            Array(Set(paths)).sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        }
+        let submodules = conflicts.filter(\.involvesSubmodule).map(\.path)
+        if !submodules.isEmpty { return .needsManualUpdate(sorted(submodules), .submodule) }
         let linked = conflicts.filter(\.involvesLink).map(\.path)
-        if !linked.isEmpty { return .needsManualUpdate(Array(Set(linked)).sorted(), .symbolicLink) }
+        if !linked.isEmpty { return .needsManualUpdate(sorted(linked), .symbolicLink) }
+        let clashing = fileFolderClashes(conflicts, in: merged)
+        if !clashing.isEmpty { return .needsManualUpdate(sorted(clashing), .fileFolder) }
         for conflict in conflicts {
             try settleForFolder(conflict, in: merged, theirLabel: remote.name)
         }
@@ -75,9 +99,6 @@ extension GitRepository {
         var newTree: OpaquePointer?
         try GitError.call { git_tree_lookup(&newTree, pointer, &treeID) }
         defer { git_tree_free(newTree) }
-        var oldTree: OpaquePointer?
-        try GitError.call { git_commit_tree(&oldTree, ours) }
-        defer { git_tree_free(oldTree) }
 
         if conflicts.isEmpty {
             guard let identity else {
@@ -140,6 +161,45 @@ extension GitRepository {
         try SafeWriter.remove(Self.integratingMarker, under: root)
         let paths = conflicts.map(\.path).sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
         return .conflicts(paths, snapshot)
+    }
+
+    /// The paths of `conflicts` that are a file where another entry of `index` (in conflict or not) is inside a
+    /// folder of that name, or the other way round, together with those other paths.
+    private func fileFolderClashes(_ conflicts: [ConflictEntry], in index: OpaquePointer?) -> [String] {
+        let all = Set((0..<git_index_entrycount(index)).compactMap { position in
+            git_index_get_byindex(index, position)?.pointee.path.map { Array(String(cString: $0).utf8) }
+        })
+        let slash = UInt8(ascii: "/")
+        var clashing: Set<[UInt8]> = []
+        for conflict in conflicts {
+            let path = Array(conflict.path.utf8)
+            for other in all where other != path {
+                let inside = other.count > path.count && other.starts(with: path) && other[path.count] == slash
+                let around = path.count > other.count && path.starts(with: other) && path[other.count] == slash
+                if inside || around {
+                    clashing.insert(path)
+                    clashing.insert(other)
+                }
+            }
+        }
+        return clashing.map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// Pairs of paths, one in `oldTree` and one in `newTree`, that differ as bytes but are one name once letter case
+    /// and Unicode composition are ignored: a rename this file system cannot tell from no change. Folders count.
+    private func respelledPaths(from oldTree: OpaquePointer?, to newTree: OpaquePointer?) throws -> [String] {
+        var old: [String: Set<[UInt8]>] = [:]
+        for path in try treePaths(oldTree) {
+            old[Self.folded(path), default: []].insert(Array(path.utf8))
+        }
+        var found: Set<[UInt8]> = []
+        for path in try treePaths(newTree) {
+            let bytes = Array(path.utf8)
+            guard let spellings = old[Self.folded(path)], !spellings.contains(bytes) else { continue }
+            found.insert(bytes)
+            found.formUnion(spellings)
+        }
+        return found.sorted { $0.lexicographicallyPrecedes($1) }.map { String(decoding: $0, as: UTF8.self) }
     }
 
     /// The conflicts recorded in `index`, one per path.
@@ -240,6 +300,10 @@ extension GitRepository {
                 }
             }
         }
+        mergedTextForTesting?(&result)
+        // No text comes back when the merge takes a file as binary (one too large to compare, say): the folder
+        // keeps mine, as for any binary file.
+        guard result.ptr != nil else { return ours }
         var id = git_oid()
         try GitError.call { git_blob_create_from_buffer(&id, pointer, result.ptr, result.len) }
         return ConflictEntry.Side(id: id, mode: result.mode == 0 ? ours.mode : result.mode)

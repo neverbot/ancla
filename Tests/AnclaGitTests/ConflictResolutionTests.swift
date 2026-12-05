@@ -23,16 +23,25 @@ import Testing
     }
 
     @Test(arguments: [
-        "<<<<<<<mine\nA\n=======\nB\n>>>>>>> origin\n",
         "<<<<<<< mine\nA\n=======\nB\n",
         "<<<<<<< mine\nA\nB\n>>>>>>> origin\n",
+        "A\nB\n>>>>>>> origin\n",
+        "<<<<<<< mine\nA and B\n",
         "=======\n<<<<<<< mine\nA\n>>>>>>> origin\n",
-        "<<<<<<< mine\nA\n>>>>>>> origin\n=======\n",
-        "Lorem <<<<<<< mine\nA\n=======\nB\n>>>>>>> origin\n",
+    ])
+    func anyLeftOverMarkerIsAConflict(text: String) {
+        let found = marked(text)
+        #expect(found)
+    }
+
+    @Test(arguments: [
+        "<<<<<<<mine\nA\n=======\nB\n>>>>>>>origin\n",
+        "Lorem <<<<<<< mine\nA\n=======\nB\nIpsum >>>>>>> origin\n",
+        "Heading\n=======\n",
         "Plain lorem notes.\n",
         "",
     ])
-    func incompleteBlocksAreNotConflicts(text: String) {
+    func textWithoutMarkerLinesIsNotAConflict(text: String) {
         let found = marked(text)
         #expect(!found)
     }

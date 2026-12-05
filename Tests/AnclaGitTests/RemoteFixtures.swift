@@ -29,17 +29,20 @@ extension Fixture {
     enum Entry {
         case file(String)
         case link(String)
+        /// A submodule entry pointing at the commit with this hexadecimal id.
+        case gitlink(String)
 
         var mode: String {
             switch self {
             case .file: "100644"
             case .link: "120000"
+            case .gitlink: "160000"
             }
         }
 
         var data: Data {
             switch self {
-            case .file(let text), .link(let text): Data(text.utf8)
+            case .file(let text), .link(let text), .gitlink(let text): Data(text.utf8)
             }
         }
     }
@@ -138,9 +141,13 @@ extension Fixture {
                 folders[Array(path[..<slash]), default: []].append((Array(path[(slash + 1)...]), entry))
             } else {
                 var id = git_oid()
-                let data = entry.data
-                try data.withUnsafeBytes { bytes in
-                    try GitError.call { git_blob_create_from_buffer(&id, repo, bytes.baseAddress, data.count) }
+                if case .gitlink(let hex) = entry {
+                    try GitError.call { git_oid_fromstr(&id, hex) }
+                } else {
+                    let data = entry.data
+                    try data.withUnsafeBytes { bytes in
+                        try GitError.call { git_blob_create_from_buffer(&id, repo, bytes.baseAddress, data.count) }
+                    }
                 }
                 rows.append((path, entry.mode, path, id))
             }

@@ -10,24 +10,15 @@ public enum ConflictSide: Equatable, Sendable {
 }
 
 extension GitRepository {
-    /// Whether `data` holds a conflict block: a line starting with `<<<<<<< `, a later line `=======`, and a later
-    /// line starting with `>>>>>>> `. Matched as plain text, so a note that quotes a whole block (inside a code
-    /// fence, say) reads as conflicted too; keeping one side resolves it.
+    /// Whether `data` still holds a conflict marker: a line starting with `<<<<<<< ` or `>>>>>>> ` (a `=======`
+    /// line only counts between them, so it never matters alone). Matched as plain text, so a note that quotes a
+    /// marker line (inside a code fence, say) reads as conflicted too; keeping one side resolves it.
     public static func conflictMarkers(in data: Data) -> Bool {
         let start = Array("<<<<<<< ".utf8)
-        let middle = Array("=======".utf8)
         let end = Array(">>>>>>> ".utf8)
-        var stage = 0
-        for var line in data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false) {
-            if line.last == UInt8(ascii: "\r") { line = line.dropLast() }
-            switch stage {
-            case 0 where line.starts(with: start): stage = 1
-            case 1 where line.elementsEqual(middle): stage = 2
-            case 2 where line.starts(with: end): return true
-            default: break
-            }
+        return data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).contains { line in
+            line.starts(with: start) || line.starts(with: end)
         }
-        return false
     }
 
     /// Resolves the conflict on `path` with one side's version: writes its bytes to the file (or removes the file
