@@ -64,17 +64,18 @@ public struct SyncSummary: Equatable, Sendable {
         self.actions = actions
     }
 
-    /// `status` is nil for a folder that is not a repository. `gitHubSignIn` says whether the app can sign in to
+    /// `status` is nil for a folder that is not a repository. `notePath` is the path of the note on the page, whose
+    /// unwritten edits count as a change when its file does not differ yet. `gitHubSignIn` says whether the app can sign in to
     /// GitHub; without it a token is the only credential offered and access cannot be granted from the app.
     ///
     /// The headline is the first that applies: not a repository, a conflict, syncing, a problem that needs the
     /// user (an operation started elsewhere counts), the note's or the folder's uncommitted changes, commits to
     /// send, commits to bring in, all saved. Lines are the problem's paths when it has some, the conflicted paths
     /// during a merge, otherwise the uncommitted changes. Save is offered while anything is not committed, Sync Now
-    /// while there is a remote, then the problem's own action.
+    /// while there is a remote and no conflict is left unresolved, then the problem's own action.
     public static func make(
-        noteEdited: Bool, status: GitStatus?, remote: RemoteInfo?, activity: SyncActivity, problem: SyncProblem?,
-        gitHubSignIn: Bool
+        noteEdited: Bool, notePath: String?, status: GitStatus?, remote: RemoteInfo?, activity: SyncActivity,
+        problem: SyncProblem?, gitHubSignIn: Bool
     ) -> SyncSummary {
         guard let status else {
             return SyncSummary(headline: .notRepository, actions: noteEdited ? [.save] : [])
@@ -87,7 +88,9 @@ public struct SyncSummary: Equatable, Sendable {
 
         var actions: [SyncAction] = []
         if noteEdited || status.hasUncommittedChanges { actions.append(.save) }
-        if remote != nil { actions.append(.syncNow) }
+        // A merge with conflicts left cannot be concluded, so syncing would do nothing.
+        let unresolved = merging && !status.conflicts.isEmpty
+        if remote != nil, !unresolved { actions.append(.syncNow) }
         if merging { actions.append(.undoMerge) }
         if let shown { actions += shown.fixes(remote: remote, gitHubSignIn: gitHubSignIn) }
 
@@ -104,10 +107,15 @@ public struct SyncSummary: Equatable, Sendable {
             lines = shown.paths.map { .path($0) }
             if lines.isEmpty { lines = status.changes.map { .change($0) } }
         } else {
-            lines = status.changes.map { .change($0) }
+            var changes = status.changes
+            if noteEdited, !changes.isEmpty, let notePath, !changes.contains(where: { $0.path == notePath }) {
+                changes.append(GitChange(path: notePath, kind: .modified))
+                changes.sort { $0.path < $1.path }
+            }
+            lines = changes.map { .change($0) }
             let hasRemote = remote != nil
-            if !status.changes.isEmpty || !status.conflicts.isEmpty {
-                headline = .unsaved(status.changes.count + status.conflicts.count)
+            if !changes.isEmpty || !status.conflicts.isEmpty {
+                headline = .unsaved(changes.count + status.conflicts.count)
             } else if noteEdited {
                 headline = .noteUnsaved
             } else if hasRemote, status.ahead > 0 {
@@ -151,7 +159,7 @@ extension SyncProblem {
             // Only the fetch address is rewritten: a separate push address that is not HTTPS would stay, and the
             // offer would come back after the next sync.
             guard let https = url.httpsAlternative, let remote,
-                  remote.pushURL == remote.url || remote.pushURL.isReachable
+                  !remote.hasSeparatePushURL || remote.pushURL.isReachable
             else { return [] }
             return [.useHTTPSAddress(https)]
         default:

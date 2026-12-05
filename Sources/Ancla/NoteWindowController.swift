@@ -474,8 +474,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             noteEdited: session.isEdited, status: status, hasRemote: remote != nil, activity: activity,
             problem: problem)
         var summary = SyncSummary.make(
-            noteEdited: session.isEdited, status: status, remote: remote, activity: activity, problem: problem,
-            gitHubSignIn: Self.gitHubSignIn)
+            noteEdited: session.isEdited, notePath: session.path, status: status, remote: remote,
+            activity: activity, problem: problem, gitHubSignIn: Self.gitHubSignIn)
         summary.actions = summary.actions.filter(Self.isAvailable)
         let model = syncPopover.model
         if model.summary != summary { model.summary = summary }

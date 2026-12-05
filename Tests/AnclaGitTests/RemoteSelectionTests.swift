@@ -113,6 +113,27 @@ import Testing
         let info = try #require(try repository.remoteInfo())
         #expect(info.url == .https(URL(string: "https://git.example.invalid/notes.git")!))
         #expect(info.pushURL == .ssh(host: "git.example.invalid", path: "notes.git"))
+        #expect(info.hasSeparatePushURL)
+    }
+
+    @Test func pushURLEqualToTheURLIsStillSeparate() throws {
+        let scratch = try Scratch()
+        try Fixture.initRepository(at: scratch.url)
+        try addRemote("origin", "git@github.com:lorem/notes.git", in: scratch.url)
+        try setConfig(["remote.origin.pushurl": "git@github.com:lorem/notes.git"], in: scratch.url)
+        let repository = try #require(try GitRepository.open(scratch.url))
+        let info = try #require(try repository.remoteInfo())
+        #expect(info.pushURL == info.url)
+        #expect(info.hasSeparatePushURL)
+    }
+
+    @Test func noPushURLIsNotSeparate() throws {
+        let scratch = try Scratch()
+        try Fixture.initRepository(at: scratch.url)
+        try addRemote("origin", "git@github.com:lorem/notes.git", in: scratch.url)
+        let repository = try #require(try GitRepository.open(scratch.url))
+        let info = try #require(try repository.remoteInfo())
+        #expect(!info.hasSeparatePushURL)
     }
 
     @Test func credentialsInTheConfiguredURLAreNotReturned() throws {

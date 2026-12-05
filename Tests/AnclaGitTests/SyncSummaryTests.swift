@@ -16,16 +16,16 @@ import Testing
     func remote(_ url: String = "https://example.invalid/lorem/notes.git", push: String? = nil) -> RemoteInfo {
         RemoteInfo(
             name: "origin", url: RemoteURL(url), pushURL: RemoteURL(push ?? url), remoteBranch: "main",
-            hasUpstream: true)
+            hasUpstream: true, hasSeparatePushURL: push != nil)
     }
 
     func make(
-        noteEdited: Bool = false, status: GitStatus?, remote: RemoteInfo? = nil, activity: SyncActivity = .idle,
-        problem: SyncProblem? = nil, gitHubSignIn: Bool = true
+        noteEdited: Bool = false, notePath: String? = "alpha.md", status: GitStatus?, remote: RemoteInfo? = nil,
+        activity: SyncActivity = .idle, problem: SyncProblem? = nil, gitHubSignIn: Bool = true
     ) -> SyncSummary {
         SyncSummary.make(
-            noteEdited: noteEdited, status: status, remote: remote, activity: activity, problem: problem,
-            gitHubSignIn: gitHubSignIn)
+            noteEdited: noteEdited, notePath: notePath, status: status, remote: remote, activity: activity,
+            problem: problem, gitHubSignIn: gitHubSignIn)
     }
 
     let alpha = GitChange(path: "alpha.md", kind: .modified)
@@ -89,7 +89,25 @@ import Testing
         let summary = make(status: merging, remote: remote(), problem: .offline)
         #expect(summary.headline == .conflict)
         #expect(summary.lines == [.path("beta.md"), .path("gamma.md")])
-        #expect(summary.actions == [.save, .syncNow, .undoMerge])
+        // Syncing does nothing until every conflict is resolved.
+        #expect(summary.actions == [.save, .undoMerge])
+    }
+
+    @Test func resolvedMergeCanSync() {
+        let resolved = make(status: status(changes: [alpha], state: .merging), remote: remote())
+        #expect(resolved.headline == .conflict)
+        #expect(resolved.actions == [.save, .syncNow, .undoMerge])
+    }
+
+    @Test func unwrittenEditsCountWithTheFolder() {
+        let beta = GitChange(path: "beta.md", kind: .added)
+        let summary = make(noteEdited: true, status: status(changes: [beta]), remote: remote())
+        #expect(summary.headline == .unsaved(2))
+        #expect(summary.lines == [.change(alpha), .change(beta)])
+        // The note's file already differs: its edits are the same change.
+        let same = make(noteEdited: true, status: status(changes: [alpha, beta]), remote: remote())
+        #expect(same.headline == .unsaved(2))
+        #expect(same.lines == [.change(alpha), .change(beta)])
     }
 
     @Test func operationStartedElsewhereIsAProblem() {
@@ -162,6 +180,12 @@ import Testing
     @Test func sshElsewhereOffersNothing() {
         let ssh = remote("git@git.example.invalid:lorem/notes.git")
         let summary = make(status: status(), remote: ssh, problem: .unsupportedRemote(ssh.url))
+        #expect(summary.actions == [.syncNow])
+    }
+
+    @Test func explicitPushAddressEqualToTheFetchAddressIsNotFixed() {
+        let same = remote("git@github.com:lorem/notes.git", push: "git@github.com:lorem/notes.git")
+        let summary = make(status: status(), remote: same, problem: .unsupportedRemote(same.url))
         #expect(summary.actions == [.syncNow])
     }
 

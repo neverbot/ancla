@@ -22,6 +22,10 @@ final class SyncPopover: NSObject, NSPopoverDelegate {
 
     let model = SyncPopoverModel()
     private var popover: NSPopover?
+    /// When the popover last closed. A click on the indicator closes a transient popover before the indicator
+    /// hears of it; a click that soon after is the one that closed it, and does not open it again.
+    private var closedAt: Date?
+    private static let closingClick: TimeInterval = 0.3
 
     var isShown: Bool { popover?.isShown == true }
 
@@ -34,6 +38,7 @@ final class SyncPopover: NSObject, NSPopoverDelegate {
             popover.performClose(nil)
             return
         }
+        if let closedAt, Date().timeIntervalSince(closedAt) < Self.closingClick { return }
         let popover = NSPopover()
         popover.behavior = .transient
         popover.animates = !SnapshotMode.isActive
@@ -48,6 +53,10 @@ final class SyncPopover: NSObject, NSPopoverDelegate {
 
     func close() {
         popover?.performClose(nil)
+    }
+
+    func popoverWillClose(_ notification: Notification) {
+        closedAt = Date()
     }
 
     func popoverDidClose(_ notification: Notification) {
@@ -78,9 +87,12 @@ private struct SyncPopoverView: View {
                 .font(.system(size: 11))
             }
             if let lastSynced = model.lastSynced {
-                Text(verbatim: SyncText.lastSynced(lastSynced))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                // Kept current while the popover stays open.
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    Text(verbatim: SyncText.lastSynced(lastSynced, now: context.date))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
             }
             if !summary.actions.isEmpty {
                 // One row, trailing; one button per line when the row does not fit, as in longer languages.
@@ -178,7 +190,7 @@ enum SyncText {
         case .repositoryBusy(let operation):
             String(format: String(localized: "An operation started outside ancla (%@) is not finished. Finish it there to sync."), operation)
         case .blockedByLocalChanges:
-            String(localized: "The remote's changes wait until your edits are saved.")
+            String(localized: "Save to bring in the remote's changes.")
         case .needsManualUpdate(_, let reason):
             manualSentence(reason)
         case .incomplete:

@@ -165,13 +165,19 @@ public struct RemoteInfo: Equatable, Sendable {
     /// The branch on the remote: the upstream's, otherwise the local branch's name.
     public let remoteBranch: String
     public let hasUpstream: Bool
+    /// `remote.<name>.pushurl` is set, even to the same address as `url`: changing `url` leaves it as it is.
+    public let hasSeparatePushURL: Bool
 
-    public init(name: String, url: RemoteURL, pushURL: RemoteURL, remoteBranch: String, hasUpstream: Bool) {
+    public init(
+        name: String, url: RemoteURL, pushURL: RemoteURL, remoteBranch: String, hasUpstream: Bool,
+        hasSeparatePushURL: Bool = false
+    ) {
         self.name = name
         self.url = url
         self.pushURL = pushURL
         self.remoteBranch = remoteBranch
         self.hasUpstream = hasUpstream
+        self.hasSeparatePushURL = hasSeparatePushURL
     }
 }
 
@@ -202,7 +208,10 @@ extension GitRepository {
         guard let address = git_remote_url(remote).map({ String(cString: $0) }) else { return nil }
         let url = RemoteURL(address)
         let pushURL = git_remote_pushurl(remote).map { RemoteURL(String(cString: $0)) } ?? url
-        return RemoteInfo(name: chosen, url: url, pushURL: pushURL, remoteBranch: remoteBranch, hasUpstream: hasUpstream)
+        let hasSeparatePushURL = !((try? configString("remote.\(chosen).pushurl")) ?? nil ?? "").isEmpty
+        return RemoteInfo(
+            name: chosen, url: url, pushURL: pushURL, remoteBranch: remoteBranch, hasUpstream: hasUpstream,
+            hasSeparatePushURL: hasSeparatePushURL)
     }
 
     /// Rewrites the remote's URL in `.git/config`; used only after the user asks for it. Takes only an HTTPS address

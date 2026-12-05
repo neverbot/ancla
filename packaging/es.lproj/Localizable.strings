@@ -148,13 +148,13 @@
 "GitHub does not show this repository to your account. It may have been renamed, or ancla may need access to it." = "GitHub no muestra este repositorio a tu cuenta. Puede que haya cambiado de nombre o que ancla necesite acceso a él.";
 "%@ has no repository at this folder's remote address, or does not show it to your account." = "%@ no tiene un repositorio en la dirección remota de esta carpeta, o no lo muestra a tu cuenta.";
 "The keychain is locked. Unlock it, then sync again." = "El llavero está bloqueado. Desbloquéalo y vuelve a sincronizar.";
-"ancla was not allowed to read the saved sign-in. Sync again and choose Always Allow when macOS asks." = "ancla no ha podido leer la sesión guardada. Vuelve a sincronizar y elige Permitir siempre cuando macOS pregunte.";
+"ancla was not allowed to read the saved sign-in. Sync again and choose Always Allow when macOS asks." = "ancla no ha tenido permiso para leer la sesión guardada. Vuelve a sincronizar y elige Permitir siempre cuando macOS pregunte.";
 "Saving needs a name and an email address to record in the history." = "Para guardar hace falta un nombre y una dirección de correo que anotar en el historial.";
 "The remote could not be reached. Your changes are kept here and sync when it can be." = "No se ha podido llegar al remoto. Tus cambios se quedan aquí y se sincronizan cuando se pueda.";
 "Syncing was stopped." = "La sincronización se ha detenido.";
 "The remote changed again while syncing. Sync again to finish." = "El remoto ha vuelto a cambiar durante la sincronización. Vuelve a sincronizar para terminar.";
 "An operation started outside ancla (%@) is not finished. Finish it there to sync." = "Una operación empezada fuera de ancla (%@) no ha terminado. Termínala allí para sincronizar.";
-"The remote's changes wait until your edits are saved." = "Los cambios del remoto esperan a que guardes tus ediciones.";
+"Save to bring in the remote's changes." = "Guarda para traer los cambios del remoto.";
 "Some files could not be updated from the remote and were left as they were." = "Algunos archivos no se han podido actualizar desde el remoto y se han quedado como estaban.";
 "An update from the remote was interrupted. These files were left as they were; check them." = "Una actualización desde el remoto se interrumpió. Estos archivos se han quedado como estaban; revísalos.";
 "An update from the remote that was interrupted has finished." = "Ha terminado una actualización desde el remoto que se había interrumpido.";

@@ -507,6 +507,40 @@ enum SnapshotMode {
                     print("snapshot: git-popover-\(item.name): \(shown), \(controller.syncPopover.model.summary.headline)")
                 }
             }
+        } + [gitPopoverToggle]
+    }
+
+    /// Clicks the indicator twice through the event queue, as the user would, and reports whether the popover is
+    /// shown after each click: a click while it is open closes it, the next one opens it again.
+    private static var gitPopoverToggle: Step {
+        note("git-popover-toggle", snaps: false) { controller in
+            await showGit(.init(status: gitStatus(), remote: gitRemote))
+            controller.window?.makeKeyAndOrderFront(nil)
+            controller.showSyncPopover()
+            try? await Task.sleep(for: .milliseconds(400))
+            let opened = controller.syncPopover.isShown
+            clickIndicator(controller)
+            try? await Task.sleep(for: .milliseconds(600))
+            let afterFirst = controller.syncPopover.isShown
+            clickIndicator(controller)
+            try? await Task.sleep(for: .milliseconds(600))
+            let afterSecond = controller.syncPopover.isShown
+            controller.syncPopover.close()
+            print("snapshot: git-popover-toggle: opened \(opened), shown after a click \(afterFirst), after another \(afterSecond)")
+        }
+    }
+
+    /// Posts a mouse down and up at the middle of the note window's indicator.
+    private static func clickIndicator(_ controller: NoteWindowController) {
+        guard let window = controller.window else { return }
+        let indicator = controller.editor.indicator
+        let point = indicator.convert(NSPoint(x: indicator.bounds.midX, y: indicator.bounds.midY), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            else { continue }
+            NSApp.postEvent(event, atStart: false)
         }
     }
 
