@@ -7,15 +7,19 @@ public struct KeychainSecretStore: SecretStore, @unchecked Sendable {
     public let service: String
     /// A specific keychain to use in place of the user's default one. Keychain objects are thread safe.
     private let keychain: SecKeychain?
+    /// Runs between a failed update and the add, so tests can create the item in that gap.
+    private let beforeAdd: @Sendable () -> Void
 
     public init(service: String = "com.neverbot.ancla.git") {
         self.service = service
         keychain = nil
+        beforeAdd = {}
     }
 
-    init(service: String, keychain: SecKeychain) {
+    init(service: String, keychain: SecKeychain, beforeAdd: @escaping @Sendable () -> Void = {}) {
         self.service = service
         self.keychain = keychain
+        self.beforeAdd = beforeAdd
     }
 
     public func read(account: String) throws -> Data? {
@@ -29,15 +33,21 @@ public struct KeychainSecretStore: SecretStore, @unchecked Sendable {
         return result as? Data
     }
 
+    /// Updates the item, or adds it when there is none. An item added by someone else between the two is updated.
     public func write(_ data: Data, account: String) throws {
         let changes: [String: Any] = [kSecValueData as String: data, kSecAttrLabel as String: label(account)]
-        let status = SecItemUpdate(query(account: account) as CFDictionary, changes as CFDictionary)
+        let update = { SecItemUpdate(query(account: account) as CFDictionary, changes as CFDictionary) }
+        let status = update()
         if status == errSecSuccess { return }
         guard status == errSecItemNotFound else { throw Self.error(status) }
+        beforeAdd()
         var attributes = newItemAttributes(data, account: account)
         if let keychain { attributes[kSecUseKeychain as String] = keychain }
         let added = SecItemAdd(attributes as CFDictionary, nil)
-        guard added == errSecSuccess else { throw Self.error(added) }
+        if added == errSecSuccess { return }
+        guard added == errSecDuplicateItem else { throw Self.error(added) }
+        let retried = update()
+        guard retried == errSecSuccess else { throw Self.error(retried) }
     }
 
     public func delete(account: String) throws {
@@ -72,10 +82,12 @@ public struct KeychainSecretStore: SecretStore, @unchecked Sendable {
 
     private func label(_ account: String) -> String { "ancla: \(account)" }
 
-    /// A refused permission prompt is `.keychainDenied`, so the app can ask the user to sign in again.
+    /// A refused permission prompt is `.keychainDenied`, so the app can ask the user to sign in again; a keychain
+    /// that cannot ask now is `.keychainLocked`.
     static func error(_ status: OSStatus) -> CredentialError {
         switch status {
         case errSecUserCanceled, errSecAuthFailed: return .keychainDenied
+        case errSecInteractionNotAllowed: return .keychainLocked
         default: return .keychain(status)
         }
     }

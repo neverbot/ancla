@@ -53,10 +53,13 @@ import Testing
     @Test func descriptionsNeverShowSecrets() {
         var dumped = ""
         dump(account, to: &dumped)
+        var dumpedCredential = ""
+        dump(account.credential, to: &dumpedCredential)
+        let credentialChildren = Mirror(reflecting: account.credential).children.map { "\($0.label ?? ""): \($0.value)" }
         let texts = [
-            String(describing: account), String(reflecting: account), "\(account)", dumped,
+            String(describing: account), String(reflecting: account), "\(account)", dumped, dumpedCredential,
             String(describing: account.credential), String(reflecting: account.credential),
-        ]
+        ] + credentialChildren
         for text in texts {
             let showsAccess = text.contains("test-token-1")
             let showsRefresh = text.contains("test-refresh-1")

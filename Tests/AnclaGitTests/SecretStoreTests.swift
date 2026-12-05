@@ -41,6 +41,25 @@ import Testing
         #expect(KeychainSecretStore.error(status) == .keychainDenied)
     }
 
+    @Test func aLockedKeychainIsReportedAsLocked() {
+        #expect(KeychainSecretStore.error(errSecInteractionNotAllowed) == .keychainLocked)
+    }
+
+    @Test func anItemAddedMeanwhileIsUpdated() throws {
+        let scratch = try Scratch()
+        let keychain = try ThrowawayKeychain(in: scratch.url)
+        defer { keychain.delete() }
+        let service = "com.neverbot.ancla.test.\(UUID().uuidString)"
+        let other = KeychainSecretStore(service: service, keychain: keychain.reference)
+        let store = KeychainSecretStore(
+            service: service, keychain: keychain.reference,
+            beforeAdd: { try? other.write(Data("test-token-1".utf8), account: "git.example.invalid") }
+        )
+        try store.write(Data("test-token-2".utf8), account: "git.example.invalid")
+        #expect(try store.read(account: "git.example.invalid") == Data("test-token-2".utf8))
+        try store.delete(account: "git.example.invalid")
+    }
+
     @Test func otherFailuresKeepTheirStatus() {
         #expect(KeychainSecretStore.error(errSecDuplicateItem) == .keychain(errSecDuplicateItem))
     }

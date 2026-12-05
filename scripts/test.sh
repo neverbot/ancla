@@ -60,7 +60,8 @@ if [ "$filtered" -eq 0 ]; then
   fi
   # SwiftPM's warning about the pinned build system goes to stderr and can land in the middle of the summary line;
   # it is removed with its newline before counting.
-  reported="$(perl -0pe "s/warning: '--build-system native' has been deprecated[^\n]*\n//g" "$log" \
+  reported="$(awk -v w="warning: '--build-system native' has been deprecated" \
+      '{ while ((i = index($0, w)) > 0) { rest = ""; getline rest; $0 = substr($0, 1, i - 1) rest } print }' "$log" \
     | grep -cE '^(✔|✘) Test run with [0-9]+ tests? in [0-9]+ suites? (passed|failed)' || true)"
   if [ "$reported" -ne "$expected" ]; then
     echo "scripts/test.sh: expected $expected test summary line(s) under --build-system $chosen_system, got $reported." >&2

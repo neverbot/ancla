@@ -4,6 +4,8 @@ import Foundation
 public enum CredentialError: Error, Equatable, Sendable {
     /// The user refused the system's request to use the stored credential.
     case keychainDenied
+    /// The keychain is locked and cannot ask the user now. Try again later; the stored credential is still there.
+    case keychainLocked
     /// The keychain failed with this status.
     case keychain(Int32)
     /// A stored account is not in the expected format.
