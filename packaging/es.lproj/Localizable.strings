@@ -237,3 +237,8 @@
 "The token could not be kept in the keychain." = "No se ha podido guardar el token en el llavero.";
 "Your Name for Saved Changes" = "Tu nombre para los cambios guardados";
 "Saved changes carry a name and an email address. They are stored with each change in the repository." = "Los cambios guardados llevan un nombre y un correo. Se guardan con cada cambio en el repositorio.";
+"Done" = "Hecho";
+"Saved. It will be tried at the next sync." = "Guardado. Se probará en la próxima sincronización.";
+"The saved sign-in could not be removed." = "No se ha podido eliminar la sesión guardada.";
+"The keychain is locked. Unlock it and try again." = "El llavero está bloqueado. Desbloquéalo y vuelve a intentarlo.";
+"The keychain did not allow it. Try again." = "El llavero no lo ha permitido. Vuelve a intentarlo.";

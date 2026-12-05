@@ -135,7 +135,6 @@ final class Workspace {
             self.filesChanged(FolderWatcher.Batch(changed: paths))
         }
         git.appIdentity = { [weak self] in self?.storedIdentity }
-        git.onIdentityUsed = { [weak self] identity in self?.storeIdentity(identity) }
         git.onIdentityNeeded = { [weak self, weak git] in
             guard let self, let git, self.git === git else { return }
             self.present(.identity, on: self.sheetParent)

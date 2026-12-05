@@ -40,7 +40,8 @@ final class SaveIndicatorView: NSView {
         didSet { update() }
     }
 
-    var onClick: (() -> Void)?
+    /// Told of a click, with its mouse-down event, or of a press through accessibility, without one.
+    var onClick: ((NSEvent?) -> Void)?
 
     private let dot = DotView()
     private let ahead = NSTextField(labelWithString: "")
@@ -108,12 +109,15 @@ final class SaveIndicatorView: NSView {
         return bounds.contains(convert(point, from: superview)) ? self : nil
     }
 
+    /// The first click in an inactive window reaches the indicator too, so one click always opens the popover.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func mouseDown(with event: NSEvent) {
-        onClick?()
+        onClick?(event)
     }
 
     override func accessibilityPerformPress() -> Bool {
-        onClick?()
+        onClick?(nil)
         return onClick != nil
     }
 

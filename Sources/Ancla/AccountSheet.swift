@@ -65,7 +65,28 @@ final class AccountSheet {
         parent.beginSheet(window) { [weak self] _ in
             MainActor.assumeIsolated { self?.ended() }
         }
+        focusFirstField()
         signIn?.start()
+    }
+
+    /// Puts the caret in the sheet's first text field, once the hosted view has laid out its controls. A sheet
+    /// without fields leaves the keyboard to its default button.
+    private func focusFirstField() {
+        guard let window, let view = window.contentView else { return }
+        view.layoutSubtreeIfNeeded()
+        if let field = Self.firstField(in: view) {
+            window.makeFirstResponder(field)
+        }
+    }
+
+    private static func firstField(in view: NSView) -> NSTextField? {
+        // Top to bottom: fields further up the sheet come first.
+        let ordered = view.subviews.sorted { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }
+        for subview in ordered {
+            if let field = subview as? NSTextField, field.isEditable, !field.isHidden { return field }
+            if let found = firstField(in: subview) { return found }
+        }
+        return nil
     }
 
     func close() {

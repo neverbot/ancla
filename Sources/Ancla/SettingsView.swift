@@ -221,16 +221,39 @@ private struct AccountSettings: View {
         git.repositoryIdentity.map { Text(verbatim: $0.email) }
     }
 
-    /// Removes the account and opens GitHub's page where its authorisation is revoked: only GitHub can revoke it.
+    /// Removes the account and, once it is gone, opens GitHub's page where its authorisation is revoked: only
+    /// GitHub can revoke it.
     private func signOut() {
         Task {
-            try? await git.removeAccount()
+            guard await removeAccount() else { return }
             NSWorkspace.shared.open(GitHubApp.authorizationsURL)
         }
     }
 
     private func remove() {
-        Task { try? await git.removeAccount() }
+        Task { await removeAccount() }
+    }
+
+    /// Removes the saved credential; when the keychain refuses, says why and returns false.
+    @discardableResult
+    private func removeAccount() async -> Bool {
+        do {
+            try await git.removeAccount()
+            return true
+        } catch {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = String(localized: "The saved sign-in could not be removed.")
+            alert.informativeText = (error as? CredentialError) == .keychainLocked
+                ? String(localized: "The keychain is locked. Unlock it and try again.")
+                : String(localized: "The keychain did not allow it. Try again.")
+            if let window = NSApp.keyWindow {
+                alert.beginSheetModal(for: window) { _ in }
+            } else {
+                alert.runModal()
+            }
+            return false
+        }
     }
 
     private var name: Binding<String> {

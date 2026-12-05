@@ -8,34 +8,33 @@ import Testing
     private let gitHub = GitIdentity(name: "writer", email: "42+writer@users.noreply.github.com")
 
     @Test func theRepositoryComesFirst() {
-        let resolved = GitIdentity.resolve(repository: repository, app: app, gitHub: gitHub)
-        #expect(resolved?.identity == repository)
-        #expect(resolved?.source == .repository)
+        let decision = IdentityDecision(repository: repository, app: app, suggestion: gitHub)
+        #expect(decision == .use(repository, .repository))
+        #expect(decision.identity == repository)
     }
 
     @Test func thenTheAppsOwn() {
-        let resolved = GitIdentity.resolve(repository: nil, app: app, gitHub: gitHub)
-        #expect(resolved?.identity == app)
-        #expect(resolved?.source == .app)
+        let decision = IdentityDecision(repository: nil, app: app, suggestion: gitHub)
+        #expect(decision == .use(app, .app))
     }
 
-    @Test func thenGitHub() {
-        let resolved = GitIdentity.resolve(repository: nil, app: nil, gitHub: gitHub)
-        #expect(resolved?.identity == gitHub)
-        #expect(resolved?.source == .gitHub)
+    @Test func aSuggestionIsNeverUsedWithoutConfirmation() {
+        let decision = IdentityDecision(repository: nil, app: nil, suggestion: gitHub)
+        #expect(decision == .ask(suggestion: gitHub))
+        #expect(decision.identity == nil)
     }
 
     @Test func invalidOnesAreSkippedAndTrimmed() {
         let blank = GitIdentity(name: " ", email: "app@example.invalid")
-        let padded = GitIdentity(name: " writer ", email: " 42+writer@users.noreply.github.com\n")
-        let resolved = GitIdentity.resolve(repository: nil, app: blank, gitHub: padded)
-        #expect(resolved?.identity == gitHub)
-        #expect(resolved?.source == .gitHub)
+        let padded = GitIdentity(name: " App Writer ", email: " app@example.invalid\n")
+        #expect(IdentityDecision(repository: blank, app: padded, suggestion: nil) == .use(app, .app))
+        let badSuggestion = GitIdentity(name: "writer", email: "")
+        #expect(IdentityDecision(repository: nil, app: blank, suggestion: badSuggestion) == .ask(suggestion: nil))
     }
 
     @Test func noneAtAll() {
-        let resolved = GitIdentity.resolve(repository: nil, app: nil, gitHub: nil)
-        #expect(resolved == nil)
+        let decision = IdentityDecision(repository: nil, app: nil, suggestion: nil)
+        #expect(decision == .ask(suggestion: nil))
     }
 }
 

@@ -522,19 +522,28 @@ enum SnapshotMode {
     private static var gitPopoverToggle: Step {
         note("git-popover-toggle", snaps: false) { controller in
             await showGit(.init(status: gitStatus(), remote: gitRemote))
-            controller.window?.makeKeyAndOrderFront(nil)
+            let popover = controller.syncPopover
+            makeKey(controller)
             controller.showSyncPopover()
-            try? await Task.sleep(for: .milliseconds(400))
-            let opened = controller.syncPopover.isShown
+            await waitUntil { popover.isShown }
+            let opened = popover.isShown
+            makeKey(controller)
             clickIndicator(controller)
-            try? await Task.sleep(for: .milliseconds(600))
-            let afterFirst = controller.syncPopover.isShown
+            await waitUntil { !popover.isShown }
+            let afterFirst = popover.isShown
+            makeKey(controller)
             clickIndicator(controller)
-            try? await Task.sleep(for: .milliseconds(600))
-            let afterSecond = controller.syncPopover.isShown
+            await waitUntil { popover.isShown }
+            let afterSecond = popover.isShown
             controller.syncPopover.close()
             print("snapshot: git-popover-toggle: opened \(opened), shown after a click \(afterFirst), after another \(afterSecond)")
         }
+    }
+
+    /// Brings the app forward and makes the note window key, as before a click by the user.
+    private static func makeKey(_ controller: NoteWindowController) {
+        NSApp.activate()
+        controller.window?.makeKeyAndOrderFront(nil)
     }
 
     /// Posts a mouse down and up at the middle of the note window's indicator.
@@ -602,7 +611,8 @@ enum SnapshotMode {
                     let sheet = workspace?.sheet
                     let phase: String = sheet?.signIn.map { String(describing: $0.phase) } ?? "-"
                     let shown: String = sheet?.window?.isVisible == true ? "shown" : "not shown"
-                    print("snapshot: git-\(item.name): sheet \(shown), sign-in \(phase)")
+                    let focus: String = (sheet?.window?.firstResponder as? NSTextView).flatMap { ($0.delegate as? NSTextField)?.placeholderString } ?? "none"
+                    print("snapshot: git-\(item.name): sheet \(shown), sign-in \(phase), focus \(focus)")
                 }
             }
         } + appearances.flatMap { appearance in

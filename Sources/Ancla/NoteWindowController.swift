@@ -97,7 +97,11 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             self?.open(path, scrollingTo: nil, newWindow: newWindow)
         }
 
-        editor.indicator.onClick = { [weak self] in self?.showSyncPopover() }
+        editor.indicator.onClick = { [weak self] event in
+            guard let self else { return }
+            if let event, self.syncPopover.closed(by: event) { return }
+            self.showSyncPopover()
+        }
         editor.onIndicatorChange = { [weak self] in self?.updateIndicator() }
         syncPopover.model.perform = { [weak self] action in self?.perform(action) }
         followGit()

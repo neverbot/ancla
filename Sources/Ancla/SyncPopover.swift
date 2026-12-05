@@ -22,10 +22,9 @@ final class SyncPopover: NSObject, NSPopoverDelegate {
 
     let model = SyncPopoverModel()
     private var popover: NSPopover?
-    /// When the popover last closed. A click on the indicator closes a transient popover before the indicator
-    /// hears of it; a click that soon after is the one that closed it, and does not open it again.
-    private var closedAt: Date?
-    private static let closingClick: TimeInterval = 0.3
+    /// The time stamp of the event that closed the popover last. A click on the indicator closes a transient
+    /// popover before the indicator hears of it; that same click must not open it again.
+    private var closingEvent: TimeInterval?
 
     var isShown: Bool { popover?.isShown == true }
 
@@ -38,7 +37,6 @@ final class SyncPopover: NSObject, NSPopoverDelegate {
             popover.performClose(nil)
             return
         }
-        if let closedAt, Date().timeIntervalSince(closedAt) < Self.closingClick { return }
         let popover = NSPopover()
         popover.behavior = .transient
         popover.animates = !SnapshotMode.isActive
@@ -55,8 +53,13 @@ final class SyncPopover: NSObject, NSPopoverDelegate {
         popover?.performClose(nil)
     }
 
+    /// Whether `event` is the one that just closed the popover.
+    func closed(by event: NSEvent) -> Bool {
+        closingEvent == event.timestamp
+    }
+
     func popoverWillClose(_ notification: Notification) {
-        closedAt = Date()
+        closingEvent = NSApp.currentEvent?.timestamp
     }
 
     func popoverDidClose(_ notification: Notification) {

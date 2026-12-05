@@ -40,7 +40,8 @@ final class GitController {
     /// The credential saved for the remote's host, as Settings shows it; `.unknown` until `refreshAccount()` reads
     /// it.
     private(set) var account: AccountState = .unknown
-    /// The identity the signed-in GitHub account suggests, once asked.
+    /// The identity the signed-in GitHub account suggests, once asked. It only prefills the identity sheet; commits
+    /// never carry it until the user confirms it there.
     var gitHubIdentity: GitIdentity?
 
     /// The credential saved for a host, without its secret.
@@ -73,8 +74,6 @@ final class GitController {
     @ObservationIgnored var onFilesChanged: (([String]) -> Void)?
     /// The name and email address saved in the app, used when the repository has none of its own.
     @ObservationIgnored var appIdentity: () -> GitIdentity? = { nil }
-    /// Told the identity suggested by GitHub once a commit used it, so the app keeps it.
-    @ObservationIgnored var onIdentityUsed: ((GitIdentity) -> Void)?
     /// Told when a save the user asked for needs a name and an email address that nothing provides.
     @ObservationIgnored var onIdentityNeeded: (() -> Void)?
     /// GitHub was asked for its suggested identity since the account last changed.
@@ -263,38 +262,36 @@ final class GitController {
         stateSequence += 1
         let sequence = stateSequence
         let appIdentity = self.appIdentity()
-        let gitHubIdentity = self.gitHubIdentity
         let earlier = problem
         do {
-            let (report, used, source) = try await worker.withRepository { repository in
+            let (report, used, identity) = try await worker.withRepository { repository in
                 let used = try repository.remoteInfo()
                 // Read afresh: the repository's own identity may have been set outside the app.
-                let resolved = GitIdentity.resolve(
-                    repository: repository.configuredIdentity(), app: appIdentity, gitHub: gitHubIdentity)
+                let identity = IdentityDecision(
+                    repository: repository.configuredIdentity(), app: appIdentity, suggestion: nil).identity
                 let request: SyncRequest
                 switch operation {
                 case .save(let reason):
                     let status = try repository.status()
                     request = SyncRequest(
                         commitMessage: reason == .syncOnly ? nil : CommitMessage.describe(status.changes),
-                        identity: resolved?.identity, push: true)
+                        identity: identity, push: true)
                 case .pull:
                     // The identity signs a merge commit; a folder with uncommitted changes is never merged into.
-                    request = SyncRequest(commitMessage: nil, identity: resolved?.identity, push: false)
+                    request = SyncRequest(commitMessage: nil, identity: identity, push: false)
                 }
-                return (try SyncEngine.run(request, in: repository, context: context), used, resolved?.source)
+                return (try SyncEngine.run(request, in: repository, context: context), used, identity)
             }
             remote = used
             guard !isClosed else { return }
             if sequence == stateSequence { apply(status: report.status, remote: used) }
             problem = report.integrate.flatMap { SyncProblem(integrate: $0) }
             // A pull commits nothing: changes a save could not commit for want of a name still need one.
-            if operation == .pull, problem == nil, earlier == .identityMissing, source == nil,
+            if operation == .pull, problem == nil, earlier == .identityMissing, identity == nil,
                report.status.hasUncommittedChanges
             {
                 problem = .identityMissing
             }
-            if source == .gitHub, report.committed != nil, let gitHubIdentity { onIdentityUsed?(gitHubIdentity) }
             if used != nil, report.integrate != nil || operation == .pull {
                 pullSchedule.pulled(at: Date())
                 if problem == nil, report.integrate != nil { lastSynced = Date() }
@@ -329,20 +326,18 @@ final class GitController {
 
     // MARK: - Identity and account
 
-    /// A save stopped for want of a name and an email address: the signed-in GitHub account is asked for the
-    /// identity it suggests, once, and the save runs again with it; otherwise, for a save the user asked for, the
-    /// user is asked.
+    /// A save stopped for want of a name and an email address. For a save the user asked for, the user is asked,
+    /// with the identity the signed-in GitHub account suggests filled in (GitHub is asked once). Automatic saves
+    /// and pulls wait, showing the problem, until the user gives one.
     private func identityMissing(after reason: SaveReason) async {
+        guard reason == .manual else { return }
         if gitHubIdentity == nil, !askedGitHubIdentity, let host = remoteHost {
             askedGitHubIdentity = true
-            if let suggested = await credentials.suggestedIdentity(for: host) {
-                guard !isClosed else { return }
-                gitHubIdentity = suggested
-                pendingSave = Self.stronger(pendingSave, reason)
-                return
-            }
+            let suggested = await credentials.suggestedIdentity(for: host)
+            guard !isClosed else { return }
+            gitHubIdentity = suggested
         }
-        guard !isClosed, reason == .manual else { return }
+        guard !isClosed else { return }
         onIdentityNeeded?()
     }
 

@@ -39,22 +39,30 @@ extension GitRepository {
 public enum IdentitySource: Equatable, Sendable {
     /// `user.name` and `user.email` of the repository's own configuration.
     case repository
-    /// The name and email address saved in the app.
+    /// The name and email address the user saved in the app.
     case app
-    /// The GitHub account signed in: its name (or login) and its noreply address.
-    case gitHub
 }
 
-extension GitIdentity {
-    /// The identity a commit is signed with: the repository's own, otherwise the app's, otherwise the one the GitHub
-    /// account suggests. Each is trimmed and skipped when it is not valid. Nil when none is, and the user is asked.
-    public static func resolve(
-        repository: GitIdentity?, app: GitIdentity?, gitHub: GitIdentity?
-    ) -> (identity: GitIdentity, source: IdentitySource)? {
-        let candidates: [(GitIdentity?, IdentitySource)] = [(repository, .repository), (app, .app), (gitHub, .gitHub)]
-        for (identity, source) in candidates {
-            if let identity, identity.isValid { return (identity.trimmed, source) }
+/// Which identity a commit is signed with, or that the user must be asked for one.
+public enum IdentityDecision: Equatable, Sendable {
+    case use(GitIdentity, IdentitySource)
+    /// Nothing the user set applies. `suggestion` (the signed-in GitHub account's name and noreply address) only
+    /// prefills the question: it signs nothing until the user confirms it and it is saved in the app.
+    case ask(suggestion: GitIdentity?)
+
+    /// The repository's own identity, otherwise the app's; each trimmed and skipped when it is not valid.
+    public init(repository: GitIdentity?, app: GitIdentity?, suggestion: GitIdentity?) {
+        if let repository, repository.isValid {
+            self = .use(repository.trimmed, .repository)
+        } else if let app, app.isValid {
+            self = .use(app.trimmed, .app)
+        } else {
+            self = .ask(suggestion: suggestion.flatMap { $0.isValid ? $0.trimmed : nil })
         }
-        return nil
+    }
+
+    /// The identity to sign with; nil when the user must be asked.
+    public var identity: GitIdentity? {
+        if case .use(let identity, _) = self { identity } else { nil }
     }
 }

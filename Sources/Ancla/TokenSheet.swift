@@ -13,6 +13,8 @@ final class TokenModel {
     var username: String
     var token = ""
     private(set) var isChecking = false
+    /// The token was kept without the remote answering; the sheet stays to say so.
+    private(set) var isSavedUntried = false
     /// Why the token was not kept, under the buttons.
     private(set) var message: String?
     @ObservationIgnored private let git: GitController
@@ -35,7 +37,7 @@ final class TokenModel {
     }
 
     var canSave: Bool {
-        !isChecking && !trimmedToken.isEmpty && !effectiveUsername.isEmpty
+        !isChecking && !isSavedUntried && !trimmedToken.isEmpty && !effectiveUsername.isEmpty
             && !trimmedToken.contains(where: \.isWhitespace)
     }
 
@@ -57,7 +59,11 @@ final class TokenModel {
             case .accepted, .unverified:
                 do {
                     try await git.saveAccount(stored)
-                    self.close()
+                    guard check == .unverified else { return self.close() }
+                    self.isChecking = false
+                    self.isSavedUntried = true
+                    self.token = ""
+                    self.message = String(localized: "Saved. It will be tried at the next sync.")
                 } catch {
                     self.isChecking = false
                     self.message = (error as? CredentialError) == .keychainLocked
@@ -103,13 +109,18 @@ struct TokenSheetView: View {
                         .onSubmit { model.save() }
                 }
             }
-            .disabled(model.isChecking)
+            .disabled(model.isChecking || model.isSavedUntried)
         } buttons: {
-            Button(String(localized: "Cancel")) { model.cancel() }
-                .keyboardShortcut(.cancelAction)
-            Button(String(localized: "Save")) { model.save() }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!model.canSave)
+            if model.isSavedUntried {
+                Button(String(localized: "Done")) { model.cancel() }
+                    .keyboardShortcut(.defaultAction)
+            } else {
+                Button(String(localized: "Cancel")) { model.cancel() }
+                    .keyboardShortcut(.cancelAction)
+                Button(String(localized: "Save")) { model.save() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!model.canSave)
+            }
         } status: {
             if model.isChecking {
                 SheetProgress(text: String(localized: "Trying the token…"))
