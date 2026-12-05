@@ -23,6 +23,8 @@ public struct SmartHTTPRequest: Sendable {
 public protocol SmartHTTPResponse: AnyObject, Sendable {
     var status: Int { get }
     var headers: [String: String] { get }
+    /// The address that answered, after any redirect the client followed.
+    var url: URL? { get }
     /// Blocks until bytes arrive; returns 0 at the end. Throws `GitError` (`.network`, `.timeout`, `.cancelled`).
     func read(into buffer: UnsafeMutableRawBufferPointer) throws -> Int
     func cancel()
@@ -30,8 +32,9 @@ public protocol SmartHTTPResponse: AnyObject, Sendable {
 
 /// The network path of every remote operation.
 public protocol SmartHTTPClient: Sendable {
-    /// Sends the request with `credential` as Basic authorization when given, following redirects only from
-    /// https to https on the same host and only for GET. Blocks until the response head arrives.
+    /// Sends the request with `credential` as Basic authorization when given, following redirects only for GET,
+    /// only to https, and only on the same host or from github.com to one of its subdomains; the credential never
+    /// goes to another host. Blocks until the response head arrives.
     func send(_ request: SmartHTTPRequest, credential: HTTPCredential?, cancellation: CancellationFlag) throws -> any SmartHTTPResponse
 }
 
@@ -54,12 +57,24 @@ public final class CancellationFlag: @unchecked Sendable {
 /// What the network side of an operation needs. Remotes that are local paths ignore it.
 public struct TransportContext: Sendable {
     public var client: any SmartHTTPClient
-    public var credential: HTTPCredential?
+    /// The credential for a host, asked with the host (lowercase) of the address the library connects to. Its
+    /// answer is sent only to that host; nil sends requests without one.
+    public var credentials: @Sendable (_ host: String) throws -> HTTPCredential?
     public var cancellation: CancellationFlag
 
-    public init(client: any SmartHTTPClient, credential: HTTPCredential? = nil, cancellation: CancellationFlag = CancellationFlag()) {
+    public init(
+        client: any SmartHTTPClient,
+        credentials: @escaping @Sendable (_ host: String) throws -> HTTPCredential? = { _ in nil },
+        cancellation: CancellationFlag = CancellationFlag()
+    ) {
         self.client = client
-        self.credential = credential
+        self.credentials = credentials
         self.cancellation = cancellation
+    }
+
+    /// A context that offers `credential` to `host` only.
+    public init(client: any SmartHTTPClient, credential: HTTPCredential, for host: String, cancellation: CancellationFlag = CancellationFlag()) {
+        let host = host.lowercased()
+        self.init(client: client, credentials: { $0 == host ? credential : nil }, cancellation: cancellation)
     }
 }

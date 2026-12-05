@@ -73,7 +73,7 @@ public final class GitRepository {
               realPath(workdir) == realRoot, realPath(gitdir) == realGitFolder, realPath(commondir) == realGitFolder
         else { return nil }
         // Added before any other call, so no setting has been read and cached from the repository's own file.
-        try repository.addOverrides()
+        try addOverrides(to: repo)
         return repository
     }
 
@@ -83,9 +83,11 @@ public final class GitRepository {
         return String(cString: resolved)
     }
 
-    private func addOverrides() throws {
+    /// Adds `overrides` to the configuration of `repo`, above every other level. Must come before anything reads
+    /// a setting, which the library then caches.
+    static func addOverrides(to repo: OpaquePointer?) throws {
         var config: OpaquePointer?
-        try GitError.call { git_repository_config(&config, pointer) }
+        try GitError.call { git_repository_config(&config, repo) }
         defer { git_config_free(config) }
         var backend: UnsafeMutablePointer<git_config_backend>?
         let text = Array(Self.overrides.utf8)
@@ -97,7 +99,7 @@ public final class GitRepository {
             }
         }
         git_error_clear()
-        let code = git_config_add_backend(config, backend, GIT_CONFIG_LEVEL_APP, pointer, 1)
+        let code = git_config_add_backend(config, backend, GIT_CONFIG_LEVEL_APP, repo, 1)
         if code < 0 {
             backend?.pointee.free(backend)
             try GitError.check(code)

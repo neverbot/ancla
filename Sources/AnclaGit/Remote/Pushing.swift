@@ -4,8 +4,8 @@ import Foundation
 extension RemoteOperation {
     /// Adds what a push needs to `callbacks` (after `install`): progress reports stop the push once it is cancelled,
     /// and every reference the remote refuses is recorded in `rejectedReferences`.
-    func installPush(in callbacks: inout git_remote_callbacks) {
-        install(in: &callbacks)
+    func installPush(in callbacks: inout git_remote_callbacks, reaching address: RemoteURL) {
+        install(in: &callbacks, reaching: address)
         callbacks.push_transfer_progress = { _, _, _, payload in
             RemoteOperation.from(payload)?.progressAnswer ?? GIT_EUSER.rawValue
         }
@@ -67,7 +67,7 @@ extension GitRepository {
         var options = git_push_options()
         try GitError.call { git_push_options_init(&options, UInt32(GIT_PUSH_OPTIONS_VERSION)) }
         options.follow_redirects = GIT_REMOTE_REDIRECT_NONE
-        operation.installPush(in: &options.callbacks)
+        operation.installPush(in: &options.callbacks, reaching: address)
         operation.pushStatusForTesting = pushStatusForTesting
         let refspec = "refs/heads/\(branch):refs/heads/\(remote.remoteBranch)"
         try operation.run {
