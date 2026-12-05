@@ -69,6 +69,7 @@ let package = Package(
         .executableTarget(name: "Ancla", dependencies: ["AnclaCore", "AnclaEditor"]),
         .testTarget(name: "AnclaCoreTests", dependencies: ["AnclaCore", "AnclaCLI"]),
         .testTarget(name: "AnclaEditorTests", dependencies: ["AnclaEditor", "AnclaCore"]),
+        .testTarget(name: "AnclaGitTests", dependencies: ["AnclaGit", "CLibgit2"]),
     ],
     cLanguageStandard: .c11
 )
