@@ -76,6 +76,15 @@ private struct SyncPopoverView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(verbatim: SyncText.headline(summary.headline))
                 .fixedSize(horizontal: false, vertical: true)
+            if let detail = SyncText.detail(summary.headline) {
+                Text(verbatim: detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .help(detail)
+            }
             if summary.headline == .conflict {
                 conflicts(summary)
                 Text(verbatim: SyncText.renamedTwice)
@@ -246,9 +255,15 @@ enum SyncText {
             String(localized: "An update from the remote was interrupted and could not be undone. Keep the folder as it is to save again.")
         case .conflictMarkers:
             String(localized: "These notes still have conflict markers, so nothing was saved to the history. Remove the markers and save, or save anyway.")
-        case .other(let message):
-            String(format: String(localized: "Syncing stopped: %@"), message)
+        case .other:
+            String(localized: "Syncing stopped.")
         }
+    }
+
+    /// The error's own words, untranslated, for a problem the app has no sentence of its own for.
+    static func detail(_ headline: SyncSummary.Headline) -> String? {
+        guard case .problem(.other(let message)) = headline, !message.isEmpty else { return nil }
+        return message
     }
 
     private static func remoteSentence(_ url: RemoteURL) -> String {

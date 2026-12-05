@@ -83,8 +83,8 @@ public struct SyncSummary: Equatable, Sendable {
     /// user (an operation started elsewhere counts), the note's or the folder's uncommitted changes, commits to
     /// send, commits to bring in, all saved. Lines are the problem's paths when it has some, the conflicted paths
     /// during a merge, otherwise the uncommitted changes. Save is offered while anything is not committed, Sync Now
-    /// while there is a remote and no merge is in progress (saving concludes it), Undo the Merge while it can be
-    /// undone, then the problem's own action.
+    /// while there is a remote it can sync with and no merge is in progress (saving concludes it), Undo the Merge
+    /// while it can be undone, then the problem's own action.
     public static func make(
         noteEdited: Bool, notePath: String?, status: GitStatus?, remote: RemoteInfo?, activity: SyncActivity,
         problem: SyncProblem?, gitHubSignIn: Bool, canUndoMerge: Bool
@@ -101,7 +101,7 @@ public struct SyncSummary: Equatable, Sendable {
         var actions: [SyncAction] = []
         if noteEdited || status.hasUncommittedChanges { actions.append(.save) }
         // A merge is concluded by saving; syncing alone cannot bring in more changes until then.
-        if remote != nil, !merging { actions.append(.syncNow) }
+        if remote?.canSync == true, !merging { actions.append(.syncNow) }
         if merging, canUndoMerge { actions.append(.undoMerge) }
         if let shown { actions += shown.fixes(remote: remote, gitHubSignIn: gitHubSignIn) }
 

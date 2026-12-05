@@ -219,29 +219,41 @@ import Testing
         let ssh = remote("git@github.com:lorem/notes.git")
         let summary = make(status: status(), remote: ssh, problem: .unsupportedRemote(ssh.url))
         let https = try #require(URL(string: "https://github.com/lorem/notes.git"))
-        #expect(summary.actions == [.syncNow, .useHTTPSAddress(https)])
+        #expect(summary.actions == [.useHTTPSAddress(https)])
     }
 
     @Test func sshElsewhereOffersNothing() {
         let ssh = remote("git@git.example.invalid:lorem/notes.git")
         let summary = make(status: status(), remote: ssh, problem: .unsupportedRemote(ssh.url))
-        #expect(summary.actions == [.syncNow])
+        #expect(summary.actions == [])
     }
 
     @Test func explicitPushAddressEqualToTheFetchAddressIsNotFixed() {
         let same = remote("git@github.com:lorem/notes.git", push: "git@github.com:lorem/notes.git")
         let summary = make(status: status(), remote: same, problem: .unsupportedRemote(same.url))
-        #expect(summary.actions == [.syncNow])
+        #expect(summary.actions == [])
     }
 
     @Test func separateSSHPushAddressIsNotFixedByTheFetchAddress() {
         // Rewriting the fetch address leaves a separate push address as it is, so the offer would come back.
         let mixed = remote("git@github.com:lorem/notes.git", push: "git@github.com:lorem/other.git")
         let summary = make(status: status(), remote: mixed, problem: .unsupportedRemote(mixed.url))
-        #expect(summary.actions == [.syncNow])
+        #expect(summary.actions == [])
         let push = remote("https://github.com/lorem/notes.git", push: "git@github.com:lorem/notes.git")
         let pushSummary = make(status: status(), remote: push, problem: .unsupportedPushURL(push.pushURL))
         #expect(pushSummary.headline == .problem(.unsupportedPushURL(push.pushURL)))
-        #expect(pushSummary.actions == [.syncNow])
+        #expect(pushSummary.actions == [])
+    }
+
+    @Test(arguments: [
+        ("https://git.example.invalid/notes.git", nil, true),
+        ("https://git.example.invalid/notes.git", "https://git.example.invalid/notes.git", true),
+        ("https://git.example.invalid/notes.git", "git@git.example.invalid:notes.git", false),
+        ("git@git.example.invalid:notes.git", nil, false),
+        ("git@git.example.invalid:notes.git", "https://git.example.invalid/notes.git", false),
+    ] as [(String, String?, Bool)])
+    func syncsOnlyWhenBothAddressesAreReachable(url: String, push: String?, expected: Bool) {
+        let canSync = remote(url, push: push).canSync
+        #expect(canSync == expected)
     }
 }

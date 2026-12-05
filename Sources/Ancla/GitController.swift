@@ -273,7 +273,7 @@ final class GitController {
     /// Whether Sync Now can start: a repository with a remote the app connects to, no merge waiting to be concluded
     /// and no operation running.
     var canSyncNow: Bool {
-        guard isRepository, !isBusy, let remote, remote.url.isReachable else { return false }
+        guard isRepository, !isBusy, remote?.canSync == true else { return false }
         return !isMerging
     }
 

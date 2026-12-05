@@ -158,7 +158,7 @@
 "An update from the remote that was interrupted has finished." = "Ha terminado una actualización desde el remoto que se había interrumpido.";
 "An update from the remote was interrupted and could not be finished. The folder was left as it is." = "Una actualización desde el remoto se interrumpió y no se ha podido terminar. La carpeta se ha quedado como está.";
 "An update from the remote was interrupted and could not be undone. Keep the folder as it is to save again." = "Una actualización desde el remoto se interrumpió y no se ha podido deshacer. Deja la carpeta como está para volver a guardar.";
-"Syncing stopped: %@" = "La sincronización se ha detenido: %@";
+"Syncing stopped." = "La sincronización se ha interrumpido.";
 "This folder's remote uses SSH, which ancla does not support. Change it to HTTPS to sync." = "El remoto de esta carpeta usa SSH, que ancla no admite. Cámbialo a HTTPS para sincronizar.";
 "This folder's remote uses plain HTTP, which would send your sign-in unprotected. Change it to HTTPS to sync." = "El remoto de esta carpeta usa HTTP sin cifrar, que enviaría tu sesión sin protección. Cámbialo a HTTPS para sincronizar.";
 "This folder's remote uses the git protocol, which ancla does not support. Change it to HTTPS to sync." = "El remoto de esta carpeta usa el protocolo git, que ancla no admite. Cámbialo a HTTPS para sincronizar.";

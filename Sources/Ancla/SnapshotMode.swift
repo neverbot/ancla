@@ -501,6 +501,9 @@ enum SnapshotMode {
             ("blocked", .init(
                 status: gitStatus(changes: [GitChange(path: "readme.md", kind: .modified)], behind: 2), remote: gitRemote,
                 problem: .blockedByLocalChanges(["readme.md"]))),
+            ("other", .init(
+                status: gitStatus(ahead: 1), remote: gitRemote,
+                problem: .other("unexpected reply from the remote: object 4b825dc6 is missing from the pack"))),
         ]
         let appearances: [Appearance] = [.day, .night]
         return appearances.flatMap { appearance in
@@ -587,7 +590,8 @@ enum SnapshotMode {
                 window.setContentSize(window.contentMinSize)
                 await showGit(notes[0].state)
                 await settle(controller.editor)
-                print("snapshot: git-conflict-note-narrow: in \(window.contentLayoutRect.size)")
+                let bar = controller.editor.noticeBar
+                print("snapshot: git-conflict-note-narrow: in \(window.contentLayoutRect.size), sentence \(bar.showsMessage ? "shown" : "hidden"), tooltip and label kept: \(bar.accessibilityLabel() ?? "none")")
             },
         ] + appearances.map { appearance in
             note("git-conflict-popover-\(appearance.rawValue)", window: { $0.syncPopover.window }, cleanup: { controller in

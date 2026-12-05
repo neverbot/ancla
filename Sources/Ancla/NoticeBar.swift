@@ -57,6 +57,23 @@ final class NoticeBar: NSView {
 
     override var mouseDownCanMoveWindow: Bool { false }
 
+    /// The sentence is left out when the buttons leave it room for fewer than about this many characters; the
+    /// tooltip and the accessibility label still carry it whole.
+    static let minimumVisibleCharacters = 15
+
+    override func layout() {
+        super.layout()
+        let font = label.font ?? .systemFont(ofSize: Self.fontSize)
+        let sample = String(repeating: "n", count: Self.minimumVisibleCharacters) as NSString
+        let needed = sample.size(withAttributes: [.font: font]).width
+        let room = buttons.frame.minX - 12 - Self.horizontalPadding
+        let hides = !actions.isEmpty && room < needed
+        if label.isHidden != hides { label.isHidden = hides }
+    }
+
+    /// Whether the sentence shows, for snapshots.
+    var showsMessage: Bool { !label.isHidden }
+
     /// Only the bottom `height` points take clicks; the part behind the title bar lets them through.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let superview else { return nil }

@@ -193,3 +193,11 @@ extension RemoteURL {
     /// Whether syncing can connect to this address.
     public var isReachable: Bool { (try? requireReachable()) != nil }
 }
+
+extension RemoteInfo {
+    /// Whether syncing can both fetch from and push to this remote: its address and, when one is set, its separate
+    /// push address are reachable.
+    public var canSync: Bool {
+        url.isReachable && (!hasSeparatePushURL || pushURL.isReachable)
+    }
+}
