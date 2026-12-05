@@ -83,6 +83,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func saveNote(_ sender: Any?) {
         keyNoteWindow?.save()
     }
+    @objc func syncNow(_ sender: Any?) {
+        workspace.git?.syncNow()
+    }
     @objc func toggleNoteList(_ sender: Any?) {
         keyNoteWindow?.togglePanel(.left)
     }
@@ -111,6 +114,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return true
         case #selector(saveNote(_:)):
             return keyNoteWindow.map { !$0.session.isReadOnly } ?? false
+        case #selector(syncNow(_:)):
+            return workspace.git?.canSyncNow ?? false
         case #selector(toggleNoteList(_:)):
             item.state = keyNoteWindow?.panels.model.leftVisible == true ? .on : .off
             return keyNoteWindow != nil

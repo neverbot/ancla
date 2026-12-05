@@ -65,10 +65,11 @@ final class NoticeBar: NSView {
         return super.hitTest(point)
     }
 
-    /// Shows `message` with a button per action, in the order given; `detail`, when given, is the message's tooltip.
+    /// Shows `message` with a button per action, in the order given. The tooltip holds the whole message, which a
+    /// narrow window cuts short, followed by `detail` when given.
     func show(_ message: String, detail: String? = nil, actions: [Action]) {
         label.stringValue = message
-        label.toolTip = detail
+        label.toolTip = [message, detail].compactMap { $0 }.joined(separator: "\n\n")
         setAccessibilityLabel(message)
         setAccessibilityHelp(detail)
         self.actions = actions

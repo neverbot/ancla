@@ -270,6 +270,13 @@ final class GitController {
         Task { await self.run(operation) }
     }
 
+    /// Whether Sync Now can start: a repository with a remote the app connects to, no merge waiting to be concluded
+    /// and no operation running.
+    var canSyncNow: Bool {
+        guard isRepository, !isBusy, let remote, remote.url.isReachable else { return false }
+        return !isMerging
+    }
+
     /// Brings in the remote's changes and sends the commits it lacks, committing nothing; waits like `save` while
     /// another operation runs. Does nothing without a remote, or while a merge waits to be concluded by a save.
     func syncNow() {

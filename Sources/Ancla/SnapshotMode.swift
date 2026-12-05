@@ -475,6 +475,9 @@ enum SnapshotMode {
         let ssh = RemoteInfo(
             name: "origin", url: RemoteURL("git@github.com:lorem/notes.git"),
             pushURL: RemoteURL("git@github.com:lorem/notes.git"), remoteBranch: "main", hasUpstream: true)
+        let gitHub = RemoteInfo(
+            name: "origin", url: RemoteURL("https://github.com/lorem/notes.git"),
+            pushURL: RemoteURL("https://github.com/lorem/notes.git"), remoteBranch: "main", hasUpstream: true)
         let popover: [(name: String, state: GitController.SnapshotState)] = [
             ("saved", .init(status: gitStatus(), remote: gitRemote, lastSynced: synced)),
             ("changes", .init(status: gitStatus(changes: changes, ahead: 1), remote: gitRemote, lastSynced: synced)),
@@ -487,6 +490,17 @@ enum SnapshotMode {
             ("interrupted", .init(
                 status: gitStatus(changes: [setup]), remote: gitRemote,
                 problem: .interruptedUpdate(.rolledBack(unrestored: ["guides/setup.md"])))),
+            ("sign-in", .init(status: gitStatus(ahead: 1), remote: gitHub, problem: .needsCredential(host: "github.com"))),
+            ("not-installed", .init(status: gitStatus(ahead: 1), remote: gitHub, problem: .notInstalled(host: "github.com"))),
+            ("identity", .init(
+                status: gitStatus(changes: [GitChange(path: "readme.md", kind: .modified)]), remote: gitRemote,
+                problem: .identityMissing)),
+            ("markers", .init(
+                status: gitStatus(changes: [GitChange(path: "readme.md", kind: .modified)]), remote: gitRemote,
+                problem: .conflictMarkers(["readme.md"]))),
+            ("blocked", .init(
+                status: gitStatus(changes: [GitChange(path: "readme.md", kind: .modified)], behind: 2), remote: gitRemote,
+                problem: .blockedByLocalChanges(["readme.md"]))),
         ]
         let appearances: [Appearance] = [.day, .night]
         return appearances.flatMap { appearance in
@@ -507,6 +521,7 @@ enum SnapshotMode {
                     controller.syncPopover.close()
                 }) { controller in
                     if appearance == .night { await look(appearance: appearance) }
+                    if item.state.remote == gitHub { workspace?.signInFlow = SnapshotGitHub.flow(.waits) }
                     await showGit(item.state)
                     controller.showSyncPopover()
                     try? await Task.sleep(for: .milliseconds(300))
@@ -514,7 +529,37 @@ enum SnapshotMode {
                     print("snapshot: git-popover-\(item.name): \(shown), \(controller.syncPopover.model.summary.headline)")
                 }
             }
-        } + [gitPopoverToggle] + gitConflict
+        } + [gitPopoverToggle, gitSyncMenu] + gitConflict
+    }
+
+    /// Reports whether File ▸ Sync Now is enabled in states where it must be and must not be.
+    private static var gitSyncMenu: Step {
+        note("git-menu-sync", snaps: false) { _ in
+            let ssh = RemoteInfo(
+                name: "origin", url: RemoteURL("git@github.com:lorem/notes.git"),
+                pushURL: RemoteURL("git@github.com:lorem/notes.git"), remoteBranch: "main", hasUpstream: true)
+            let states: [(name: String, expected: Bool, state: GitController.SnapshotState)] = [
+                ("remote", true, .init(status: gitStatus(ahead: 1), remote: gitRemote)),
+                ("no remote", false, .init(status: gitStatus())),
+                ("not a repository", false, .init(status: nil)),
+                ("ssh remote", false, .init(status: gitStatus(), remote: ssh)),
+                ("merging", false, .init(status: gitStatus(conflicts: ["readme.md"], state: .merging), remote: gitRemote)),
+                ("syncing", false, .init(status: gitStatus(), remote: gitRemote, activity: .syncing)),
+            ]
+            let item = NSApp.mainMenu?.items.lazy.compactMap(\.submenu).flatMap(\.items)
+                .first { $0.action == #selector(AppDelegate.syncNow(_:)) }
+            guard let item, let appDelegate else {
+                print("snapshot: git-menu-sync: no Sync Now item")
+                return
+            }
+            let key = "\(item.keyEquivalentModifierMask == [.command, .control] ? "⌃⌘" : "?")\(item.keyEquivalent.uppercased())"
+            for entry in states {
+                await showGit(entry.state)
+                let enabled = appDelegate.validateMenuItem(item)
+                let verdict = enabled == entry.expected ? "ok" : "WRONG"
+                print("snapshot: git-menu-sync: \(item.title) \(key), \(entry.name): \(enabled ? "enabled" : "disabled") (\(verdict))")
+            }
+        }
     }
 
     /// A note in conflict, with its notice before and after a save that left markers in, and the popover listing
@@ -535,7 +580,16 @@ enum SnapshotMode {
                     print("snapshot: git-conflict-\(item.name): notice \(bar.isHidden ? "hidden" : "shown"), buttons \(bar.actionTitles), indicator \(controller.editor.indicator.state)")
                 }
             }
-        } + appearances.map { appearance in
+        } + [
+            note("git-conflict-note-narrow") { controller in
+                guard let window = controller.window else { return }
+                window.setContentSize(NSSize(width: 200, height: 200))
+                window.setContentSize(window.contentMinSize)
+                await showGit(notes[0].state)
+                await settle(controller.editor)
+                print("snapshot: git-conflict-note-narrow: in \(window.contentLayoutRect.size)")
+            },
+        ] + appearances.map { appearance in
             note("git-conflict-popover-\(appearance.rawValue)", window: { $0.syncPopover.window }, cleanup: { controller in
                 controller.syncPopover.close()
             }) { controller in

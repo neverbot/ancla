@@ -123,4 +123,18 @@ import Testing
         let url = RemoteURL("lorem:test-token-1@git.example.invalid:notes.git")
         #expect(!String(reflecting: url).contains("test-token-1"))
     }
+
+    @Test(arguments: [
+        ("https://git.example.invalid/notes.git", true),
+        ("/tmp/lorem/notes.git", true),
+        ("file:///tmp/lorem/notes.git", true),
+        ("git@github.com:example/notes.git", false),
+        ("git://git.example.invalid/notes.git", false),
+        ("http://git.example.invalid/notes.git", false),
+        ("ftp://example.invalid/notes.git", false),
+    ])
+    func onlyHTTPSAndLocalAddressesAreReachable(address: String, expected: Bool) {
+        let reachable = RemoteURL(address).isReachable
+        #expect(reachable == expected)
+    }
 }

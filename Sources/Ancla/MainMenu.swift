@@ -32,6 +32,8 @@ enum MainMenu {
         item(file, String(localized: "Quick Open…"), #selector(AppDelegate.quickOpen(_:)), "p", target)
         file.addItem(.separator())
         item(file, String(localized: "Save"), #selector(AppDelegate.saveNote(_:)), "s", target)
+        let sync = item(file, String(localized: "Sync Now"), #selector(AppDelegate.syncNow(_:)), "s", target)
+        sync.keyEquivalentModifierMask = [.command, .control]
         file.addItem(.separator())
         file.addItem(withTitle: String(localized: "Close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 

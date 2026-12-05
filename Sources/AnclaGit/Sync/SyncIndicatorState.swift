@@ -191,5 +191,5 @@ public struct SyncIndicatorState: Equatable, Sendable {
 
 extension RemoteURL {
     /// Whether syncing can connect to this address.
-    var isReachable: Bool { (try? requireReachable()) != nil }
+    public var isReachable: Bool { (try? requireReachable()) != nil }
 }
