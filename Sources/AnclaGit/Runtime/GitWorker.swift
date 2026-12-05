@@ -91,6 +91,21 @@ public final class GitWorker: @unchecked Sendable {
         }
     }
 
+    /// Runs `body` like `withRepository`, for work that may be asked for before `open` ran: when no repository is
+    /// kept yet, the one at `root` is opened first and kept, as `open` would. Returns nil, running nothing, when
+    /// none is kept and `root` is not a repository `GitRepository.open` accepts.
+    public func withRepository<T: Sendable>(
+        openingAt root: URL, _ body: @escaping @Sendable (GitRepository) throws -> T
+    ) async throws -> T? {
+        let queue = self.queue
+        let lock = folderLock
+        return try await run {
+            if queue.repository == nil { queue.repository = try GitRepository.open(root, folderLock: lock) }
+            guard let repository = queue.repository else { return nil }
+            return try body(repository)
+        }
+    }
+
     /// Releases the repository `open` kept, after every job enqueued before.
     public func close() async {
         let queue = self.queue

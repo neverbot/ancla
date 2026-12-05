@@ -13,6 +13,40 @@ private final class Recorder<Value: Sendable>: @unchecked Sendable {
 private struct Thrown: Error, Equatable {}
 
 @Suite struct GitWorkerTests {
+    @Test func aJobAskedForBeforeOpeningOpensTheRepository() async throws {
+        let scratch = try Scratch()
+        try Fixture.initRepository(at: scratch.url)
+        let worker = GitWorker()
+        let root = try await worker.withRepository(openingAt: scratch.url) { $0.root.standardizedFileURL.path }
+        #expect(root == scratch.url.standardizedFileURL.path)
+        // Kept for later jobs, as `open` keeps it.
+        let again = try await worker.withRepository { $0.root.standardizedFileURL.path }
+        #expect(again == root)
+    }
+
+    @Test func aJobAskedForBeforeOpeningAFolderThatIsNotARepositoryRunsNothing() async throws {
+        let scratch = try Scratch()
+        let worker = GitWorker()
+        let ran = Recorder<Bool>()
+        let result: Bool? = try await worker.withRepository(openingAt: scratch.url) { _ in
+            ran.append(true)
+            return true
+        }
+        #expect(result == nil)
+        #expect(ran.values.isEmpty)
+    }
+
+    @Test func aJobAfterOpeningUsesTheRepositoryOpened() async throws {
+        let first = try Scratch()
+        let second = try Scratch()
+        try Fixture.initRepository(at: first.url)
+        try Fixture.initRepository(at: second.url)
+        let worker = GitWorker()
+        _ = try await worker.open(first.url)
+        let root = try await worker.withRepository(openingAt: second.url) { $0.root.standardizedFileURL.path }
+        #expect(root == first.url.standardizedFileURL.path)
+    }
+
     @Test func runsOffTheMainThreadAndAlwaysOnTheSameOne() async throws {
         let worker = GitWorker()
         let first = try await worker.run { (ObjectIdentifier(Thread.current), Thread.isMainThread) }

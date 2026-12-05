@@ -658,16 +658,18 @@ final class GitController {
     /// Commits the folder's changes and pushes the commits the remote lacks as the app quits or another folder
     /// opens, on the worker, after stopping the operation that runs now; nothing else runs afterwards. The remote's
     /// changes are not brought in. Calls `done` once that ends, or once `limit` passed, whichever comes first; the
-    /// push stops then, a commit not yet started never starts, and a commit already running is waited for. Returns
+    /// push stops then, a commit not yet started never starts, and a commit already running is waited
+    /// for. A folder whose repository is still opening is saved once it is open. Returns
     /// nil, without calling `done`, when nothing is worth waiting for: no repository, a merge in progress, or
     /// changes and no name and email address to sign them with; otherwise the task that runs the save, which must be
     /// awaited before `close()` so the save reaches the worker before the repository is released. The notes must be
     /// written to the folder first.
     func saveBeforeLeaving(limit: Duration, done: @escaping @MainActor () -> Void) -> Task<Void, Never>? {
-        guard isRepository, !isClosed, !isMerging else { return nil }
+        // A folder still opening is saved too: the save opens its repository on the worker if it is one.
+        guard isRepository || isOpening, !isClosed, !isMerging else { return nil }
         let appIdentity = self.appIdentity()
         let known = IdentityDecision(repository: repositoryIdentity, app: appIdentity, suggestion: nil).identity
-        if known == nil, status?.hasUncommittedChanges != false { return nil }
+        if !isOpening, known == nil, status?.hasUncommittedChanges != false { return nil }
         isClosed = true
         pendingSave = nil
         statusTask?.cancel()
@@ -694,6 +696,7 @@ final class GitController {
         }
         // While the app waits to quit, the main thread runs its run loop in a mode of its own, possibly from inside a
         // job of the main actor, which then runs nothing else: the end is announced through the run loop itself.
+        let root = self.root
         let timer = Timer(timeInterval: Self.seconds(limit), repeats: false) { _ in
             MainActor.assumeIsolated {
                 guard !ending.isFinished else { return }
@@ -707,13 +710,13 @@ final class GitController {
         let job = Task.detached {
             let started = ContinuousClock.now
             do {
-                let result = try await worker.withRepository { repository in
+                let result = try await worker.withRepository(openingAt: root) { repository in
                     let identity = IdentityDecision(
                         repository: repository.configuredIdentity(), app: appIdentity, suggestion: nil).identity
                     return try SyncEngine.saveBeforeQuit(
                         identity: identity, in: repository, gate: gate, context: context)
                 }
-                Self.log.info("Saved before leaving in \(started.duration(to: .now), privacy: .public): \(result.summary, privacy: .public)")
+                Self.log.info("Saved before leaving in \(started.duration(to: .now), privacy: .public): \(result?.summary ?? "not a repository", privacy: .public)")
             } catch {
                 Self.log.error("Saving before leaving stopped: \(Self.describe(error), privacy: .private)")
             }

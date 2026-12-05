@@ -1071,6 +1071,29 @@ enum SnapshotMode {
             }.value
             print("snapshot: git-autosave-switch: after opening another folder, the clone has \(state), terminations held \(TerminationHold.count)")
         },
+        gitPullStep("git-autosave-opening", window: { _ in nil }) { _ in
+            guard let workspace, let work = gitClones?.work else { return }
+            workspace.allowsAutomaticSaving = true
+            let line = "Written while the folder opens \(stamp()).\n"
+            let url = work.appendingPathComponent(pullNote)
+            let disk = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+            try? (disk + line).write(to: url, atomically: true, encoding: .utf8)
+            workspace.open(folder: work)
+            guard let git = workspace.git else { return }
+            let opening = git.isBusy && !git.isRepository
+            var ended = false
+            let started = Date()
+            let saving = git.saveBeforeLeaving(limit: .seconds(5)) { ended = true }
+            await waitUntil(seconds: 10) { ended }
+            await saving?.value
+            let state = await Task.detached { () -> String in
+                guard let repository = try? GitRepository.open(work), let status = try? repository.status() else {
+                    return "unreadable"
+                }
+                return "ahead \(status.ahead), changes \(status.changes.count)"
+            }.value
+            print("snapshot: git-autosave-opening: asked while opening \(opening), save started \(saving != nil), ended after \(String(format: "%.2f", Date().timeIntervalSince(started))) s, clone has \(state), terminations held \(TerminationHold.count)")
+        },
         gitPullStep("git-relaunch") { _ in
             await openWorkClone()
             guard let controller = workspace?.windows[pullNote], let git = workspace?.git else { return }
