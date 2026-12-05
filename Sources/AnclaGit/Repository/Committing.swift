@@ -133,7 +133,7 @@ extension GitRepository {
     }
 
     /// The commit HEAD points at, or nil when the branch is unborn. The caller frees it.
-    private func headCommit() throws -> OpaquePointer? {
+    func headCommit() throws -> OpaquePointer? {
         guard !isUnborn else { return nil }
         var id = git_oid()
         try GitError.call { git_reference_name_to_id(&id, pointer, "HEAD") }
