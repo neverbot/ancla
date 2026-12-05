@@ -38,7 +38,9 @@ let package = Package(
             publicHeadersPath: "include",
             cSettings: vendoredC
         ),
-        // `features/git2_features.h` is the build configuration; the module map is in `include/`.
+        // `features/git2_features.h` is the build configuration; the module map is in `include/`. Clang modules
+        // are off for these sources: with them, the system `search.h` declares a `struct entry` that clashes with
+        // the one in `indexer.c`.
         .target(
             name: "CLibgit2",
             exclude: ["features", "deps/llhttp/LICENSE-MIT"],
