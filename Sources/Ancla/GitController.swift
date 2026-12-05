@@ -658,8 +658,8 @@ final class GitController {
     /// Commits the folder's changes and pushes the commits the remote lacks as the app quits or another folder
     /// opens, on the worker, after stopping the operation that runs now; nothing else runs afterwards. The remote's
     /// changes are not brought in. Calls `done` once that ends, or once `limit` passed, whichever comes first; the
-    /// push stops then, a commit not yet started never starts, and a commit already running is waited
-    /// for. A folder whose repository is still opening is saved once it is open. Returns
+    /// push stops then, a commit not yet started never starts, and a commit or an update of the folder already
+    /// running is waited for. A folder whose repository is still opening is saved once it is open. Returns
     /// nil, without calling `done`, when nothing is worth waiting for: no repository, a merge in progress, or
     /// changes and no name and email address to sign them with; otherwise the task that runs the save, which must be
     /// awaited before `close()` so the save reaches the worker before the repository is released. The notes must be
@@ -696,12 +696,15 @@ final class GitController {
         }
         // While the app waits to quit, the main thread runs its run loop in a mode of its own, possibly from inside a
         // job of the main actor, which then runs nothing else: the end is announced through the run loop itself.
+        let lock = worker.folderLock
         let root = self.root
         let timer = Timer(timeInterval: Self.seconds(limit), repeats: false) { _ in
             MainActor.assumeIsolated {
                 guard !ending.isFinished else { return }
                 Self.log.info("Leaving without waiting longer for the remote")
-                if gate.timeOut() { ending.finish() }
+                // The network stops; an update of the folder still being written ends first, so the folder is never
+                // left half written.
+                if gate.timeOut() { lock.whenFree { QuitEnding.onMainRunLoop { ending.finish() } } }
             }
         }
         for mode in QuitEnding.modes { RunLoop.main.add(timer, forMode: mode) }

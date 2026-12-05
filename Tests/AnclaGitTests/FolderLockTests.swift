@@ -11,6 +11,34 @@ private final class Outcome: @unchecked Sendable {
 }
 
 @Suite struct FolderLockTests {
+    @Test func whenFreeWaitsForTheWriterOffTheCallingThread() {
+        let lock = FolderLock()
+        let ran = DispatchSemaphore(value: 0)
+        let holding = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        Thread {
+            lock.withLock {
+                holding.signal()
+                release.wait()
+            }
+        }.start()
+        holding.wait()
+        lock.whenFree { ran.signal() }
+        let early = ran.wait(timeout: .now() + .milliseconds(300)) == .success
+        #expect(!early)
+        release.signal()
+        let late = ran.wait(timeout: .now() + .seconds(5)) == .success
+        #expect(late)
+    }
+
+    @Test func whenFreeRunsAtOnceWhenNobodyHoldsTheFolder() {
+        let lock = FolderLock()
+        let ran = DispatchSemaphore(value: 0)
+        lock.whenFree { ran.signal() }
+        let done = ran.wait(timeout: .now() + .seconds(5)) == .success
+        #expect(done)
+    }
+
     @Test func integrateWaitsWhileAnotherWriterHoldsTheFolder() throws {
         let pair = try Fixture.remotePair()
         try Fixture.write("Lorem notes, second draft.\n", "alpha.md", in: pair.b)

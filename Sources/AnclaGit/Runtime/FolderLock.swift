@@ -17,4 +17,12 @@ public final class FolderLock: @unchecked Sendable {
         defer { lock.unlock() }
         return try body()
     }
+
+    /// Runs `body` on a thread of its own once no one writes the folder, without making the caller wait: a write in
+    /// progress ends first. The folder is free again once `body` returns.
+    public func whenFree(_ body: @escaping @Sendable () -> Void) {
+        let thread = Thread { [self] in withLock(body) }
+        thread.name = "ancla.folder-wait"
+        thread.start()
+    }
 }
