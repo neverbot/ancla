@@ -110,7 +110,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     @discardableResult
     func save() -> Bool {
         guard write() else { return false }
-        if let workspace, workspace.git?.isRepository == true, workspace.files?.root == session.files.root {
+        if let workspace, workspace.git?.mayBeRepository == true, workspace.files?.root == session.files.root {
             workspace.saveAndSync()
         }
         return true

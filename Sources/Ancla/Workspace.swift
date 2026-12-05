@@ -87,9 +87,18 @@ final class Workspace {
         watcher?.stop()
         watcher = nil
         isFolderUnavailable = false
-        if let accessedFolder {
-            accessedFolder.stopAccessingSecurityScopedResource()
-            self.accessedFolder = nil
+        // The previous folder's access lasts until its repository is released: an operation still running there
+        // reads and writes the folder until it notices it was cancelled.
+        let previousFolder = accessedFolder
+        accessedFolder = nil
+        if let previous = git {
+            git = nil
+            Task {
+                await previous.close()
+                previousFolder?.stopAccessingSecurityScopedResource()
+            }
+        } else {
+            previousFolder?.stopAccessingSecurityScopedResource()
         }
         if folder.startAccessingSecurityScopedResource() { accessedFolder = folder }
         root = folder
@@ -103,7 +112,6 @@ final class Workspace {
         rebuildIndex()
         // Started while the security-scoped access is active, which the sandbox requires.
         watcher = FolderWatcher(root: folder) { [weak self] batch in self?.filesChanged(batch) }
-        git?.close()
         let git = GitController(root: folder, credentials: credentials)
         self.git = git
         Task { await git.open() }

@@ -44,6 +44,8 @@ final class GitController {
     /// A save asked for while another operation ran; it runs once that one ends.
     @ObservationIgnored private var pendingSave: SaveReason?
     @ObservationIgnored private var statusTask: Task<Void, Never>?
+    /// Counts reads of the repository's state, syncs included; a result older than the latest read is dropped.
+    @ObservationIgnored private var stateSequence = 0
 
     init(root: URL, credentials: AccountCredentials, client: any SmartHTTPClient = URLSessionSmartHTTPClient()) {
         self.root = root
@@ -54,6 +56,9 @@ final class GitController {
 
     /// Held while a note is written into the folder, so the write never falls inside an update of the folder.
     var folderLock: FolderLock { worker.folderLock }
+
+    /// True until `open()` finds no repository: a save asked for meanwhile waits for it.
+    var mayBeRepository: Bool { isRepository || isOpening }
 
     /// Whether an operation runs or is about to.
     var isBusy: Bool { activity == .syncing || isOpening }
@@ -78,14 +83,14 @@ final class GitController {
         runPendingSave()
     }
 
-    /// Stops the running operation and releases the repository. The controller does nothing more afterwards.
-    func close() {
+    /// Stops the running operation and releases the repository, returning once the worker has finished every job
+    /// it was given. The controller does nothing more afterwards.
+    func close() async {
         isClosed = true
         pendingSave = nil
         statusTask?.cancel()
         cancellation.cancel()
-        let worker = self.worker
-        Task { await worker.close() }
+        await worker.close()
     }
 
     // MARK: - Status
@@ -120,10 +125,12 @@ final class GitController {
     }
 
     private func readState() async throws {
+        stateSequence += 1
+        let sequence = stateSequence
         let (status, remote) = try await worker.withRepository { repository in
             (try repository.status(), try repository.remoteInfo())
         }
-        guard !isClosed else { return }
+        guard !isClosed, sequence == stateSequence else { return }
         apply(status: status, remote: remote)
     }
 
@@ -171,6 +178,8 @@ final class GitController {
                 cancellation: flag)
         }
         var remote = self.remote
+        stateSequence += 1
+        let sequence = stateSequence
         do {
             let (report, used) = try await worker.withRepository { repository in
                 let used = try repository.remoteInfo()
@@ -182,7 +191,7 @@ final class GitController {
             }
             remote = used
             guard !isClosed else { return }
-            apply(status: report.status, remote: used)
+            if sequence == stateSequence { apply(status: report.status, remote: used) }
             problem = report.integrate.flatMap { SyncProblem(integrate: $0) }
             if used != nil, report.integrate != nil {
                 pullSchedule.pulled(at: Date())

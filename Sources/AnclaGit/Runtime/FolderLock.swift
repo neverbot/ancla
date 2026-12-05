@@ -4,6 +4,9 @@ import Foundation
 /// update of the folder (bringing in the remote's changes, recovering an interrupted update, keeping a side of a
 /// conflict, undoing a merge); anything else that writes notes into the folder takes it too, so the two never
 /// interleave. A thread that holds it can take it again.
+///
+/// The main thread takes it to write notes, so whoever holds it must never wait for the main thread or the main
+/// actor (no `DispatchQueue.main.sync`, no awaiting main-actor work): that would deadlock.
 public final class FolderLock: @unchecked Sendable {
     private let lock = NSRecursiveLock()
 
