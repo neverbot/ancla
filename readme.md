@@ -75,15 +75,15 @@ When both sides change the same lines, the indicator shows `Conflict` and each a
 - A saved note with no markers left counts as resolved. Once every conflict is resolved, the app commits the merge and pushes it.
 - Other files in conflict are resolved from the indicator's list with Keep Mine or Keep Theirs.
 - **Undo the Merge** returns the folder to its state before the pull, local commits included, while nothing was edited since.
-- Saving a note that still has conflict markers asks first: **Save Anyway** commits it as it is. Automatic saving never commits conflict markers.
+- Saving a note that still has conflict markers asks first: **Save Anyway** commits it as it is. Automatic saving leaves notes with conflict markers uncommitted.
 
 ### Remotes and sign-in
 
 - **HTTPS remotes** sync. With a remote that uses SSH, the git protocol or plain HTTP, saving commits locally and the indicator explains why the folder does not sync. For an SSH remote on GitHub, **Use the HTTPS Address** changes the folder's remote address after asking.
 - **A personal access token**, from Use a Token… in the indicator or in Settings ▸ Account, works with GitHub and any other host. It needs read and write access to the repository's contents.
 - **Sign In with GitHub…** appears in builds set up with a GitHub App. The app shows a code to enter on GitHub; the access covers the contents of the repositories the user allows, and the app renews it on its own.
-- **Credentials live in the Keychain** of this Mac, never synchronised, and never in the folder or its git settings. The app is signed ad hoc, so after each update macOS asks once before the app reads them; Always Allow answers it.
-- Git hooks in a repository never run.
+- **Credentials live in this Mac's Keychain**, kept on this device only. The app is signed ad hoc, so after each update macOS asks once before the app reads them; Always Allow answers it.
+- Repositories open with their hooks turned off.
 
 ## Requirements
 
