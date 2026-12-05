@@ -4,6 +4,8 @@ import Foundation
 /// The state one remote operation shares with the library's callbacks, which receive it as their payload.
 final class RemoteOperation {
     let context: TransportContext
+    /// The references a push sent that the remote refused, with the reason it gave.
+    var rejectedReferences: [(name: String, reason: String)] = []
 
     init(context: TransportContext) {
         self.context = context
@@ -22,11 +24,11 @@ final class RemoteOperation {
     }
 
     /// What a progress callback returns: 0 to go on, `GIT_EUSER` to stop.
-    private var progressAnswer: Int32 {
+    var progressAnswer: Int32 {
         context.cancellation.isCancelled ? GIT_EUSER.rawValue : 0
     }
 
-    private static func from(_ payload: UnsafeMutableRawPointer?) -> RemoteOperation? {
+    static func from(_ payload: UnsafeMutableRawPointer?) -> RemoteOperation? {
         payload.map { Unmanaged<RemoteOperation>.fromOpaque($0).takeUnretainedValue() }
     }
 
