@@ -18,7 +18,15 @@ public final class Preferences {
         static let textScale = "textScale"
         static let leftPanelPinned = "leftPanelPinned"
         static let rightPanelPinned = "rightPanelPinned"
+        static let commitName = "commitName"
+        static let commitEmail = "commitEmail"
+        static let autoSave = "autoSave"
+        static let autoSaveQuietSeconds = "autoSaveQuietSeconds"
     }
+
+    /// The pauses after the last edit that automatic saving waits for, in seconds.
+    public static let autoSaveQuietChoices = [30, 60, 120, 300]
+    public static let defaultAutoSaveQuietSeconds = 60
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -61,6 +69,40 @@ public final class Preferences {
         didSet { store(rightPanelPinned, for: Key.rightPanelPinned) }
     }
 
+    /// The name commits are signed with when the repository has none of its own.
+    public var commitName: String? {
+        didSet { store(commitName, for: Key.commitName) }
+    }
+
+    /// The email address commits are signed with when the repository has none of its own.
+    public var commitEmail: String? {
+        didSet { store(commitEmail, for: Key.commitEmail) }
+    }
+
+    /// Notes are saved, committed and synced on their own after a pause in typing, on close and on quit.
+    public var autoSave: Bool {
+        didSet { store(autoSave, for: Key.autoSave) }
+    }
+
+    /// The pause automatic saving waits for, always one of `autoSaveQuietChoices`.
+    public var autoSaveQuietSeconds: Int {
+        get { quietSeconds }
+        set {
+            quietSeconds = Self.nearestQuietChoice(newValue)
+            store(quietSeconds, for: Key.autoSaveQuietSeconds)
+        }
+    }
+
+    private var quietSeconds: Int
+
+    /// The choice closest to `seconds`; the longer one when two are as close.
+    static func nearestQuietChoice(_ seconds: Int) -> Int {
+        autoSaveQuietChoices.min { first, second in
+            let a = abs(first - seconds), b = abs(second - seconds)
+            return a == b ? first > second : a < b
+        } ?? defaultAutoSaveQuietSeconds
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         folderBookmark = defaults.data(forKey: Key.folderBookmark)
@@ -71,6 +113,11 @@ public final class Preferences {
         clampedTextScale = TextScale.clamped(storedScale ?? TextScale.standard)
         leftPanelPinned = defaults.bool(forKey: Key.leftPanelPinned)
         rightPanelPinned = defaults.bool(forKey: Key.rightPanelPinned)
+        commitName = defaults.string(forKey: Key.commitName)
+        commitEmail = defaults.string(forKey: Key.commitEmail)
+        autoSave = defaults.object(forKey: Key.autoSave) as? Bool ?? true
+        let storedQuiet = defaults.object(forKey: Key.autoSaveQuietSeconds) as? Int
+        quietSeconds = Self.nearestQuietChoice(storedQuiet ?? Self.defaultAutoSaveQuietSeconds)
     }
 
     private func store(_ value: Any?, for key: String) {

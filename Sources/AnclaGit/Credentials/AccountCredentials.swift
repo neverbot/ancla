@@ -79,6 +79,45 @@ public actor AccountCredentials {
         return (try? read(host)) ?? nil
     }
 
+    /// The account in use, or nil when there is none. Unlike `account(for:)`, a store that cannot be read (a
+    /// locked keychain, a refused prompt) throws its error, so the user can be told why.
+    public func storedAccount(for host: String) async throws -> StoredAccount? {
+        let host = host.lowercased()
+        if let pending = unsaved[host] { return pending }
+        return try read(host)
+    }
+
+    /// The identity the GitHub account signed in for `host` suggests for commits: its name (or login) and its
+    /// noreply address. The login is kept with the account. Nil for pasted tokens, without sign-in, or when GitHub
+    /// cannot be asked.
+    public func suggestedIdentity(for host: String) async -> GitIdentity? {
+        let host = host.lowercased()
+        guard let flow, let account = await account(for: host), account.kind == .gitHubApp,
+              let (filled, identity) = try? await flow.profile(account)
+        else { return nil }
+        if filled.login != account.login, (try? read(host))?.accessToken == account.accessToken {
+            _ = keep(filled, host: host)
+        }
+        return identity
+    }
+
+    /// The problem a sync on `remote` reported, made precise: on github.com, a repository the signed-in account
+    /// cannot reach (refused or not found) becomes `.notInstalled` when the app is not installed on it. A
+    /// repository renamed on GitHub also reads as not installed under its old name. Any other problem, a pasted
+    /// token, or a question GitHub does not answer leaves `problem` as it is.
+    public func diagnose(_ problem: SyncProblem, remote: URL?) async -> SyncProblem {
+        let host: String
+        switch problem {
+        case .repositoryNotFound(let found), .needsCredential(let found): host = found
+        default: return problem
+        }
+        guard let flow, let remote, let repository = GitHubRepository(remote: remote),
+              let account = await account(for: host), account.kind == .gitHubApp, account.host == "github.com",
+              let access = try? await flow.access(account, to: repository), access == .notInstalled
+        else { return problem }
+        return .notInstalled(host: host)
+    }
+
     /// A synchronous lookup for `TransportContext.credentials`. It blocks the calling thread until the credential
     /// is ready, so it is called only from `GitWorker`'s thread; from any other thread, a task above all, it can
     /// stall the threads Swift concurrency runs on.

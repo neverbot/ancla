@@ -35,6 +35,25 @@ final class GitController {
     private(set) var lastSynced: Date?
     var autoSave = AutoSaveSchedule()
     var pullSchedule = PullSchedule()
+    /// `user.name` and `user.email` of the repository's own configuration, when both are set.
+    private(set) var repositoryIdentity: GitIdentity?
+    /// The credential saved for the remote's host, as Settings shows it; `.unknown` until `refreshAccount()` reads
+    /// it.
+    private(set) var account: AccountState = .unknown
+    /// The identity the signed-in GitHub account suggests, once asked.
+    var gitHubIdentity: GitIdentity?
+
+    /// The credential saved for a host, without its secret.
+    enum AccountState: Equatable {
+        case unknown
+        case none
+        /// Signed in through the GitHub App, as this login when known.
+        case gitHub(login: String?)
+        /// A pasted token.
+        case token
+        /// The keychain did not let the app read it.
+        case unreadable(CredentialError)
+    }
 
     @ObservationIgnored let worker: GitWorker
     @ObservationIgnored private let credentials: AccountCredentials
@@ -52,6 +71,14 @@ final class GitController {
     /// Told the paths a sync changed in the folder because of the remote, so open notes are compared with them at
     /// once, whenever the folder's own change events arrive.
     @ObservationIgnored var onFilesChanged: (([String]) -> Void)?
+    /// The name and email address saved in the app, used when the repository has none of its own.
+    @ObservationIgnored var appIdentity: () -> GitIdentity? = { nil }
+    /// Told the identity suggested by GitHub once a commit used it, so the app keeps it.
+    @ObservationIgnored var onIdentityUsed: ((GitIdentity) -> Void)?
+    /// Told when a save the user asked for needs a name and an email address that nothing provides.
+    @ObservationIgnored var onIdentityNeeded: (() -> Void)?
+    /// GitHub was asked for its suggested identity since the account last changed.
+    @ObservationIgnored private var askedGitHubIdentity = false
 
     init(root: URL, credentials: AccountCredentials, client: any SmartHTTPClient = URLSessionSmartHTTPClient()) {
         self.root = root
@@ -68,6 +95,18 @@ final class GitController {
 
     /// Whether an operation runs or is about to.
     var isBusy: Bool { activity == .syncing || isOpening }
+
+    /// The host of the remote's HTTPS address, the one credentials are saved for; nil for any other address.
+    var remoteHost: String? {
+        guard case .https(let url, _)? = remote?.url else { return nil }
+        return url.host?.lowercased()
+    }
+
+    /// The remote's HTTPS address.
+    var remoteAddress: URL? {
+        guard case .https(let url, _)? = remote?.url else { return nil }
+        return url
+    }
 
     /// What one operation does.
     private enum Operation: Equatable {
@@ -141,16 +180,24 @@ final class GitController {
     private func readState() async throws {
         stateSequence += 1
         let sequence = stateSequence
-        let (status, remote) = try await worker.withRepository { repository in
-            (try repository.status(), try repository.remoteInfo())
+        let (status, remote, identity) = try await worker.withRepository { repository in
+            (try repository.status(), try repository.remoteInfo(), repository.configuredIdentity())
         }
         guard !isClosed, sequence == stateSequence else { return }
         apply(status: status, remote: remote)
+        if repositoryIdentity != identity { repositoryIdentity = identity }
     }
 
     private func apply(status: GitStatus, remote: RemoteInfo?) {
+        let hostChanged = remoteHost != Self.host(of: remote)
         if self.status != status { self.status = status }
         if self.remote != remote { self.remote = remote }
+        if hostChanged, account != .unknown { account = .unknown }
+    }
+
+    private static func host(of remote: RemoteInfo?) -> String? {
+        guard case .https(let url, _)? = remote?.url else { return nil }
+        return url.host?.lowercased()
     }
 
     // MARK: - Saving
@@ -215,26 +262,39 @@ final class GitController {
         var remote = self.remote
         stateSequence += 1
         let sequence = stateSequence
+        let appIdentity = self.appIdentity()
+        let gitHubIdentity = self.gitHubIdentity
+        let earlier = problem
         do {
-            let (report, used) = try await worker.withRepository { repository in
+            let (report, used, source) = try await worker.withRepository { repository in
                 let used = try repository.remoteInfo()
+                // Read afresh: the repository's own identity may have been set outside the app.
+                let resolved = GitIdentity.resolve(
+                    repository: repository.configuredIdentity(), app: appIdentity, gitHub: gitHubIdentity)
                 let request: SyncRequest
                 switch operation {
                 case .save(let reason):
                     let status = try repository.status()
                     request = SyncRequest(
                         commitMessage: reason == .syncOnly ? nil : CommitMessage.describe(status.changes),
-                        identity: repository.configuredIdentity(), push: true)
+                        identity: resolved?.identity, push: true)
                 case .pull:
                     // The identity signs a merge commit; a folder with uncommitted changes is never merged into.
-                    request = SyncRequest(commitMessage: nil, identity: repository.configuredIdentity(), push: false)
+                    request = SyncRequest(commitMessage: nil, identity: resolved?.identity, push: false)
                 }
-                return (try SyncEngine.run(request, in: repository, context: context), used)
+                return (try SyncEngine.run(request, in: repository, context: context), used, resolved?.source)
             }
             remote = used
             guard !isClosed else { return }
             if sequence == stateSequence { apply(status: report.status, remote: used) }
             problem = report.integrate.flatMap { SyncProblem(integrate: $0) }
+            // A pull commits nothing: changes a save could not commit for want of a name still need one.
+            if operation == .pull, problem == nil, earlier == .identityMissing, source == nil,
+               report.status.hasUncommittedChanges
+            {
+                problem = .identityMissing
+            }
+            if source == .gitHub, report.committed != nil, let gitHubIdentity { onIdentityUsed?(gitHubIdentity) }
             if used != nil, report.integrate != nil || operation == .pull {
                 pullSchedule.pulled(at: Date())
                 if problem == nil, report.integrate != nil { lastSynced = Date() }
@@ -250,9 +310,14 @@ final class GitController {
             if case .other = found, (try? await worker.withRepository { $0.hasInterruptedUpdate }) == true {
                 found = .unfinishedUpdate
             }
+            // A GitHub account that signs in but cannot reach the repository may lack the app's installation.
+            found = await credentials.diagnose(found, remote: remoteAddress)
             guard !isClosed else { return }
             problem = found
             Self.log.error("Syncing stopped: \(Self.describe(error), privacy: .private)")
+            if found == .identityMissing, case .save(let reason) = operation {
+                await identityMissing(after: reason)
+            }
             // A pull counts even when it failed, so a remote that fails is tried again only after a full interval.
             if remote != nil, found != .identityMissing || operation == .pull { pullSchedule.pulled(at: Date()) }
             try? await readState()
@@ -260,6 +325,96 @@ final class GitController {
         guard !isClosed else { return }
         activity = .idle
         runPendingSave()
+    }
+
+    // MARK: - Identity and account
+
+    /// A save stopped for want of a name and an email address: the signed-in GitHub account is asked for the
+    /// identity it suggests, once, and the save runs again with it; otherwise, for a save the user asked for, the
+    /// user is asked.
+    private func identityMissing(after reason: SaveReason) async {
+        if gitHubIdentity == nil, !askedGitHubIdentity, let host = remoteHost {
+            askedGitHubIdentity = true
+            if let suggested = await credentials.suggestedIdentity(for: host) {
+                guard !isClosed else { return }
+                gitHubIdentity = suggested
+                pendingSave = Self.stronger(pendingSave, reason)
+                return
+            }
+        }
+        guard !isClosed, reason == .manual else { return }
+        onIdentityNeeded?()
+    }
+
+    /// Reads the credential saved for the remote's host, for Settings. Reading may make the system ask the user.
+    func refreshAccount() async {
+        guard let host = remoteHost else {
+            account = .none
+            return
+        }
+        let found: AccountState
+        do {
+            if let stored = try await credentials.storedAccount(for: host) {
+                found = stored.kind == .gitHubApp ? .gitHub(login: stored.login) : .token
+            } else {
+                found = .none
+            }
+        } catch let error as CredentialError {
+            found = .unreadable(error)
+        } catch {
+            found = .unreadable(.unreadableAccount)
+        }
+        guard !isClosed, remoteHost == host else { return }
+        account = found
+    }
+
+    /// Tries `credential` against the remote with a fetch, offering it to `host` only. Nothing is saved.
+    func check(_ credential: HTTPCredential, host: String) async -> CredentialCheck {
+        guard isRepository, !isClosed else { return .unverified }
+        let client = self.client
+        let context = TransportContext(client: client, credential: credential, for: host)
+        do {
+            try await worker.withRepository { repository in
+                guard let remote = try repository.remoteInfo() else { return }
+                try repository.fetch(remote, context: context)
+            }
+            return .accepted
+        } catch {
+            Self.log.info("A credential was tried: \(Self.describe(error), privacy: .private)")
+            return CredentialCheck(error: error)
+        }
+    }
+
+    /// Saves `stored` for its host, then syncs with it. `identity` is the one the account suggests for commits,
+    /// when known.
+    func saveAccount(_ stored: StoredAccount, suggesting identity: GitIdentity? = nil) async throws {
+        try await credentials.save(stored)
+        guard !isClosed else { return }
+        accountChanged()
+        gitHubIdentity = identity
+        askedGitHubIdentity = identity != nil
+        account = stored.kind == .gitHubApp ? .gitHub(login: stored.login) : .token
+        syncNow()
+    }
+
+    /// Removes the credential saved for the remote's host.
+    func removeAccount() async throws {
+        guard let host = remoteHost else { return }
+        try await credentials.signOut(host: host)
+        guard !isClosed else { return }
+        accountChanged()
+        await refreshAccount()
+    }
+
+    /// Another account may suggest another identity, and earlier credential problems may no longer hold.
+    private func accountChanged() {
+        gitHubIdentity = nil
+        askedGitHubIdentity = false
+        switch problem {
+        case .needsCredential?, .signInAgain?, .notInstalled?, .repositoryNotFound?, .keychainDenied?, .keychainLocked?:
+            problem = nil
+        default: break
+        }
     }
 
     // MARK: - Pulling
@@ -279,6 +434,15 @@ final class GitController {
             isBusy: isBusy || pendingSave != nil, isMerging: isMerging, isRepositoryBusy: heldElsewhere)
         else { return }
         start(.pull)
+    }
+
+    /// The app became active again: a sync that stopped because the account could not reach the repository is
+    /// tried again, since access may have been granted on GitHub meanwhile.
+    func retryAfterActivation() {
+        switch problem {
+        case .notInstalled?, .repositoryNotFound?: syncNow()
+        default: break
+        }
     }
 
     /// The app stopped being active: coming back after `PullSchedule.awayThreshold` pulls.
@@ -329,6 +493,8 @@ final class GitController {
         var activity: SyncActivity = .idle
         var problem: SyncProblem?
         var lastSynced: Date?
+        var repositoryIdentity: GitIdentity?
+        var account: AccountState = .none
     }
 
     /// Shows `state` and stops reading the folder, so the snapshot keeps it. Only in snapshot runs.
@@ -345,6 +511,8 @@ final class GitController {
         activity = state.activity
         problem = state.problem
         lastSynced = state.lastSynced
+        repositoryIdentity = state.repositoryIdentity
+        account = state.account
     }
 
     /// An error's message for the log. Library errors are redacted already.

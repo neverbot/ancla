@@ -1,3 +1,4 @@
+import AnclaGit
 import AppKit
 
 /// Invented notes written to disk for snapshot mode.
@@ -277,5 +278,40 @@ enum SnapshotFixtures {
             try Data(text.utf8).write(to: file)
         }
         return folder
+    }
+}
+
+/// A GitHub that answers sign-in with an invented code and then either keeps waiting or lets the code expire.
+/// Snapshot runs sign in through it; nothing reaches the network.
+final class SnapshotGitHub: FormPoster, @unchecked Sendable {
+    enum Outcome { case waits, expires }
+
+    static let userCode = "WDJB-MJHT"
+    private let outcome: Outcome
+
+    init(_ outcome: Outcome) {
+        self.outcome = outcome
+    }
+
+    /// A sign-in flow that asks this GitHub, polling every `interval`.
+    static func flow(_ outcome: Outcome, interval: Duration = .milliseconds(50)) -> GitHubDeviceFlow {
+        GitHubDeviceFlow(
+            clientID: "Iv1.snapshotclient", poster: SnapshotGitHub(outcome),
+            sleep: { _ in try await Task.sleep(for: interval) })
+    }
+
+    func post(_ url: URL, form: [String: String]) async throws -> (Int, Data) {
+        let body: String
+        switch url.path {
+        case "/login/device/code":
+            body = #"{"device_code":"snapshot-device-code","user_code":"\#(Self.userCode)","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#
+        default:
+            body = outcome == .expires ? #"{"error":"expired_token"}"# : #"{"error":"authorization_pending"}"#
+        }
+        return (200, Data(body.utf8))
+    }
+
+    func get(_ url: URL, bearer: String) async throws -> (Int, Data) {
+        throw DeviceFlowError.network
     }
 }

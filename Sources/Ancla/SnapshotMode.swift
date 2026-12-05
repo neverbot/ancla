@@ -58,7 +58,7 @@ enum SnapshotMode {
     }
 
     static var steps: [Step] {
-        start + editing + blocks + links + panels + quickOpen + watching + encodings + looks + git
+        start + editing + blocks + links + panels + quickOpen + watching + encodings + looks + git + gitAccount
             + (gitClones != nil ? gitPull : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (ProcessInfo.processInfo.environment["ANCLA_MEMORY"] == "1" ? [memory] : [])
@@ -557,6 +557,71 @@ enum SnapshotMode {
         await waitUntil { workspace.git?.isBusy == false }
         workspace.git?.snapshotState(state)
         try? await Task.sleep(for: .milliseconds(100))
+    }
+
+    // MARK: - Accounts
+
+    /// The account sheets and the Settings account section, by day and by night, with a GitHub of the run's own and
+    /// credentials kept in memory.
+    private static var gitAccount: [Step] {
+        let gitHub = RemoteInfo(
+            name: "origin", url: RemoteURL("https://github.com/lorem/notes.git"),
+            pushURL: RemoteURL("https://github.com/lorem/notes.git"), remoteBranch: "main", hasUpstream: true)
+        let repositoryIdentity = GitIdentity(name: "Test Writer", email: "writer@example.invalid")
+        let sheets: [(name: String, state: GitController.SnapshotState, flow: SnapshotGitHub.Outcome?, kind: AccountSheet.Kind)] = [
+            ("sign-in-code", .init(status: gitStatus(ahead: 1), remote: gitHub, problem: .needsCredential(host: "github.com")),
+             .waits, .signIn(host: "github.com")),
+            ("sign-in-expired", .init(status: gitStatus(ahead: 1), remote: gitHub, problem: .needsCredential(host: "github.com")),
+             .expires, .signIn(host: "github.com")),
+            ("token-sheet", .init(status: gitStatus(ahead: 1), remote: gitRemote, problem: .needsCredential(host: "example.invalid")),
+             nil, .token(host: "example.invalid")),
+            ("identity-sheet", .init(status: gitStatus(changes: [GitChange(path: "readme.md", kind: .modified)]), remote: gitRemote,
+                                     problem: .identityMissing),
+             nil, .identity),
+        ]
+        let settings: [(name: String, state: GitController.SnapshotState, signIn: Bool, identity: Bool)] = [
+            ("settings-github", .init(status: gitStatus(), remote: gitHub, account: .gitHub(login: "writer")), false, true),
+            ("settings-token", .init(status: gitStatus(), remote: gitRemote, repositoryIdentity: repositoryIdentity, account: .token),
+             false, false),
+            ("settings-none", .init(status: gitStatus(), remote: gitHub, account: .none), true, false),
+        ]
+        let appearances: [Appearance] = [.day, .night]
+        return appearances.flatMap { appearance in
+            sheets.map { item in
+                note("git-\(item.name)-\(appearance.rawValue)", window: { _ in workspace?.sheet?.window }) { controller in
+                    if appearance == .night { await look(appearance: appearance) }
+                    await showGit(item.state)
+                    if let outcome = item.flow {
+                        workspace?.signInFlow = SnapshotGitHub.flow(outcome, interval: outcome == .waits ? .seconds(5) : .milliseconds(50))
+                    }
+                    workspace?.present(item.kind, on: controller.window)
+                    if case .token = item.kind {
+                        workspace?.sheet?.token?.token = "test-token-1"
+                    }
+                    try? await Task.sleep(for: .milliseconds(500))
+                    let sheet = workspace?.sheet
+                    let phase: String = sheet?.signIn.map { String(describing: $0.phase) } ?? "-"
+                    let shown: String = sheet?.window?.isVisible == true ? "shown" : "not shown"
+                    print("snapshot: git-\(item.name): sheet \(shown), sign-in \(phase)")
+                }
+            }
+        } + appearances.flatMap { appearance in
+            settings.map { item in
+                note("git-\(item.name)-\(appearance.rawValue)", window: { _ in appDelegate?.settings?.window }) { _ in
+                    if appearance == .night { await look(appearance: appearance) }
+                    if item.signIn { workspace?.signInFlow = SnapshotGitHub.flow(.waits) }
+                    if item.identity {
+                        workspace?.preferences.commitName = "Test Writer"
+                        workspace?.preferences.commitEmail = "writer@example.invalid"
+                    }
+                    await showGit(item.state)
+                    appDelegate?.showSettings(nil)
+                    try? await Task.sleep(for: .milliseconds(400))
+                    let account: String = workspace?.git.map { String(describing: $0.account) } ?? "no repository"
+                    print("snapshot: git-\(item.name): account \(account)")
+                }
+            }
+        }
     }
 
     // MARK: - Pulling
@@ -1062,6 +1127,8 @@ enum SnapshotMode {
     /// Closes every window and puts the look back to Typewriter by day, at normal size, with no pinned panels.
     private static func reset() async {
         guard let workspace else { return }
+        workspace.dismissSheet()
+        workspace.signInFlow = nil
         appDelegate?.settings?.close()
         for controller in workspace.windows.values {
             controller.quickOpen.close(restoringFocus: false)
@@ -1073,6 +1140,8 @@ enum SnapshotMode {
         let preferences = workspace.preferences
         preferences.leftPanelPinned = false
         preferences.rightPanelPinned = false
+        preferences.commitName = nil
+        preferences.commitEmail = nil
         await look(theme: .typewriter, appearance: .day, scale: TextScale.standard)
     }
 

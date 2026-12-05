@@ -34,3 +34,27 @@ extension GitRepository {
         return identity.isValid ? identity : nil
     }
 }
+
+/// Where the identity a commit is signed with came from.
+public enum IdentitySource: Equatable, Sendable {
+    /// `user.name` and `user.email` of the repository's own configuration.
+    case repository
+    /// The name and email address saved in the app.
+    case app
+    /// The GitHub account signed in: its name (or login) and its noreply address.
+    case gitHub
+}
+
+extension GitIdentity {
+    /// The identity a commit is signed with: the repository's own, otherwise the app's, otherwise the one the GitHub
+    /// account suggests. Each is trimmed and skipped when it is not valid. Nil when none is, and the user is asked.
+    public static func resolve(
+        repository: GitIdentity?, app: GitIdentity?, gitHub: GitIdentity?
+    ) -> (identity: GitIdentity, source: IdentitySource)? {
+        let candidates: [(GitIdentity?, IdentitySource)] = [(repository, .repository), (app, .app), (gitHub, .gitHub)]
+        for (identity, source) in candidates {
+            if let identity, identity.isValid { return (identity.trimmed, source) }
+        }
+        return nil
+    }
+}

@@ -45,6 +45,13 @@ final class Workspace {
     private(set) var git: GitController?
     /// The credentials of every remote host, for every folder opened.
     @ObservationIgnored let credentials: AccountCredentials
+    /// The GitHub App users sign in through; nil when the app is built without one, and only tokens are offered.
+    @ObservationIgnored let gitHubApp: GitHubApp?
+    /// Signs in to GitHub; nil when sign-in is unavailable. Snapshot runs replace it with one that never reaches
+    /// the network.
+    @ObservationIgnored var signInFlow: GitHubDeviceFlow?
+    /// The sheet shown now, on a note window or on Settings.
+    @ObservationIgnored private(set) var sheet: AccountSheet?
     /// Asks the open folder's repository, every `pullCheckInterval`, whether a pull is due.
     @ObservationIgnored private var pullTimer: Timer?
     static let pullCheckInterval: TimeInterval = 30
@@ -53,8 +60,15 @@ final class Workspace {
         self.preferences = preferences
         // Snapshot runs never read or write the keychain.
         let store: any SecretStore = SnapshotMode.isActive ? MemorySecretStore() : KeychainSecretStore()
-        credentials = AccountCredentials(store: store, flow: GitHubApp(bundle: .main).map { GitHubDeviceFlow(app: $0) })
+        gitHubApp = GitHubApp(bundle: .main)
+        let flow = gitHubApp.map { GitHubDeviceFlow(app: $0) }
+        // Snapshot runs sign in only through a GitHub of their own.
+        signInFlow = SnapshotMode.isActive ? nil : flow
+        credentials = AccountCredentials(store: store, flow: flow)
     }
+
+    /// Whether the app can sign in to GitHub.
+    var canSignInToGitHub: Bool { signInFlow != nil }
 
     // MARK: - Folder
 
@@ -120,6 +134,12 @@ final class Workspace {
             guard let self, let git, self.git === git else { return }
             self.filesChanged(FolderWatcher.Batch(changed: paths))
         }
+        git.appIdentity = { [weak self] in self?.storedIdentity }
+        git.onIdentityUsed = { [weak self] identity in self?.storeIdentity(identity) }
+        git.onIdentityNeeded = { [weak self, weak git] in
+            guard let self, let git, self.git === git else { return }
+            self.present(.identity, on: self.sheetParent)
+        }
         self.git = git
         startPullTimer()
         Task {
@@ -152,11 +172,48 @@ final class Workspace {
     /// the app was away long enough.
     func appBecameActive() {
         considerPull(becameActive: true)
+        git?.retryAfterActivation()
         git?.refreshStatus()
     }
 
     func appResignedActive() {
         git?.appResignedActive()
+    }
+
+    // MARK: - Identity and accounts
+
+    /// The name and email address saved in Settings, when both are.
+    var storedIdentity: GitIdentity? {
+        guard let name = preferences.commitName, let email = preferences.commitEmail else { return nil }
+        let identity = GitIdentity(name: name, email: email)
+        return identity.isValid ? identity.trimmed : nil
+    }
+
+    /// Saves `identity` for commits in repositories that have none of their own.
+    func storeIdentity(_ identity: GitIdentity) {
+        let trimmed = identity.trimmed
+        preferences.commitName = trimmed.name
+        preferences.commitEmail = trimmed.email
+    }
+
+    /// The window a sheet the app shows on its own attaches to: the key note window, or any note window.
+    private var sheetParent: NSWindow? {
+        (NSApp.keyWindow?.windowController as? NoteWindowController)?.window ?? windows.values.first?.window
+    }
+
+    /// Shows `sheet` on `window`, unless another one shows already.
+    func present(_ kind: AccountSheet.Kind, on window: NSWindow?) {
+        guard sheet?.window?.isVisible != true, let window, let git else { return }
+        let shown = AccountSheet(kind: kind, workspace: self, git: git)
+        sheet = shown
+        shown.present(on: window) { [weak self, weak shown] in
+            if let self, self.sheet === shown { self.sheet = nil }
+        }
+    }
+
+    /// Closes the sheet shown now, if any.
+    func dismissSheet() {
+        sheet?.close()
     }
 
     // MARK: - Changes on disk

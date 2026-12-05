@@ -441,9 +441,6 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: - Indicator and syncing
 
-    /// Whether the app can sign in to GitHub: the app's client ID is configured.
-    private static let gitHubSignIn = GitHubApp(bundle: .main) != nil
-
     /// The open folder's repository, when this note is in it.
     private var git: GitController? {
         guard let workspace, workspace.files?.root == session.files.root else { return nil }
@@ -475,8 +472,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             problem: problem)
         var summary = SyncSummary.make(
             noteEdited: session.isEdited, notePath: session.path, status: status, remote: remote,
-            activity: activity, problem: problem, gitHubSignIn: Self.gitHubSignIn)
-        summary.actions = summary.actions.filter(Self.isAvailable)
+            activity: activity, problem: problem, gitHubSignIn: workspace?.canSignInToGitHub ?? false)
+        summary.actions = summary.actions.filter(isAvailable)
         let model = syncPopover.model
         if model.summary != summary { model.summary = summary }
         let lastSynced = status == nil ? nil : git?.lastSynced
@@ -486,10 +483,12 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// The popover's actions this window can run.
-    private static func isAvailable(_ action: SyncAction) -> Bool {
+    private func isAvailable(_ action: SyncAction) -> Bool {
         switch action {
-        case .save, .syncNow, .useHTTPSAddress, .showInFinder, .keepFolder: true
-        case .signIn, .useToken, .allowAccess, .enterIdentity, .undoMerge: false
+        case .save, .syncNow, .useHTTPSAddress, .showInFinder, .keepFolder, .useToken, .enterIdentity: true
+        case .signIn: workspace?.canSignInToGitHub == true
+        case .allowAccess: workspace?.gitHubApp?.installationURL != nil
+        case .undoMerge: false
         }
     }
 
@@ -513,7 +512,19 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         case .keepFolder:
             guard let git else { return }
             Task { await git.keepFolder() }
-        case .signIn, .useToken, .allowAccess, .enterIdentity, .undoMerge:
+        case .signIn(let host):
+            syncPopover.close()
+            workspace?.present(.signIn(host: host), on: window)
+        case .useToken(let host):
+            syncPopover.close()
+            workspace?.present(.token(host: host), on: window)
+        case .enterIdentity:
+            syncPopover.close()
+            workspace?.present(.identity, on: window)
+        case .allowAccess:
+            syncPopover.close()
+            if let url = workspace?.gitHubApp?.installationURL { NSWorkspace.shared.open(url) }
+        case .undoMerge:
             break
         }
     }

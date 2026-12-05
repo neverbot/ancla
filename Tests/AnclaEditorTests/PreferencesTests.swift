@@ -101,4 +101,44 @@ import Testing
         #expect(!third.leftPanelPinned)
         #expect(third.rightPanelPinned)
     }
+
+    @Test func savingDefaults() {
+        let preferences = Preferences(defaults: defaults())
+        #expect(preferences.autoSave)
+        #expect(preferences.autoSaveQuietSeconds == 60)
+        #expect(preferences.commitName == nil)
+        #expect(preferences.commitEmail == nil)
+    }
+
+    @Test func remembersSavingAndIdentity() {
+        let store = defaults()
+        let first = Preferences(defaults: store)
+        first.autoSave = false
+        first.autoSaveQuietSeconds = 120
+        first.commitName = "Test Writer"
+        first.commitEmail = "writer@example.invalid"
+        let second = Preferences(defaults: store)
+        #expect(!second.autoSave)
+        #expect(second.autoSaveQuietSeconds == 120)
+        #expect(second.commitName == "Test Writer")
+        #expect(second.commitEmail == "writer@example.invalid")
+        second.commitName = nil
+        let third = Preferences(defaults: store)
+        #expect(third.commitName == nil)
+    }
+
+    @Test(arguments: [(1, 30), (30, 30), (45, 60), (61, 60), (100, 120), (200, 120), (250, 300), (9_000, 300)])
+    func quietPeriodIsOneOfTheChoices(asked: Int, kept: Int) {
+        let store = defaults()
+        let first = Preferences(defaults: store)
+        first.autoSaveQuietSeconds = asked
+        #expect(first.autoSaveQuietSeconds == kept)
+        store.set(asked, forKey: "autoSaveQuietSeconds")
+        let second = Preferences(defaults: store)
+        #expect(second.autoSaveQuietSeconds == kept)
+    }
+
+    @Test func quietPeriodChoices() {
+        #expect(Preferences.autoSaveQuietChoices == [30, 60, 120, 300])
+    }
 }

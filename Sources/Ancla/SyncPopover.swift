@@ -170,7 +170,7 @@ enum SyncText {
         case .signInAgain(let host):
             String(format: String(localized: "The sign-in for %@ has ended. Sign in again to sync."), host)
         case .notInstalled:
-            String(localized: "Your GitHub account does not let ancla reach this repository yet. Allow access to sync.")
+            String(localized: "ancla cannot reach this repository on GitHub yet. Allow access to it, or, if it was renamed, change the folder's remote address to the new name.")
         case .repositoryNotFound(let host):
             host == "github.com"
                 ? String(localized: "GitHub does not show this repository to your account. It may have been renamed, or ancla may need access to it.")
@@ -178,7 +178,7 @@ enum SyncText {
         case .keychainLocked:
             String(localized: "The keychain is locked. Unlock it, then sync again.")
         case .keychainDenied:
-            String(localized: "ancla was not allowed to read the saved sign-in. Sync again and choose Always Allow when macOS asks.")
+            String(localized: "macOS asks again after each update of ancla before it reads the saved sign-in, and access was not allowed. Sync again and choose Always Allow.")
         case .identityMissing:
             String(localized: "Saving needs a name and an email address to record in the history.")
         case .offline:
