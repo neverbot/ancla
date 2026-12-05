@@ -22,6 +22,16 @@ public enum SyncProblem: Equatable, Sendable {
     case identityMissing
     /// The remote could not be reached.
     case offline
+    /// The sync was stopped before it finished.
+    case cancelled
+    /// The remote moved again while the sync was bringing in its changes; trying again usually works.
+    case remoteMovedAgain
+    /// The remote's server has no repository at the address, or does not show it to this account. On github.com it
+    /// can also mean the app is not installed on the repository.
+    case repositoryNotFound(host: String)
+    /// An operation started outside the app (a rebase, a cherry-pick…) holds the repository until it is finished
+    /// there.
+    case repositoryBusy(operation: String)
     /// Bringing in the remote's changes would overwrite unsaved work in these paths; it waits for the next save.
     case blockedByLocalChanges([String])
     /// The remote's changes touch these paths in a way the user applies.
@@ -32,6 +42,18 @@ public enum SyncProblem: Equatable, Sendable {
     case interruptedUpdate(InterruptedUpdate)
     /// Any other failure, its message redacted.
     case other(String)
+
+    /// The problem the indicator shows: an operation started outside the app while it holds the repository,
+    /// otherwise `problem`.
+    public init?(status: GitStatus?, problem: SyncProblem? = nil) {
+        if let status, case .other(let operation) = status.state {
+            self = .repositoryBusy(operation: operation)
+        } else if let problem {
+            self = problem
+        } else {
+            return nil
+        }
+    }
 
     /// The problem a result of bringing in the remote's changes leaves; nil when there is none. Conflicts are not a
     /// problem here: the repository's status shows them.
@@ -70,7 +92,12 @@ public enum SyncProblem: Equatable, Sendable {
                 self = host.map { .needsCredential(host: $0) } ?? .other(error.message)
             case .notInstalled:
                 self = host.map { .notInstalled(host: $0) } ?? .other(error.message)
+            case .remoteNotFound:
+                self = host.map { .repositoryNotFound(host: $0) } ?? .other(error.message)
             case .network, .timeout: self = .offline
+            case .cancelled: self = .cancelled
+            // The sync engine retries a refused push once; a second refusal ends here.
+            case .nonFastForward: self = .remoteMovedAgain
             case .identityMissing: self = .identityMissing
             case .unsupportedRemote:
                 if let remote, !remote.url.isReachable {
@@ -91,11 +118,11 @@ public enum SyncProblem: Equatable, Sendable {
         host.map { .signInAgain(host: $0) } ?? .other(message)
     }
 
-    /// Whether the indicator says "Not synced". A pull blocked by unsaved work waits for the save, and an
-    /// interrupted update that finished or put every path back leaves nothing to do.
+    /// Whether the indicator says "Not synced". A pull blocked by unsaved work waits for the save, a cancelled sync
+    /// was stopped on purpose, and an interrupted update that finished or put every path back leaves nothing to do.
     public var marksNotSynced: Bool {
         switch self {
-        case .blockedByLocalChanges: false
+        case .blockedByLocalChanges, .cancelled: false
         case .interruptedUpdate(.completed): false
         case .interruptedUpdate(.rolledBack(let unrestored)): !unrestored.isEmpty
         default: true
@@ -133,14 +160,17 @@ public struct SyncIndicatorState: Equatable, Sendable {
     }
 
     /// `status` is nil for a folder that is not a repository: only the dot shows, filled while the note has unwritten
-    /// edits. A conflict hides the arrows and the "Not synced" words, since resolving it comes first. Arrows show
-    /// only when the repository has a remote.
+    /// edits. An operation started outside the app shows "Not synced" whatever the sync reported, and its conflicts
+    /// do not show as the app's own. Otherwise a conflict hides the arrows and the "Not synced" words, since
+    /// resolving it comes first. Arrows show only when the repository has a remote.
     public static func make(
         noteEdited: Bool, status: GitStatus?, hasRemote: Bool, activity: SyncActivity, problem: SyncProblem?
     ) -> SyncIndicatorState {
         guard let status else { return SyncIndicatorState(dot: noteEdited ? .filled : .hollow) }
         let syncing = activity == .syncing
-        if !status.conflicts.isEmpty || status.state == .merging {
+        let problem = SyncProblem(status: status, problem: problem)
+        let heldElsewhere = if case .other = status.state { true } else { false }
+        if !heldElsewhere, !status.conflicts.isEmpty || status.state == .merging {
             return SyncIndicatorState(dot: .conflict, isSyncing: syncing)
         }
         return SyncIndicatorState(

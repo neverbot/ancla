@@ -283,7 +283,7 @@ final class HTTPSubtransport {
             let reason = Self.text(of: response, secret: credential?.secret)
             throw GitError(kind: .authentication, message: "The remote refused access" + (reason.isEmpty ? "." : ": \(reason)"))
         case 404:
-            throw GitError(kind: .notFound, message: "The remote repository was not found.")
+            throw GitError(kind: .remoteNotFound, message: "The remote repository was not found.")
         case 300..<400:
             throw GitError(kind: .network, message: "The remote redirected to an address that is not allowed.")
         default:

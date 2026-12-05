@@ -46,12 +46,31 @@ import Testing
     @Test func anEditDuringASaveStaysDue() {
         var schedule = AutoSaveSchedule()
         schedule.edited(at: at(0))
-        // The save captured the text at 60 s; the user typed again at 61 s while it ran.
+        let captured = schedule.generation
+        // The user typed again while the save ran.
         schedule.edited(at: at(61))
-        schedule.saved(editsUpTo: at(60))
+        schedule.saved(upTo: captured)
         #expect(schedule.dueDate() == at(121))
-        schedule.saved(editsUpTo: at(121))
+        schedule.saved(upTo: schedule.generation)
         #expect(schedule.dueDate() == nil)
+    }
+
+    @Test func aClockSetBackDoesNotLoseAnEdit() {
+        var schedule = AutoSaveSchedule()
+        schedule.edited(at: at(100))
+        let captured = schedule.generation
+        schedule.edited(at: at(40))
+        #expect(schedule.lastEdit == at(40))
+        #expect(schedule.dueDate() == at(100))
+        schedule.saved(upTo: captured)
+        #expect(schedule.dueDate() == at(100))
+    }
+
+    @Test func notDueWhileAnotherOperationHoldsTheRepository() {
+        var schedule = AutoSaveSchedule()
+        schedule.edited(at: at(0))
+        #expect(schedule.isDue(now: at(60), repositoryBusy: true) == false)
+        #expect(schedule.isDue(now: at(60), repositoryBusy: false))
     }
 
     @Test func otherQuietPeriods() {

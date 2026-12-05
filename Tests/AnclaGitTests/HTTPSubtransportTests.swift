@@ -282,7 +282,7 @@ private let goodCredential = HTTPCredential(username: "test", secret: secret)
         let remote = try HTTPRemote()
         try remote.setOrigin(of: remote.a, to: "https://\(remote.backend.host)/missing.git")
         let error = #expect(throws: GitError.self) { try remote.fetchA(remote.context()) }
-        #expect(error?.kind == .notFound)
+        #expect(error?.kind == .remoteNotFound)
     }
 
     @Test func aCutAnswerLeavesTheRepositoryAsItWas() throws {
@@ -676,6 +676,6 @@ final class Collected<Value: Sendable>: @unchecked Sendable {
                 client: HTTPBackend.client(), credential: goodCredential, for: "github.com"
             ))
         }
-        #expect(error?.kind == .notFound)
+        #expect(error?.kind == .remoteNotFound)
     }
 }

@@ -9,16 +9,19 @@ public struct AutoSaveSchedule: Equatable, Sendable {
 
     public var isEnabled: Bool
     public var quietPeriod: Duration
-    /// The latest edit not yet saved.
+    /// When the latest edit not yet saved was made.
     public private(set) var lastEdit: Date?
+    /// Counts edits; a save records the value it saw, so an edit made while it ran stays due whatever the clock says.
+    public private(set) var generation = 0
 
     public init(isEnabled: Bool = true, quietPeriod: Duration = AutoSaveSchedule.defaultQuietPeriod) {
         self.isEnabled = isEnabled
         self.quietPeriod = quietPeriod
     }
 
+    /// The quiet period runs from `date`, even when the clock was set back since the previous edit.
     public mutating func edited(at date: Date) {
-        if let lastEdit, lastEdit > date { return }
+        generation &+= 1
         lastEdit = date
     }
 
@@ -27,9 +30,9 @@ public struct AutoSaveSchedule: Equatable, Sendable {
         lastEdit = nil
     }
 
-    /// A save captured the text as it was at `date`; an edit made after it stays due.
-    public mutating func saved(editsUpTo date: Date) {
-        if let lastEdit, lastEdit <= date { self.lastEdit = nil }
+    /// A save captured the text when `generation` had this value; an edit made after it stays due.
+    public mutating func saved(upTo generation: Int) {
+        if generation == self.generation { lastEdit = nil }
     }
 
     /// When the next automatic save is due; nil when off or nothing is waiting.
@@ -38,8 +41,10 @@ public struct AutoSaveSchedule: Equatable, Sendable {
         return lastEdit.addingTimeInterval(Self.seconds(quietPeriod))
     }
 
-    public func isDue(now: Date) -> Bool {
-        guard let due = dueDate() else { return false }
+    /// Whether an automatic save should start now. Never while an operation started outside the app (a rebase, a
+    /// cherry-pick…) holds the repository.
+    public func isDue(now: Date, repositoryBusy: Bool = false) -> Bool {
+        guard !repositoryBusy, let due = dueDate() else { return false }
         return now >= due
     }
 

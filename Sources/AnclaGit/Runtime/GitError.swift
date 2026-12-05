@@ -18,6 +18,8 @@ public struct GitError: Error, Equatable, Sendable, CustomStringConvertible {
         case authentication
         /// The account can sign in but cannot reach the repository.
         case notInstalled
+        /// The remote's server has no repository at the address, or does not show it to this account.
+        case remoteNotFound
         case network
         case timeout
         case cancelled

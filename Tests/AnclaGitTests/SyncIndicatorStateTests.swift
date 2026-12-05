@@ -79,6 +79,7 @@ import Testing
             .needsManualUpdate(["dolor"], .fileFolder), .needsManualUpdate(["vendor"], .submodule),
             .incomplete(["alpha.md"]), .interruptedUpdate(.rolledBack(unrestored: ["alpha.md"])),
             .interruptedUpdate(.abandoned(.headMovedElsewhere)), .interruptedUpdate(.abandoned(.unreadable)),
+            .remoteMovedAgain, .repositoryNotFound(host: "github.com"), .repositoryBusy(operation: "rebase"),
             .other("The remote hung up."),
         ]
         for problem in problems {
@@ -90,11 +91,25 @@ import Testing
     @Test func problemsThatOnlyWait() {
         let waiting: [SyncProblem] = [
             .blockedByLocalChanges(["alpha.md"]), .interruptedUpdate(.completed), .interruptedUpdate(.rolledBack(unrestored: [])),
+            .cancelled,
         ]
         for problem in waiting {
             let shown = make(noteEdited: true, status: status(behind: 2), problem: problem)
             #expect(shown == state(.filled, behind: 2), "\(problem)")
         }
+    }
+
+    @Test func anOperationStartedElsewhere() {
+        let rebasing = status(changes: [edit], conflicts: ["beta.md"], ahead: 1, state: .other("rebase"))
+        #expect(make(status: rebasing) == state(.filled, ahead: 1, notSynced: true))
+        #expect(make(status: rebasing, problem: .blockedByLocalChanges(["alpha.md"])) == state(.filled, ahead: 1, notSynced: true))
+        #expect(SyncProblem(status: rebasing) == .repositoryBusy(operation: "rebase"))
+        #expect(SyncProblem(status: rebasing, problem: .offline) == .repositoryBusy(operation: "rebase"))
+        // Once the operation is over, the sync's own problem is back.
+        #expect(SyncProblem(status: status(), problem: .offline) == .offline)
+        #expect(SyncProblem(status: status(), problem: nil) == nil)
+        #expect(SyncProblem(status: status(state: .merging), problem: nil) == nil)
+        #expect(SyncProblem(status: nil, problem: .offline) == .offline)
     }
 
     // MARK: Problems from integrate results
@@ -146,6 +161,10 @@ import Testing
         #expect(problem(.timeout) == .offline)
         #expect(problem(.identityMissing) == .identityMissing)
         #expect(problem(.notFound) == .other("Lorem failed."))
+        #expect(problem(.cancelled) == .cancelled)
+        #expect(problem(.nonFastForward) == .remoteMovedAgain)
+        #expect(problem(.remoteNotFound, host: "github.com") == .repositoryNotFound(host: "github.com"))
+        #expect(problem(.remoteNotFound, host: nil) == .other("Lorem failed."))
         #expect(problem(.authentication, host: nil) == .other("Lorem failed."))
     }
 
