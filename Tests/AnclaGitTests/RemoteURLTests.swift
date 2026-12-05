@@ -83,6 +83,15 @@ import Testing
         #expect(RemoteURL("git@[git.example.invalid]:notes.git") == .ssh(host: "git.example.invalid", path: "notes.git"))
     }
 
+    @Test func hostsAreLowercase() {
+        #expect(RemoteURL("HTTPS://Lorem@GitHub.com:8443/Example/Notes.git")
+            == .https(URL(string: "https://github.com:8443/Example/Notes.git")!, username: "Lorem"))
+        #expect(RemoteURL("HTTP://Example.INVALID/Notes.git") == .insecureHTTP(URL(string: "http://example.invalid/Notes.git")!))
+        #expect(RemoteURL("SSH://git@GitHub.com/Example/Notes.git") == .ssh(host: "github.com", path: "/Example/Notes.git"))
+        #expect(RemoteURL("git@GitHub.COM:Example/Notes.git") == .ssh(host: "github.com", path: "Example/Notes.git"))
+        #expect(RemoteURL("GIT://Example.INVALID/notes.git") == .gitProtocol(host: "example.invalid"))
+    }
+
     @Test func others() {
         #expect(RemoteURL("http://example.invalid/notes.git") == .insecureHTTP(URL(string: "http://example.invalid/notes.git")!))
         #expect(RemoteURL("git://example.invalid/notes.git") == .gitProtocol(host: "example.invalid"))

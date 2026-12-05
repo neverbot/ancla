@@ -75,6 +75,8 @@ public enum RemoteURL: Equatable, Sendable {
             userinfo = authority[..<at]
             hostAndPort = authority[authority.index(after: at)...]
         }
+        // Host names compare without regard to case; a lowercase one makes host checks plain string comparisons.
+        hostAndPort = Substring(hostAndPort.lowercased())
         switch scheme {
         case "https", "http":
             guard !hostAndPort.isEmpty, let url = URL(string: "\(scheme)://\(hostAndPort)\(tail)"), let host = url.host, !host.isEmpty
@@ -196,21 +198,40 @@ extension GitRepository {
         var remote: OpaquePointer?
         try GitError.call { git_remote_lookup(&remote, pointer, chosen) }
         defer { git_remote_free(remote) }
-        let url = RemoteURL(git_remote_url(remote).map { String(cString: $0) } ?? "")
+        // Both addresses come back with `insteadOf` and `pushInsteadOf` applied: what the library connects to.
+        guard let address = git_remote_url(remote).map({ String(cString: $0) }) else { return nil }
+        let url = RemoteURL(address)
         let pushURL = git_remote_pushurl(remote).map { RemoteURL(String(cString: $0)) } ?? url
         return RemoteInfo(name: chosen, url: url, pushURL: pushURL, remoteBranch: remoteBranch, hasUpstream: hasUpstream)
     }
 
     /// Rewrites the remote's URL in `.git/config`; used only after the user asks for it. Takes only an HTTPS address
-    /// without a user name or password, and only for a remote that exists.
+    /// without a user name or password, only for a remote that exists, and only when the repository's `insteadOf`
+    /// and `pushInsteadOf` settings leave it an HTTPS address; otherwise throws and writes nothing.
     public func setRemoteURL(_ name: String, to url: URL) throws {
-        guard url.user == nil, url.password == nil, case .https(_, username: nil) = RemoteURL(url.absoluteString) else {
+        let address = url.absoluteString
+        guard url.user == nil, url.password == nil, case .https(_, username: nil) = RemoteURL(address) else {
             throw GitError(kind: .unsupportedRemote, message: "Only an HTTPS address without a user name or password can be set.")
         }
         var remote: OpaquePointer?
         try GitError.call { git_remote_lookup(&remote, pointer, name) }
+        let hasPushURL = !((try? configString("remote.\(name).pushurl")) ?? nil ?? "").isEmpty
         git_remote_free(remote)
-        try GitError.call { git_remote_set_url(pointer, name, url.absoluteString) }
+        // An anonymous remote gets the same address rewriting a configured one does.
+        var probe: OpaquePointer?
+        try GitError.call { git_remote_create_anonymous(&probe, pointer, address) }
+        defer { git_remote_free(probe) }
+        let fetchURL = git_remote_url(probe).map { RemoteURL(String(cString: $0)) }
+        let pushURL = hasPushURL ? nil : git_remote_pushurl(probe).map { RemoteURL(String(cString: $0)) }
+        for effective in [fetchURL, pushURL].compactMap({ $0 }) {
+            guard case .https = effective else {
+                throw GitError(
+                    kind: .unsupportedRemote,
+                    message: "This repository's settings rewrite the HTTPS address to one that is not HTTPS."
+                )
+            }
+        }
+        try GitError.call { git_remote_set_url(pointer, name, address) }
     }
 
     private func remoteNames() throws -> [String] {

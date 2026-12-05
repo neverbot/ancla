@@ -172,6 +172,78 @@ import Testing
         #expect(info.url == .ssh(host: "github.com", path: "example/notes.git"))
     }
 
+    @Test func remoteWithoutAURLIsNone() throws {
+        let scratch = try Scratch()
+        try Fixture.initRepository(at: scratch.url)
+        try setConfig(["remote.origin.pushurl": "https://git.example.invalid/notes.git"], in: scratch.url)
+        let repository = try #require(try GitRepository.open(scratch.url))
+        #expect(try repository.remoteInfo() == nil)
+    }
+
+    @Test func remoteWithAnEmptyURLIsNone() throws {
+        let scratch = try Scratch()
+        try Fixture.initRepository(at: scratch.url)
+        try setConfig(["remote.origin.url": ""], in: scratch.url)
+        let repository = try #require(try GitRepository.open(scratch.url))
+        #expect(try repository.remoteInfo() == nil)
+    }
+
+    @Test func insteadOfRewritesBothAddresses() throws {
+        let scratch = try Scratch()
+        try Fixture.initRepository(at: scratch.url)
+        try addRemote("origin", "short:notes.git", in: scratch.url)
+        try setConfig(["url.https://git.example.invalid/.insteadOf": "short:"], in: scratch.url)
+        let repository = try #require(try GitRepository.open(scratch.url))
+        let info = try #require(try repository.remoteInfo())
+        let expected = RemoteURL.https(URL(string: "https://git.example.invalid/notes.git")!)
+        #expect(info.url == expected)
+        #expect(info.pushURL == expected)
+    }
+
+    @Test func pushInsteadOfRewritesOnlyThePushAddress() throws {
+        let scratch = try Scratch()
+        try Fixture.initRepository(at: scratch.url)
+        try addRemote("origin", "https://git.example.invalid/notes.git", in: scratch.url)
+        try setConfig(["url.git@git.example.invalid:.pushInsteadOf": "https://git.example.invalid/"], in: scratch.url)
+        let repository = try #require(try GitRepository.open(scratch.url))
+        let info = try #require(try repository.remoteInfo())
+        #expect(info.url == .https(URL(string: "https://git.example.invalid/notes.git")!))
+        #expect(info.pushURL == .ssh(host: "git.example.invalid", path: "notes.git"))
+    }
+
+    @Test func explicitPushURLGetsInsteadOf() throws {
+        let scratch = try Scratch()
+        try Fixture.initRepository(at: scratch.url)
+        try addRemote("origin", "https://git.example.invalid/notes.git", in: scratch.url)
+        try setConfig([
+            "remote.origin.pushurl": "short:mirror.git",
+            "url.https://mirror.example.invalid/.insteadOf": "short:",
+        ], in: scratch.url)
+        let repository = try #require(try GitRepository.open(scratch.url))
+        let info = try #require(try repository.remoteInfo())
+        #expect(info.pushURL == .https(URL(string: "https://mirror.example.invalid/mirror.git")!))
+    }
+
+    @Test(arguments: [
+        "url.git@github.com:.insteadOf",
+        "url.git@github.com:.pushInsteadOf",
+    ])
+    func setRemoteURLRefusesAnAddressRewrittenAwayFromHTTPS(key: String) throws {
+        let scratch = try Scratch()
+        try Fixture.initRepository(at: scratch.url)
+        try addRemote("origin", "git@github.com:example/notes.git", in: scratch.url)
+        try setConfig([key: "https://github.com/"], in: scratch.url)
+        let config = scratch.path(".git/config")
+        let before = try Data(contentsOf: config)
+        let repository = try #require(try GitRepository.open(scratch.url))
+        let error = #expect(throws: GitError.self) {
+            try repository.setRemoteURL("origin", to: URL(string: "https://github.com/example/notes.git")!)
+        }
+        #expect(error?.kind == .unsupportedRemote)
+        let after = try Data(contentsOf: config)
+        #expect(after == before)
+    }
+
     private func addRemote(_ name: String, _ url: String, in root: URL) throws {
         try Fixture.withRepository(root) { repo in
             var remote: OpaquePointer?
