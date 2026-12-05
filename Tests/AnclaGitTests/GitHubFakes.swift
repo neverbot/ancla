@@ -35,7 +35,7 @@ final class TestClock: @unchecked Sendable {
 
 /// A GitHub that answers from a script: each call takes the first unused answer for its address.
 final class FakePoster: FormPoster, @unchecked Sendable {
-    struct Answer {
+    struct Answer: Sendable {
         let url: String
         let status: Int
         let body: String
@@ -133,6 +133,33 @@ final class CountingStore: SecretStore, @unchecked Sendable {
         lock.withLock { deleteCount += 1 }
         try inner.delete(account: account)
     }
+}
+
+/// A memory store whose next `failures` writes fail as a locked keychain would.
+final class FailingStore: SecretStore, @unchecked Sendable {
+    private let inner = MemorySecretStore()
+    private let lock = NSLock()
+    private var remaining: Int
+
+    init(failures: Int) { remaining = failures }
+
+    var failures: Int {
+        get { lock.withLock { remaining } }
+        set { lock.withLock { remaining = newValue } }
+    }
+
+    func read(account: String) throws -> Data? { try inner.read(account: account) }
+
+    func write(_ data: Data, account: String) throws {
+        let fail = lock.withLock {
+            defer { remaining = max(remaining - 1, 0) }
+            return remaining > 0
+        }
+        if fail { throw CredentialError.keychainLocked }
+        try inner.write(data, account: account)
+    }
+
+    func delete(account: String) throws { try inner.delete(account: account) }
 }
 
 enum GitHubScript {

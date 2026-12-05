@@ -105,6 +105,82 @@ import Testing
         #expect(stored?.refreshToken == "test-refresh-1")
     }
 
+    @Test(arguments: [
+        FakePoster.Answer.json(GitHubScript.tokenURL, "Service Unavailable", status: 503),
+        FakePoster.Answer.json(GitHubScript.tokenURL, "not json", status: 200),
+        FakePoster.Answer.json(GitHubScript.tokenURL, #"{"error":"incorrect_device_code"}"#),
+    ])
+    func aFailedRefreshKeepsATokenThatStillWorks(answer: FakePoster.Answer) async throws {
+        let clock = TestClock(start: start)
+        let accounts = credentials(MemorySecretStore(), FakePoster([answer]), clock)
+        try await accounts.save(gitHubAccount(expiresIn: 60))
+        let credential = try await accounts.credential(for: "github.com")
+        #expect(credential?.secret == "test-access-1")
+    }
+
+    @Test func anUnknownClientIDIsReportedEvenWithAWorkingToken() async throws {
+        let clock = TestClock(start: start)
+        let poster = FakePoster([.json(GitHubScript.tokenURL, #"{"error":"incorrect_client_credentials"}"#)])
+        let accounts = credentials(MemorySecretStore(), poster, clock)
+        try await accounts.save(gitHubAccount(expiresIn: 60))
+        await #expect(throws: DeviceFlowError.badClientID) { try await accounts.credential(for: "github.com") }
+    }
+
+    @Test func aFailedRefreshWaitsAMinuteBeforeTheNextOne() async throws {
+        let clock = TestClock(start: start)
+        let poster = FakePoster([
+            .fail(GitHubScript.tokenURL, .network),
+            .json(GitHubScript.tokenURL, GitHubScript.token("test-access-2", refresh: "test-refresh-2")),
+        ])
+        let accounts = credentials(MemorySecretStore(), poster, clock)
+        try await accounts.save(gitHubAccount(expiresIn: 4 * 60))
+        _ = try await accounts.credential(for: "github.com")
+        clock.advance(by: 59)
+        let waiting = try await accounts.credential(for: "github.com")
+        #expect(waiting?.secret == "test-access-1")
+        #expect(poster.urls.count == 1)
+        clock.advance(by: 2)
+        let renewed = try await accounts.credential(for: "github.com")
+        #expect(renewed?.secret == "test-access-2")
+        #expect(poster.urls.count == 2)
+    }
+
+    @Test func aStoreFailureAfterARefreshIsRetriedOnce() async throws {
+        let clock = TestClock(start: start)
+        let store = FailingStore(failures: 0)
+        let poster = FakePoster([.json(GitHubScript.tokenURL, GitHubScript.token("test-access-2", refresh: "test-refresh-2"))])
+        let accounts = credentials(store, poster, clock)
+        try await accounts.save(gitHubAccount(expiresIn: 60))
+        store.failures = 1
+        let lookup = try await accounts.lookup(for: "github.com")
+        #expect(lookup.credential?.secret == "test-access-2")
+        #expect(lookup.storeError == nil)
+        let stored = try StoredAccount(encoded: try #require(try store.read(account: "github.com")))
+        #expect(stored.refreshToken == "test-refresh-2")
+    }
+
+    @Test func aRenewalTheStoreRefusesIsUsedFromMemory() async throws {
+        let clock = TestClock(start: start)
+        let store = FailingStore(failures: 0)
+        let poster = FakePoster([.json(GitHubScript.tokenURL, GitHubScript.token("test-access-2", refresh: "test-refresh-2"))])
+        let accounts = credentials(store, poster, clock)
+        try await accounts.save(gitHubAccount(expiresIn: 60))
+        store.failures = 10
+        let lookup = try await accounts.lookup(for: "github.com")
+        #expect(lookup.credential?.secret == "test-access-2")
+        #expect(lookup.storeError == .keychainLocked)
+        let onDisk = try StoredAccount(encoded: try #require(try store.read(account: "github.com")))
+        #expect(onDisk.refreshToken == "test-refresh-1")
+        let again = try await accounts.lookup(for: "github.com")
+        #expect(again.credential?.secret == "test-access-2")
+        #expect(poster.urls.count == 1)
+        store.failures = 0
+        let saved = try await accounts.lookup(for: "github.com")
+        #expect(saved.storeError == nil)
+        let nowOnDisk = try StoredAccount(encoded: try #require(try store.read(account: "github.com")))
+        #expect(nowOnDisk.refreshToken == "test-refresh-2")
+    }
+
     @Test func aNetworkFailureWithAnExpiredTokenIsReported() async throws {
         let clock = TestClock(start: start)
         let poster = FakePoster([.fail(GitHubScript.tokenURL, .network)])
@@ -181,7 +257,7 @@ import Testing
         GitHubStubProtocol.register(host: host, handler)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [GitHubStubProtocol.self]
-        return URLSessionFormPoster(configuration: configuration)
+        return URLSessionFormPoster(configuration: configuration, apiHost: host)
     }
 
     @Test func postsAnEncodedFormAskingForJSON() async throws {
@@ -234,6 +310,29 @@ import Testing
         await #expect(throws: DeviceFlowError.self) {
             try await poster.post(URL(string: "http://github.example.invalid/login/device/code")!, form: [:])
         }
+    }
+
+    @Test func aDeclaredOversizedAnswerIsRefused() async {
+        let host = "stub-\(UUID().uuidString.lowercased()).example.invalid"
+        let poster = poster(host) { _ in (200, ["Content-Length": "\(URLSessionFormPoster.responseLimit + 1)"], Data("{}".utf8)) }
+        await #expect(throws: DeviceFlowError.self) { try await poster.post(URL(string: "https://\(host)/x")!, form: [:]) }
+    }
+
+    @Test func aTokenGoesOnlyToTheAPIHost() async {
+        let host = "stub-\(UUID().uuidString.lowercased()).example.invalid"
+        let other = "stub-\(UUID().uuidString.lowercased()).example.invalid"
+        let seen = StubRecorder()
+        GitHubStubProtocol.register(host: other) { request in
+            seen.record(request)
+            return (200, [:], Data("{}".utf8))
+        }
+        let poster = poster(host) { _ in (200, [:], Data("{}".utf8)) }
+        await #expect(throws: DeviceFlowError.self) { try await poster.get(URL(string: "https://\(other)/user")!, bearer: "test-access-1") }
+        #expect(seen.requests.isEmpty)
+    }
+
+    @Test func theDefaultAPIHostIsGitHubs() {
+        #expect(URLSessionFormPoster().apiHost == "api.github.com")
     }
 
     @Test func oversizedAnswersAreRefused() async {

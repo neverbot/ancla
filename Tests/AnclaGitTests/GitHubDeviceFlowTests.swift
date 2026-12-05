@@ -192,15 +192,16 @@ import Testing
         await #expect(throws: CredentialError.signInAgain) { try await flow(poster, clock).refresh(old) }
     }
 
-    @Test func anExpiredRefreshTokenAsksToSignInAgainWithoutAsking() async {
+    @Test func aPassedRefreshExpiryStillAsksGitHub() async throws {
         let clock = TestClock(start: start)
-        let poster = FakePoster([])
+        let poster = FakePoster([.json(GitHubScript.tokenURL, GitHubScript.token("test-access-2", refresh: "test-refresh-2"))])
         let old = StoredAccount(
             host: "github.com", kind: .gitHubApp, username: "x-access-token", accessToken: "test-access-1",
             refreshToken: "test-refresh-1", refreshExpiry: start
         )
-        await #expect(throws: CredentialError.signInAgain) { try await flow(poster, clock).refresh(old) }
-        #expect(poster.urls.isEmpty)
+        let renewed = try await flow(poster, clock).refresh(old)
+        #expect(renewed.accessToken == "test-access-2")
+        #expect(poster.urls == [GitHubScript.tokenURL])
     }
 
     @Test func profileSuggestsTheNoReplyAddress() async throws {
@@ -270,6 +271,14 @@ import Testing
 
     @Test func notInstalledAnywhere() async throws {
         let poster = FakePoster([.json(installations, #"{"total_count":0,"installations":[]}"#)])
+        let access = try await flow(poster).access(account, to: repository)
+        #expect(access == .notInstalled)
+    }
+
+    @Test func installationsWithoutALoginAreSkipped() async throws {
+        let poster = FakePoster([
+            .json(installations, #"{"total_count":2,"installations":[{"id":3,"account":{"slug":"lorem-enterprise"},"repository_selection":"all"},{"id":4,"repository_selection":"all"}]}"#)
+        ])
         let access = try await flow(poster).access(account, to: repository)
         #expect(access == .notInstalled)
     }

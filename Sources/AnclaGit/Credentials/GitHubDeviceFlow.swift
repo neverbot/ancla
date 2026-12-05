@@ -16,10 +16,17 @@ public final class URLSessionFormPoster: FormPoster, @unchecked Sendable {
     static let userAgent = "ancla"
 
     private let session: URLSession
+    /// The only host a bearer token is sent to.
+    let apiHost: String
 
     /// `configuration` replaces the default ephemeral one; tests pass one with their own protocol classes. Its
     /// cookie, cache and credential settings are overridden.
-    public init(configuration: URLSessionConfiguration? = nil) {
+    public convenience init(configuration: URLSessionConfiguration? = nil) {
+        self.init(configuration: configuration, apiHost: "api.github.com")
+    }
+
+    init(configuration: URLSessionConfiguration?, apiHost: String) {
+        self.apiHost = apiHost
         let configuration = configuration ?? URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 60
@@ -47,7 +54,11 @@ public final class URLSessionFormPoster: FormPoster, @unchecked Sendable {
         return try await send(request)
     }
 
+    /// Refuses any host but GitHub's API, so the token never goes anywhere else.
     public func get(_ url: URL, bearer: String) async throws -> (Int, Data) {
+        guard url.host?.lowercased() == apiHost, url.port == nil else {
+            throw DeviceFlowError.unexpected("Tokens are sent only to GitHub's API.")
+        }
         var request = try Self.request(url)
         request.httpMethod = "GET"
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -66,10 +77,25 @@ public final class URLSessionFormPoster: FormPoster, @unchecked Sendable {
     }
 
     private func send(_ request: URLRequest) async throws -> (Int, Data) {
-        let data: Data
+        let tooLarge = DeviceFlowError.unexpected("GitHub's answer was too large.")
+        var data = Data()
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            let (bytes, head) = try await session.bytes(for: request)
+            response = head
+            if head.expectedContentLength > Int64(Self.responseLimit) {
+                bytes.task.cancel()
+                throw tooLarge
+            }
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count > Self.responseLimit {
+                    bytes.task.cancel()
+                    throw tooLarge
+                }
+            }
+        } catch let error as DeviceFlowError {
+            throw error
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch is CancellationError {
@@ -79,7 +105,7 @@ public final class URLSessionFormPoster: FormPoster, @unchecked Sendable {
             throw DeviceFlowError.network
         }
         guard let http = response as? HTTPURLResponse else { throw DeviceFlowError.network }
-        guard data.count <= Self.responseLimit else { throw DeviceFlowError.unexpected("GitHub's answer was too large.") }
+        guard data.count <= Self.responseLimit else { throw tooLarge }
         return (http.statusCode, data)
     }
 
@@ -251,10 +277,10 @@ public struct GitHubDeviceFlow: Sendable {
     }
 
     /// Renews the account's tokens. GitHub retires the old refresh token at once, so the caller stores the
-    /// result before using it. `CredentialError.signInAgain` when the refresh token is missing, expired or refused.
+    /// result before using it. `CredentialError.signInAgain` when the refresh token is missing or GitHub refuses it;
+    /// the local clock alone never decides that it expired.
     public func refresh(_ account: StoredAccount) async throws -> StoredAccount {
         guard let refreshToken = account.refreshToken, !refreshToken.isEmpty else { throw CredentialError.signInAgain }
-        if let expiry = account.refreshExpiry, now() >= expiry { throw CredentialError.signInAgain }
         let (status, data) = try await poster.post(
             Self.tokenURL, form: ["client_id": clientID, "grant_type": "refresh_token", "refresh_token": refreshToken]
         )
@@ -288,7 +314,7 @@ public struct GitHubDeviceFlow: Sendable {
     public func access(_ account: StoredAccount, to repository: GitHubRepository) async throws -> GitHubRepositoryAccess {
         let installations = try await pages(InstallationsAnswer.self, path: "/user/installations", account: account) { $0.installations }
         let owner = repository.owner.lowercased()
-        for installation in installations where installation.account?.login.lowercased() == owner {
+        for installation in installations where installation.account?.login?.lowercased() == owner {
             if installation.repositorySelection == "all" { return .installed }
             let repositories = try await pages(
                 RepositoriesAnswer.self, path: "/user/installations/\(installation.id)/repositories", account: account
@@ -426,7 +452,7 @@ private protocol Counted {
 
 private struct InstallationsAnswer: Decodable, Counted {
     struct Installation: Decodable {
-        struct Account: Decodable { var login: String }
+        struct Account: Decodable { var login: String? }
         var id: Int
         var account: Account?
         var repositorySelection: String?
