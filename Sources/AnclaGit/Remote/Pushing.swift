@@ -123,8 +123,6 @@ extension GitRepository {
         return GitError(kind: .other(GIT_ERROR.rawValue), message: "The remote refused the update: \(reason)")
     }
 
-    /// Whether HEAD has commits that `refs/remotes/<remote>/<branch>` does not point at: true when that reference
-    /// is missing, false for a branch without commits.
     /// The commit the remote's branch was last fetched at, in hexadecimal; nil before any fetch.
     func remoteCommit(_ remote: RemoteInfo) throws -> String? {
         var tracked = git_oid()
@@ -138,6 +136,8 @@ extension GitRepository {
         return GitCommitID(tracked).hex
     }
 
+    /// Whether HEAD has commits that `refs/remotes/<remote>/<branch>` does not point at: true when that reference
+    /// is missing, false for a branch without commits.
     func hasUnpushedCommits(_ remote: RemoteInfo) throws -> Bool {
         guard !isUnborn else { return false }
         var head = git_oid()

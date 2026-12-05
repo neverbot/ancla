@@ -325,6 +325,8 @@ final class GitController {
         let earlierSnapshot = mergeSnapshot
         // A save or Sync Now merges what the user undid; a pull only fetches it while the remote stays there.
         if case .save = operation { undoneIncoming = nil }
+        // Only this save's own check for conflict markers says which notes still hold them.
+        if case .save(let reason) = operation, reason != .syncOnly, !markedNotes.isEmpty { markedNotes = [] }
         let holdingBack = undoneIncoming
         do {
             let (report, used, identity, resolution, undoable) = try await worker.withRepository { repository in
@@ -366,8 +368,6 @@ final class GitController {
             }
             // The remote moved past the undone merge, or the sync merged it again.
             if report.integrate != nil { undoneIncoming = nil }
-            // The save got past the check for conflict markers.
-            if case .save(let reason) = operation, reason != .syncOnly, !markedNotes.isEmpty { markedNotes = [] }
             stillMarked.subtract(resolution.resolved)
             stillMarked.formUnion(resolution.marked)
             if sequence == stateSequence {
