@@ -244,24 +244,6 @@ private let goodCredential = HTTPCredential(username: "test", secret: secret)
         #expect(!leaked)
     }
 
-    /// The case behind CVE-2026-53586 in the library's own transport: a redirect to another host must not carry
-    /// the credential, nor may the requests that follow it.
-    @Test func aRedirectWithinGitHubDropsTheCredential() throws {
-        let remote = try HTTPRemote(host: "github.com")
-        try remote.moveRemote()
-        remote.backend.redirects = ["/remote.git/info/refs": "https://mirror.github.com/remote.git/info/refs?service=git-upload-pack"]
-        let mirror = HTTPBackend(root: remote.backend.root, host: "mirror.github.com")
-        defer { mirror.stop() }
-        try remote.fetchA(remote.context(goodCredential))
-        let first = remote.backend.recorded.map(\.authorization)
-        #expect(first == [goodCredential.basicAuthorization])
-        let atMirror = mirror.recorded
-        let mirrorPaths = atMirror.map(\.path)
-        #expect(mirrorPaths == ["/remote.git/info/refs", "/remote.git/git-upload-pack"])
-        let carried = atMirror.compactMap(\.authorization)
-        #expect(carried.isEmpty)
-    }
-
     @Test func anAddressThatIsNotAGitServerIsNamed() throws {
         let remote = try HTTPRemote()
         remote.backend.contentTypeOverride = "text/plain"
@@ -484,20 +466,6 @@ private let goodCredential = HTTPCredential(username: "test", secret: secret)
         }
     }
 
-    @Test func aMissingRepositoryOnGitHubIsNotFound() throws {
-        let scratch = try Scratch()
-        let backend = HTTPBackend(root: scratch.path("served"), host: "github.com")
-        defer { backend.stop() }
-        backend.responder = { _ in HTTPBackend.Answer(status: 404, headers: [:], body: Data()) }
-        let repository = try Self.repository(in: scratch, remote: "https://github.com/remote.git")
-        let error = #expect(throws: GitError.self) {
-            try repository.fetch(try #require(try repository.remoteInfo()), context: TransportContext(
-                client: HTTPBackend.client(), credential: goodCredential, for: "github.com"
-            ))
-        }
-        #expect(error?.kind == .notFound)
-    }
-
     @Test func anOversizedAdvertisementIsRefused() throws {
         let scratch = try Scratch()
         let backend = HTTPBackend(root: scratch.path("served"))
@@ -674,4 +642,40 @@ final class Collected<Value: Sendable>: @unchecked Sendable {
 
     func append(_ value: Value) { lock.withLock { stored.append(value) } }
     var values: [Value] { lock.withLock { stored } }
+}
+
+/// Tests whose servers answer for github.com itself. The stub table holds one server per host, so these run one at
+/// a time.
+@Suite(.serialized) struct HTTPSubtransportGitHubHostTests {
+    /// The case behind CVE-2026-53586 in the library's own transport: a redirect to another host must not carry
+    /// the credential, nor may the requests that follow it.
+    @Test(.enabled(if: HTTPBackend.gitAvailable)) func aRedirectWithinGitHubDropsTheCredential() throws {
+        let remote = try HTTPRemote(host: "github.com")
+        try remote.moveRemote()
+        remote.backend.redirects = ["/remote.git/info/refs": "https://mirror.github.com/remote.git/info/refs?service=git-upload-pack"]
+        let mirror = HTTPBackend(root: remote.backend.root, host: "mirror.github.com")
+        defer { mirror.stop() }
+        try remote.fetchA(remote.context(goodCredential))
+        let first = remote.backend.recorded.map(\.authorization)
+        #expect(first == [goodCredential.basicAuthorization])
+        let atMirror = mirror.recorded
+        let mirrorPaths = atMirror.map(\.path)
+        #expect(mirrorPaths == ["/remote.git/info/refs", "/remote.git/git-upload-pack"])
+        let carried = atMirror.compactMap(\.authorization)
+        #expect(carried.isEmpty)
+    }
+
+    @Test func aMissingRepositoryOnGitHubIsNotFound() throws {
+        let scratch = try Scratch()
+        let backend = HTTPBackend(root: scratch.path("served"), host: "github.com")
+        defer { backend.stop() }
+        backend.responder = { _ in HTTPBackend.Answer(status: 404, headers: [:], body: Data()) }
+        let repository = try HTTPSubtransportScriptedTests.repository(in: scratch, remote: "https://github.com/remote.git")
+        let error = #expect(throws: GitError.self) {
+            try repository.fetch(try #require(try repository.remoteInfo()), context: TransportContext(
+                client: HTTPBackend.client(), credential: goodCredential, for: "github.com"
+            ))
+        }
+        #expect(error?.kind == .notFound)
+    }
 }
