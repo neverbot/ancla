@@ -9,11 +9,21 @@ public struct SyncRequest: Sendable {
     public var identity: GitIdentity?
     /// Whether commits the remote lacks are pushed once the remote's changes are in.
     public var push: Bool
+    /// A commit, in hexadecimal, whose merge the user undid: while the remote still points at it, its changes are
+    /// fetched but not brought in.
+    public var holdingBack: String?
+    /// Commits files that hold the app's own conflict markers: the user asked for it.
+    public var allowingConflictMarkers: Bool
 
-    public init(commitMessage: String?, identity: GitIdentity?, push: Bool) {
+    public init(
+        commitMessage: String?, identity: GitIdentity?, push: Bool, holdingBack: String? = nil,
+        allowingConflictMarkers: Bool = false
+    ) {
         self.commitMessage = commitMessage
         self.identity = identity
         self.push = push
+        self.holdingBack = holdingBack
+        self.allowingConflictMarkers = allowingConflictMarkers
     }
 }
 
@@ -50,7 +60,8 @@ public enum SyncEngine {
     /// - when an interrupted update is waiting: only that is dealt with (`.recoveredInterruptedUpdate`), nothing is
     ///   committed and the network is not used;
     /// - while a merge has unresolved conflicts: nothing is committed and the network is not used;
-    /// - when integrating returns anything but `.upToDate`, `.fastForwarded`, `.merged` or `.nothingOnRemote`.
+    /// - when integrating returns anything but `.upToDate`, `.fastForwarded`, `.merged` or `.nothingOnRemote`;
+    /// - when the remote still points at the commit `holdingBack` names: it is fetched, not integrated.
     ///
     /// Without a remote the sync only commits. With a remote the app does not connect to (SSH, plain HTTP…) the
     /// commit is made and `.unsupportedRemote` is thrown. `context` is asked for afresh before each fetch and each
@@ -86,16 +97,18 @@ public enum SyncEngine {
             }
             let concluding = start.state == .merging
             let text = concluding ? CommitMessage.merge(remote: remote?.name ?? "origin") : message
-            committed = try repository.commitChanges(message: text, identity: identity)
+            committed = try repository.commitChanges(
+                message: text, identity: identity, allowingConflictMarkers: request.allowingConflictMarkers)
         }
 
         guard let remote else { return try report(nil, pushed: false) }
         try remote.url.requireReachable()
         if request.push { try remote.pushURL.requireReachable() }
 
-        /// Fetches and integrates; returns the result when the sync must stop there.
-        func bringIn() throws -> (IntegrateResult, stop: Bool) {
+        /// Fetches and integrates; returns the result when the sync must stop there, nil when it was held back.
+        func bringIn() throws -> (IntegrateResult?, stop: Bool) {
             try repository.fetch(remote, context: try context())
+            if let held = request.holdingBack, try repository.remoteCommit(remote) == held { return (nil, true) }
             let result = try repository.integrate(remote, identity: request.identity)
             switch result {
             case .upToDate, .nothingOnRemote:

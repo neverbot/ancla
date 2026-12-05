@@ -102,6 +102,49 @@ extension GitRepository {
         return resolution
     }
 
+    /// The merge in progress as recorded when it stopped at conflicts, for undoing it after the repository was
+    /// opened again; nil outside a merge, or when the record is missing, unreadable or names another HEAD, another
+    /// incoming commit or a tree that is not there.
+    public func currentMergeSnapshot() -> MergeSnapshot? {
+        guard state == .merging, !hasInterruptedUpdate,
+              let data = try? SafeWriter.read(Self.mergeRecord, under: root)
+        else { return nil }
+        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+        guard lines.count == 3 else { return nil }
+        var headID = git_oid()
+        var incomingID = git_oid()
+        var treeID = git_oid()
+        defer { git_error_clear() }
+        guard git_oid_fromstr(&headID, lines[0]) == 0, git_oid_fromstr(&incomingID, lines[1]) == 0,
+              git_oid_fromstr(&treeID, lines[2]) == 0
+        else { return nil }
+        guard let head = try? headCommit() else { return nil }
+        defer { git_commit_free(head) }
+        guard let current = git_commit_id(head)?.pointee, GitCommitID(current).hex == lines[0],
+              let incoming = try? mergeHeads()
+        else { return nil }
+        let incomingIDs = incoming.compactMap { git_commit_id($0)?.pointee }.map { GitCommitID($0).hex }
+        incoming.forEach { git_commit_free($0) }
+        guard incomingIDs == [lines[1]] else { return nil }
+        guard let mergedTree = try? tree(of: treeID, peeling: true) else { return nil }
+        defer { git_tree_free(mergedTree) }
+        var headTree: OpaquePointer?
+        guard git_commit_tree(&headTree, head) == 0 else { return nil }
+        defer { git_tree_free(headTree) }
+        guard let deltas = try? differences(from: headTree, to: mergedTree) else { return nil }
+        var files: [String: String?] = [:]
+        for path in Set(deltas.flatMap { [$0.oldPath, $0.newPath] }.compactMap { $0 }) {
+            var entry: OpaquePointer?
+            if git_tree_entry_bypath(&entry, mergedTree, path) == 0 {
+                defer { git_tree_entry_free(entry) }
+                files[path] = git_tree_entry_id(entry).map { GitCommitID($0.pointee).hex }
+            } else {
+                files[path] = .some(nil)
+            }
+        }
+        return MergeSnapshot(files: files, head: lines[0], incoming: lines[1], tree: lines[2])
+    }
+
     /// Whether `undoMerge(snapshot)` would go ahead: the merge is still in progress and every file it wrote still
     /// holds exactly what it wrote.
     public func canUndoMerge(_ snapshot: MergeSnapshot) -> Bool {

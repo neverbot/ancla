@@ -15,6 +15,8 @@ final class GitController {
         case automatic
         /// The user asked to sync without saving: nothing is committed.
         case syncOnly
+        /// The user asked to save although some files hold conflict markers: they are committed this once.
+        case anyway
     }
 
     private static let log = Logger(subsystem: "com.neverbot.ancla", category: "git")
@@ -48,6 +50,8 @@ final class GitController {
     private(set) var canUndoMerge = false
     /// Conflicted notes the user saved with conflict markers still in them.
     private(set) var stillMarked: Set<String> = []
+    /// Notes whose conflict markers kept the last save from committing anything.
+    private(set) var markedNotes: Set<String> = []
 
     /// The credential saved for a host, without its secret.
     enum AccountState: Equatable {
@@ -88,7 +92,10 @@ final class GitController {
     @ObservationIgnored private var mergeSnapshot: MergeSnapshot?
     /// Notes written since the last save reached the repository; a conflicted one among them without markers is
     /// resolved by the next save.
-    @ObservationIgnored private var savedNotes: Set<String> = []
+    @ObservationIgnored private var savedNotes = SavedConflicts()
+    /// The incoming commit of the merge the user undid. Pulls fetch it without merging it again while the remote
+    /// still points at it; a save or Sync Now merges it.
+    @ObservationIgnored private var undoneIncoming: String?
 
     init(root: URL, credentials: AccountCredentials, client: any SmartHTTPClient = URLSessionSmartHTTPClient()) {
         self.root = root
@@ -203,12 +210,15 @@ final class GitController {
     private func readState() async throws {
         stateSequence += 1
         let sequence = stateSequence
-        let snapshot = mergeSnapshot
-        let (status, remote, identity, undoable) = try await worker.withRepository { repository in
-            (try repository.status(), try repository.remoteInfo(), repository.configuredIdentity(),
-             snapshot.map { repository.canUndoMerge($0) } ?? false)
+        let earlier = mergeSnapshot
+        let (status, remote, identity, snapshot, undoable) = try await worker.withRepository { repository in
+            // A merge left by an earlier session is found through its record.
+            let snapshot = earlier ?? repository.currentMergeSnapshot()
+            return (try repository.status(), try repository.remoteInfo(), repository.configuredIdentity(), snapshot,
+                    snapshot.map { repository.canUndoMerge($0) } ?? false)
         }
         guard !isClosed, sequence == stateSequence else { return }
+        mergeSnapshot = snapshot
         apply(status: status, remote: remote)
         applyMerge(undoable: undoable)
         if repositoryIdentity != identity { repositoryIdentity = identity }
@@ -270,12 +280,13 @@ final class GitController {
     /// The note at `path` was written to the folder. During a merge, the next save records its conflict as
     /// resolved when the file no longer holds conflict markers.
     func noteSaved(_ path: String) {
-        savedNotes.insert(path)
+        savedNotes.saved(path, conflicts: isMerging ? status?.conflicts ?? [] : [])
     }
 
     /// The pending request that covers both: any save commits, and a manual one wins over an automatic one.
     private static func stronger(_ pending: SaveReason?, _ asked: SaveReason) -> SaveReason {
         switch (pending, asked) {
+        case (.anyway?, _), (_, .anyway): .anyway
         case (.manual?, _), (_, .manual): .manual
         case (.automatic?, _), (_, .automatic): .automatic
         default: .syncOnly
@@ -310,9 +321,11 @@ final class GitController {
         let appIdentity = self.appIdentity()
         let earlier = problem
         // Only a save resolves the notes saved before it; syncing alone leaves them for the next save.
-        let saved: [String] = if case .save(let reason) = operation, reason != .syncOnly { Array(savedNotes) } else { [] }
-        if !saved.isEmpty { savedNotes = [] }
+        let saved: [String] = if case .save(let reason) = operation, reason != .syncOnly { savedNotes.take() } else { [] }
         let earlierSnapshot = mergeSnapshot
+        // A save or Sync Now merges what the user undid; a pull only fetches it while the remote stays there.
+        if case .save = operation { undoneIncoming = nil }
+        let holdingBack = undoneIncoming
         do {
             let (report, used, identity, resolution, undoable) = try await worker.withRepository { repository in
                 // Conflicted notes saved without markers are resolved first, so the save can conclude the merge.
@@ -327,16 +340,16 @@ final class GitController {
                     let status = try repository.status()
                     request = SyncRequest(
                         commitMessage: reason == .syncOnly ? nil : CommitMessage.describe(status.changes),
-                        identity: identity, push: true)
+                        identity: identity, push: true, allowingConflictMarkers: reason == .anyway)
                 case .pull:
                     // The identity signs a merge commit; a folder with uncommitted changes is never merged into.
-                    request = SyncRequest(commitMessage: nil, identity: identity, push: false)
+                    request = SyncRequest(commitMessage: nil, identity: identity, push: false, holdingBack: holdingBack)
                 }
                 let report = try SyncEngine.run(request, in: repository, context: context)
                 let snapshot: MergeSnapshot? = if case .conflicts(_, let snapshot)? = report.integrate {
                     snapshot
                 } else {
-                    earlierSnapshot
+                    earlierSnapshot ?? repository.currentMergeSnapshot()
                 }
                 let undoable = snapshot.map { repository.canUndoMerge($0) } ?? false
                 return (report, used, identity, resolution, undoable)
@@ -348,8 +361,13 @@ final class GitController {
                 // A new merge: what an earlier one left no longer applies.
                 mergeSnapshot = snapshot
                 stillMarked = []
+                savedNotes.mergeStarted()
                 written = Array(Set(written).union(snapshot.paths))
             }
+            // The remote moved past the undone merge, or the sync merged it again.
+            if report.integrate != nil { undoneIncoming = nil }
+            // The save got past the check for conflict markers.
+            if case .save(let reason) = operation, reason != .syncOnly, !markedNotes.isEmpty { markedNotes = [] }
             stillMarked.subtract(resolution.resolved)
             stillMarked.formUnion(resolution.marked)
             if sequence == stateSequence {
@@ -381,7 +399,13 @@ final class GitController {
             // A GitHub account that signs in but cannot reach the repository may lack the app's installation.
             found = await credentials.diagnose(found, remote: remoteAddress)
             guard !isClosed else { return }
-            problem = found
+            if case .conflictMarkers(let paths) = found {
+                markedNotes = Set(paths)
+                // A save of its own commits nothing and says so only in the notes; the user's save asks.
+                if case .save(.automatic) = operation { problem = earlier } else { problem = found }
+            } else {
+                problem = found
+            }
             Self.log.error("Syncing stopped: \(Self.describe(error), privacy: .private)")
             if found == .identityMissing, case .save(let reason) = operation {
                 await identityMissing(after: reason)
@@ -389,7 +413,7 @@ final class GitController {
             // A pull counts even when it failed, so a remote that fails is tried again only after a full interval.
             if remote != nil, found != .identityMissing || operation == .pull { pullSchedule.pulled(at: Date()) }
             // Notes saved for a save that did not run are resolved by the next one.
-            savedNotes.formUnion(saved)
+            savedNotes.restore(saved)
             try? await readState()
         }
         guard !isClosed else { return }
@@ -403,7 +427,7 @@ final class GitController {
     /// with the identity the signed-in GitHub account suggests filled in (GitHub is asked once). Automatic saves
     /// and pulls wait, showing the problem, until the user gives one.
     private func identityMissing(after reason: SaveReason) async {
-        guard reason == .manual else { return }
+        guard reason == .manual || reason == .anyway else { return }
         if gitHubIdentity == nil, !askedGitHubIdentity, let host = remoteHost {
             askedGitHubIdentity = true
             let suggested = await credentials.suggestedIdentity(for: host)
@@ -584,8 +608,8 @@ final class GitController {
         guard !isClosed else { return true }
         mergeSnapshot = nil
         stillMarked = []
-        // The remote's changes would come straight back: the next pull waits a full interval.
-        pullSchedule.pulled(at: Date())
+        // Pulls leave the undone changes fetched only, until the remote moves or the user saves or syncs.
+        undoneIncoming = snapshot.incomingCommit
         try? await readState()
         onFilesChanged?(snapshot.paths)
         return true

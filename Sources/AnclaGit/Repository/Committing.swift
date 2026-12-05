@@ -30,13 +30,44 @@ extension GitRepository {
     /// commit (parents HEAD and every MERGE_HEAD) and clears the merge state. Refuses with `.locked` during a
     /// rebase, cherry-pick, revert, bisect or mailbox apply started elsewhere, and while an interrupted update from
     /// the remote waits for `integrate` to undo it.
-    public func commitChanges(message: String, identity: GitIdentity, date: Date = Date()) throws -> GitCommitID? {
-        try commit(try status().changes, message: message, identity: identity, date: date)
+    ///
+    /// Refuses with `.conflictMarkers` when a file to commit holds a conflict marker line this app writes
+    /// (`<<<<<<< mine`, or `>>>>>>> ` and the name of one of the repository's remotes), unless
+    /// `allowingConflictMarkers`.
+    public func commitChanges(
+        message: String, identity: GitIdentity, date: Date = Date(), allowingConflictMarkers: Bool = false
+    ) throws -> GitCommitID? {
+        try commit(
+            try status().changes, message: message, identity: identity, date: date,
+            allowingConflictMarkers: allowingConflictMarkers)
+    }
+
+    /// The paths among `changes` whose files hold a conflict marker line this app writes, sorted.
+    func pathsWithOwnConflictMarkers(_ changes: [GitChange]) throws -> [String] {
+        let start = Array("<<<<<<< \(Self.mineLabel)".utf8)
+        let ends = try remoteNames().map { Array(">>>>>>> \($0)".utf8) }
+        func isMarker(_ line: ArraySlice<UInt8>) -> Bool {
+            var line = Array(line)
+            if line.last == UInt8(ascii: "\r") { line.removeLast() }
+            return line == start || ends.contains(line)
+        }
+        var found: [String] = []
+        for change in changes {
+            if case .deleted = change.kind { continue }
+            // A file that cannot be read as a regular file is staged, or refused, by the commit itself.
+            guard let data = try? SafeWriter.read(change.path, under: root) else { continue }
+            if data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).contains(where: isMarker) {
+                found.append(change.path)
+            }
+        }
+        return found.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
     }
 
     /// Commits `changes`, a list `status()` produced. A file the list names that is gone from the folder by the time
     /// it is staged is recorded as absent from the commit.
-    func commit(_ changes: [GitChange], message: String, identity: GitIdentity, date: Date) throws -> GitCommitID? {
+    func commit(
+        _ changes: [GitChange], message: String, identity: GitIdentity, date: Date, allowingConflictMarkers: Bool = false
+    ) throws -> GitCommitID? {
         let author = identity.trimmed
         guard author.isValid else {
             throw GitError(kind: .other(GIT_EINVALID.rawValue), message: "A commit needs a name and an email address without line breaks or angle brackets.")
@@ -60,6 +91,12 @@ extension GitRepository {
         }
 
         if changes.isEmpty, !merging { return nil }
+        if !allowingConflictMarkers {
+            let marked = try pathsWithOwnConflictMarkers(changes)
+            if !marked.isEmpty {
+                throw GitError(kind: .conflictMarkers(marked), message: "Conflict markers are left in \(marked.joined(separator: ", ")).")
+            }
+        }
 
         let parent = try headCommit()
         defer { git_commit_free(parent) }
@@ -117,6 +154,7 @@ extension GitRepository {
         }
         if merging {
             try GitError.call { git_repository_state_cleanup(pointer) }
+            try SafeWriter.remove(Self.mergeRecord, under: root)
         }
         return GitCommitID(commitID)
     }

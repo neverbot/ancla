@@ -54,15 +54,20 @@ final class NoteSession {
         case unresolved
         /// The note was saved with conflict markers still in it.
         case stillMarked
+        /// No merge is in progress, but the note's conflict markers kept the last save from committing.
+        case markersLeft
 
         var text: String {
             switch self {
             case .unresolved:
                 String(localized: "This note has changes from both sides. Edit it to keep what you want, then save.")
-            case .stillMarked:
+            case .stillMarked, .markersLeft:
                 String(localized: "This note still has conflict markers.")
             }
         }
+
+        /// Whether one side can be kept: only while the merge is in progress.
+        var canKeepSide: Bool { self != .markersLeft }
 
         /// The bar's tooltip: rename detection is off, so a note renamed on one side shows under both names.
         static var detail: String {

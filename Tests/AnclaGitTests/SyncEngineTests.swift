@@ -246,6 +246,68 @@ private final class ContextSource: @unchecked Sendable {
         #expect(try Fixture.headCommit(in: pair.remote) == commit)
     }
 
+    @Test func anUndoneMergeIsOnlyFetchedUntilASaveOrANewRemoteChange() throws {
+        let pair = try Fixture.remotePair()
+        try Fixture.write("Lorem notes, theirs.\n", "alpha.md", in: pair.b)
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.write("Lorem notes, mine.\n", "alpha.md", in: pair.a)
+        let first = try run(save(), in: pair.a)
+        guard case .conflicts(_, let snapshot)? = first.integrate else {
+            Issue.record("Expected conflicts, got \(String(describing: first.integrate))")
+            return
+        }
+        let repository = try #require(try GitRepository.open(pair.a))
+        try repository.undoMerge(snapshot)
+
+        let held = SyncRequest(commitMessage: nil, identity: Fixture.author, push: false, holdingBack: snapshot.incomingCommit)
+        let pulled = try run(held, in: pair.a)
+        #expect(pulled.integrate == nil)
+        #expect(pulled.status.state == .clean)
+        #expect(pulled.status.behind == 1)
+        #expect(try Fixture.read("alpha.md", in: pair.a) == "Lorem notes, mine.\n")
+
+        // The remote moved on: the pull merges again.
+        try Fixture.write("Dolor notes, theirs.\n", "gamma.md", in: pair.b)
+        try Fixture.commitAndPush(in: pair.b)
+        let moved = try run(held, in: pair.a)
+        guard case .conflicts? = moved.integrate else {
+            Issue.record("Expected conflicts, got \(String(describing: moved.integrate))")
+            return
+        }
+    }
+
+    @Test func aSaveMergesWhatAPullHoldsBack() throws {
+        let pair = try Fixture.remotePair()
+        try Fixture.write("Lorem notes, theirs.\n", "alpha.md", in: pair.b)
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.write("Lorem notes, mine.\n", "alpha.md", in: pair.a)
+        let first = try run(save(), in: pair.a)
+        guard case .conflicts(_, let snapshot)? = first.integrate else {
+            Issue.record("Expected conflicts, got \(String(describing: first.integrate))")
+            return
+        }
+        let repository = try #require(try GitRepository.open(pair.a))
+        try repository.undoMerge(snapshot)
+        let again = try run(save(), in: pair.a)
+        guard case .conflicts? = again.integrate else {
+            Issue.record("Expected conflicts, got \(String(describing: again.integrate))")
+            return
+        }
+    }
+
+    @Test func theAppsConflictMarkersStopASaveBeforeTheNetwork() throws {
+        let pair = try Fixture.remotePair()
+        try Fixture.write("<<<<<<< mine\nA\n=======\nB\n>>>>>>> origin\n", "alpha.md", in: pair.a)
+        let source = ContextSource()
+        let error = #expect(throws: GitError.self) { try run(save(), in: pair.a, source: source) }
+        #expect(error?.kind == .conflictMarkers(["alpha.md"]))
+        #expect(source.calls == 0)
+        let anyway = SyncRequest(commitMessage: "Update alpha.md", identity: Fixture.author, push: true, allowingConflictMarkers: true)
+        let report = try run(anyway, in: pair.a)
+        #expect(report.committed != nil)
+        #expect(report.pushed)
+    }
+
     @Test func pullBringsChangesWithoutPushing() throws {
         let pair = try Fixture.remotePair()
         try Fixture.write("Lorem notes, theirs.\n", "alpha.md", in: pair.b)

@@ -36,6 +36,8 @@ public enum SyncProblem: Equatable, Sendable {
     case blockedByLocalChanges([String])
     /// The remote's changes touch these paths in a way the user applies.
     case needsManualUpdate([String], IntegrateResult.ManualReason)
+    /// These files hold conflict markers, so the save committed nothing.
+    case conflictMarkers([String])
     /// The folder did not end up as the remote's commit for these paths.
     case incomplete([String])
     /// An update interrupted earlier was dealt with.
@@ -102,6 +104,7 @@ public enum SyncProblem: Equatable, Sendable {
             // The sync engine retries a refused push once; a second refusal ends here.
             case .nonFastForward: self = .remoteMovedAgain
             case .identityMissing: self = .identityMissing
+            case .conflictMarkers(let paths): self = .conflictMarkers(paths)
             case .unsupportedRemote:
                 if let remote, !remote.url.isReachable {
                     self = .unsupportedRemote(remote.url)

@@ -27,6 +27,8 @@ public struct GitError: Error, Equatable, Sendable, CustomStringConvertible {
         case uncommittedChanges
         /// A commit is needed and no name and email address were given for it.
         case identityMissing
+        /// These files hold conflict markers the app wrote; they are not committed unless the user insists.
+        case conflictMarkers([String])
         case other(Int32)
     }
 

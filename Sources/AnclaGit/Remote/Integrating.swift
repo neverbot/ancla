@@ -68,6 +68,9 @@ public struct MergeSnapshot: Equatable, Sendable {
     /// The tree the folder was written from.
     let tree: String
 
+    /// The commit being merged in, as a hexadecimal id.
+    public var incomingCommit: String { incoming }
+
     /// The paths the merge wrote, sorted.
     public var paths: [String] {
         files.keys.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
@@ -79,6 +82,9 @@ extension GitRepository {
     /// commit being brought in, one per line. An update that leaves a merge in progress records the tree it writes in
     /// place of the commit, and a third line `merge`.
     static let integratingMarker = ".git/ancla-integrating"
+    /// Beside MERGE_HEAD while a merge that stopped at conflicts waits: HEAD's commit, the incoming commit and the
+    /// tree the folder was written from, one per line, so the merge can be undone after the folder is opened again.
+    static let mergeRecord = ".git/ancla-merge"
 
     /// Whether an update was interrupted while writing the folder. Commits are refused until `integrate` runs again.
     public var hasInterruptedUpdate: Bool {
@@ -336,6 +342,7 @@ extension GitRepository {
             }
             try GitError.call { git_index_write(index) }
             try GitError.call { git_repository_state_cleanup(pointer) }
+            try SafeWriter.remove(Self.mergeRecord, under: root)
         } else if !paths.isEmpty {
             skipped = try checkout(oldTree, baseline: newTree, paths: paths, dryRun: false, allowConflicts: true) ?? []
             var index: OpaquePointer?
@@ -531,14 +538,14 @@ extension GitRepository {
     }
 
     /// One difference between two trees.
-    private struct Delta {
+    struct Delta {
         var oldPath: String?
         var newPath: String?
         var involvesLink: Bool
     }
 
     /// The differences between two trees, one per path (a nil tree is empty).
-    private func differences(from old: OpaquePointer?, to new: OpaquePointer?) throws -> [Delta] {
+    func differences(from old: OpaquePointer?, to new: OpaquePointer?) throws -> [Delta] {
         var diff: OpaquePointer?
         try GitError.call { git_diff_tree_to_tree(&diff, pointer, old, new, nil) }
         defer { git_diff_free(diff) }

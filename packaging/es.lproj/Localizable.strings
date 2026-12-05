@@ -247,5 +247,7 @@
 "A note renamed on one side and changed on the other shows twice, under its old and new names. Keep the one you want and remove the other." = "Una nota renombrada en una parte y cambiada en la otra aparece dos veces, con su nombre antiguo y con el nuevo. Quédate con la que quieras y elimina la otra.";
 "A note renamed on one side may show twice, under its old and new names." = "Una nota renombrada en una parte puede aparecer dos veces, con su nombre antiguo y con el nuevo.";
 "Keep Mine" = "Conservar la mía";
-"Keep Theirs" = "Conservar la otra";
+"Keep Theirs" = "Conservar la del remoto";
 "Opens the note" = "Abre la nota";
+"These notes still have conflict markers, so nothing was saved to the history. Remove the markers and save, or save anyway." = "Estas notas aún tienen marcas de conflicto, así que no se ha guardado nada en el historial. Quita las marcas y guarda, o guarda de todos modos.";
+"Save Anyway" = "Guardar de todos modos";

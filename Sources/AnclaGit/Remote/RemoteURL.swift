@@ -243,7 +243,7 @@ extension GitRepository {
         try GitError.call { git_remote_set_url(pointer, name, address) }
     }
 
-    private func remoteNames() throws -> [String] {
+    func remoteNames() throws -> [String] {
         var names = git_strarray()
         try GitError.call { git_remote_list(&names, pointer) }
         defer { git_strarray_dispose(&names) }

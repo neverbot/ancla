@@ -287,7 +287,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         } else if let conflict = session.conflict {
             let mine = NoticeBar.Action(title: String(localized: "Keep Mine")) { [weak self] in self?.onKeepSide?(.mine) }
             let theirs = NoticeBar.Action(title: String(localized: "Keep Theirs")) { [weak self] in self?.onKeepSide?(.theirs) }
-            noticeBar.show(conflict.text, detail: NoteSession.ConflictNotice.detail, actions: [mine, theirs])
+            noticeBar.show(
+                conflict.text, detail: NoteSession.ConflictNotice.detail, actions: conflict.canKeepSide ? [mine, theirs] : [])
         } else if case .otherEncoding(let encoding) = session.notice {
             let convert = NoticeBar.Action(title: String(localized: "Convert to UTF-8")) { [weak self] in
                 self?.onConvertToUTF8?()

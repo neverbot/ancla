@@ -761,9 +761,16 @@ enum SnapshotMode {
             await settle(controller.editor)
             let marked = controller.editor.textView.string.contains("<<<<<<< mine")
             print("snapshot: git-conflict-keep: after Undo, markers back \(marked), edited \(controller.session.isEdited)")
+            // Saving the marked text commits nothing.
+            controller.save()
+            await waitUntil(seconds: 10) { !git.isBusy && git.problem != nil }
+            conflictReport("git-conflict-keep, saved after Undo", controller)
             controller.editor.textView.undoManager?.redo()
             await settle(controller.editor)
-            print("snapshot: git-conflict-keep: after Redo, shows theirs \(controller.editor.textView.string.hasPrefix(theirs)), edited \(controller.session.isEdited)")
+            controller.save()
+            await waitUntil(seconds: 10) { !git.isBusy && git.problem == nil }
+            print("snapshot: git-conflict-keep: after Redo and saving, shows theirs \(controller.editor.textView.string.hasPrefix(theirs)), edited \(controller.session.isEdited)")
+            conflictReport("git-conflict-keep, saved after Redo", controller)
         },
         gitPullStep("git-conflict-edit") { _ in
             guard let (controller, git, mine, theirs) = await makeConflict("git-conflict-edit") else { return }

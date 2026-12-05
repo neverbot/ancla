@@ -24,6 +24,8 @@ public enum SyncAction: Equatable, Sendable {
     case keep(ConflictSide, path: String)
     /// Show these paths of the folder in the file browser.
     case showInFinder([String])
+    /// Commit the folder although some files hold conflict markers, once.
+    case saveAnyway
     /// Accept the folder as an interrupted update left it: its files count as changes, and saving works again.
     case keepFolder
 }
@@ -148,7 +150,9 @@ extension SyncProblem {
     /// The paths the problem is about.
     var paths: [String] {
         switch self {
-        case .blockedByLocalChanges(let paths), .needsManualUpdate(let paths, _), .incomplete(let paths): paths
+        case .blockedByLocalChanges(let paths), .needsManualUpdate(let paths, _), .incomplete(let paths),
+             .conflictMarkers(let paths):
+            paths
         case .interruptedUpdate(.rolledBack(let unrestored)): unrestored
         default: []
         }
@@ -170,6 +174,8 @@ extension SyncProblem {
             return [.showInFinder(unrestored), .keepFolder]
         case .unfinishedUpdate:
             return [.keepFolder]
+        case .conflictMarkers:
+            return [.saveAnyway]
         case .unsupportedRemote(let url):
             // Only the fetch address is rewritten: a separate push address that is not HTTPS would stay, and the
             // offer would come back after the next sync.

@@ -296,6 +296,102 @@ import Testing
         #expect(resolution == SavedResolution(resolved: [], marked: []))
     }
 
+    @Test func aNoteSavedBeforeTheMergeCannotResolveItsConflict() throws {
+        let diverged = try diverge(
+            mine: { try FileManager.default.removeItem(at: $0.appendingPathComponent("alpha.md")) },
+            theirs: { try Fixture.write(theirs, "alpha.md", in: $0) }
+        )
+        let a = diverged.pair.a
+        var saved = SavedConflicts()
+        // Saved while nothing was in conflict: not remembered.
+        saved.saved("alpha.md", conflicts: [])
+        let (repository, result) = try integrate(a)
+        let (paths, _) = try conflicts(result)
+        saved.mergeStarted()
+        #expect(paths == ["alpha.md"])
+        let resolution = try repository.resolve(saved: saved.take())
+        #expect(resolution == SavedResolution(resolved: [], marked: []))
+        #expect(try repository.status().conflicts == ["alpha.md"])
+    }
+
+    @Test func theAppsConflictMarkersAreNeverCommitted() throws {
+        let diverged = try conflictOnLineTwo()
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        _ = try conflicts(result)
+        try repository.keep(.theirs, path: "alpha.md")
+        _ = try repository.commitChanges(message: CommitMessage.merge, identity: Fixture.author, date: Fixture.date)
+        let concluded = try Fixture.headCommit(in: a)
+
+        // The marked text comes back after the merge, as Undo would bring it.
+        try Fixture.write(markers, "alpha.md", in: a)
+        let refused = #expect(throws: GitError.self) {
+            try repository.commitChanges(message: "Update alpha.md", identity: Fixture.author, date: Fixture.date)
+        }
+        #expect(refused?.kind == .conflictMarkers(["alpha.md"]))
+        #expect(try Fixture.headCommit(in: a) == concluded)
+
+        let anyway = try repository.commitChanges(
+            message: "Update alpha.md", identity: Fixture.author, date: Fixture.date, allowingConflictMarkers: true)
+        #expect(anyway != nil)
+    }
+
+    @Test func markersOfOtherToolsAreCommitted() throws {
+        let pair = try Fixture.remotePair()
+        try Fixture.write("<<<<<<< HEAD\nA\n=======\nB\n>>>>>>> topic\n", "alpha.md", in: pair.a)
+        let repository = try #require(try GitRepository.open(pair.a))
+        let commit = try repository.commitChanges(message: "Update alpha.md", identity: Fixture.author, date: Fixture.date)
+        #expect(commit != nil)
+    }
+
+    @Test func theMergeInProgressIsFoundAgainAfterReopening() throws {
+        let diverged = try diverge(
+            mine: { try Fixture.write(mine, "alpha.md", in: $0) },
+            theirs: { root in
+                try Fixture.write(theirs, "alpha.md", in: root)
+                try Fixture.write("Ipsum notes, theirs.\n", "beta.md", in: root)
+            }
+        )
+        let a = diverged.pair.a
+        let (_, result) = try integrate(a)
+        let (_, snapshot) = try conflicts(result)
+
+        let reopened = try #require(try GitRepository.open(a))
+        let found = try #require(reopened.currentMergeSnapshot())
+        #expect(found == snapshot)
+        #expect(reopened.canUndoMerge(found))
+        try reopened.undoMerge(found)
+        #expect(try Fixture.read("alpha.md", in: a) == mine)
+        #expect(!exists(".git/ancla-merge", in: a))
+        #expect(reopened.currentMergeSnapshot() == nil)
+    }
+
+    @Test func theMergeRecordIsDroppedWhenTheMergeIsConcluded() throws {
+        let diverged = try conflictOnLineTwo()
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        _ = try conflicts(result)
+        #expect(exists(".git/ancla-merge", in: a))
+        try repository.keep(.mine, path: "alpha.md")
+        _ = try repository.commitChanges(message: CommitMessage.merge, identity: Fixture.author, date: Fixture.date)
+        #expect(!exists(".git/ancla-merge", in: a))
+        #expect(repository.currentMergeSnapshot() == nil)
+    }
+
+    @Test func aMergeRecordThatDoesNotMatchIsIgnored() throws {
+        let diverged = try conflictOnLineTwo()
+        let a = diverged.pair.a
+        let (repository, result) = try integrate(a)
+        _ = try conflicts(result)
+        let record = try Fixture.read(".git/ancla-merge", in: a)
+        let lines = record.split(separator: "\n").map(String.init)
+        // Recorded for another HEAD.
+        try Fixture.write("\(diverged.theirs)\n\(lines[1])\n\(lines[2])\n", ".git/ancla-merge", in: a)
+        #expect(repository.currentMergeSnapshot() == nil)
+        try Fixture.write("unreadable\n", ".git/ancla-merge", in: a)
+        #expect(repository.currentMergeSnapshot() == nil)
+    }
+
     @Test func keepTheirsWritesTheirVersionExactly() throws {
         let diverged = try conflictOnLineTwo()
         let a = diverged.pair.a

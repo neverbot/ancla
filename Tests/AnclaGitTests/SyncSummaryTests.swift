@@ -118,6 +118,24 @@ import Testing
         #expect(same.lines == [.change(alpha), .change(beta)])
     }
 
+    @Test func conflictMarkersOfferSavingAnyway() {
+        let summary = make(status: status(changes: [alpha]), remote: remote(), problem: .conflictMarkers(["alpha.md"]))
+        #expect(summary.headline == .problem(.conflictMarkers(["alpha.md"])))
+        #expect(summary.lines == [.path("alpha.md")])
+        #expect(summary.actions == [.save, .syncNow, .saveAnyway])
+    }
+
+    @Test func aNoteSavedOutsideAMergeIsNotRemembered() {
+        var saved = SavedConflicts()
+        saved.saved("alpha.md", conflicts: ["beta.md"])
+        saved.saved("beta.md", conflicts: ["beta.md"])
+        #expect(saved.take() == ["beta.md"])
+        #expect(saved.take() == [])
+        saved.saved("beta.md", conflicts: ["beta.md"])
+        saved.mergeStarted()
+        #expect(saved.take() == [])
+    }
+
     @Test func operationStartedElsewhereIsAProblem() {
         let summary = make(status: status(conflicts: ["beta.md"], state: .other("rebase")), remote: remote())
         #expect(summary.headline == .problem(.repositoryBusy(operation: "rebase")))

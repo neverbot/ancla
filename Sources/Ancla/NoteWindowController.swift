@@ -494,7 +494,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     private func isAvailable(_ action: SyncAction) -> Bool {
         switch action {
         case .save, .syncNow, .useHTTPSAddress, .showInFinder, .keepFolder, .useToken, .enterIdentity, .undoMerge,
-             .openNote, .keep:
+             .openNote, .keep, .saveAnyway:
             true
         case .signIn: workspace?.canSignInToGitHub == true
         case .allowAccess: workspace?.gitHubApp?.installationURL != nil
@@ -535,6 +535,9 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             if let url = workspace?.gitHubApp?.installationURL { NSWorkspace.shared.open(url) }
         case .undoMerge:
             undoMerge()
+        case .saveAnyway:
+            syncPopover.close()
+            workspace?.saveAndSync(anyway: true)
         case .openNote(let path):
             syncPopover.close()
             open(path, scrollingTo: nil, newWindow: false)
@@ -549,6 +552,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     private func showConflict() {
         let conflict: NoteSession.ConflictNotice? = if let git, git.isConflicted(session.path) {
             git.stillMarked.contains(session.path) ? .stillMarked : .unresolved
+        } else if let git, git.markedNotes.contains(session.path) {
+            .markersLeft
         } else {
             nil
         }

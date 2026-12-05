@@ -161,6 +161,8 @@ extension GitRepository {
             try SafeWriter.write(Data((GitCommitID(oursID).hex + "\n").utf8), to: ".git/ORIG_HEAD", under: root)
             try SafeWriter.write(Data(message.utf8), to: ".git/MERGE_MSG", under: root)
             try SafeWriter.write(Data((GitCommitID(theirsID).hex + "\n").utf8), to: ".git/MERGE_HEAD", under: root)
+            let record = "\(GitCommitID(oursID).hex)\n\(GitCommitID(theirsID).hex)\n\(GitCommitID(treeID).hex)\n"
+            try SafeWriter.write(Data(record.utf8), to: Self.mergeRecord, under: root)
             var files: [String: String?] = [:]
             for path in changed { files[path] = try fileID(path) }
             snapshot = MergeSnapshot(

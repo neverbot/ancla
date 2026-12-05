@@ -125,6 +125,19 @@ extension GitRepository {
 
     /// Whether HEAD has commits that `refs/remotes/<remote>/<branch>` does not point at: true when that reference
     /// is missing, false for a branch without commits.
+    /// The commit the remote's branch was last fetched at, in hexadecimal; nil before any fetch.
+    func remoteCommit(_ remote: RemoteInfo) throws -> String? {
+        var tracked = git_oid()
+        git_error_clear()
+        let code = git_reference_name_to_id(&tracked, pointer, "refs/remotes/\(remote.name)/\(remote.remoteBranch)")
+        if code == GIT_ENOTFOUND.rawValue {
+            git_error_clear()
+            return nil
+        }
+        try GitError.check(code)
+        return GitCommitID(tracked).hex
+    }
+
     func hasUnpushedCommits(_ remote: RemoteInfo) throws -> Bool {
         guard !isUnborn else { return false }
         var head = git_oid()

@@ -244,6 +244,8 @@ enum SyncText {
             String(localized: "An update from the remote was interrupted and could not be finished. The folder was left as it is.")
         case .unfinishedUpdate:
             String(localized: "An update from the remote was interrupted and could not be undone. Keep the folder as it is to save again.")
+        case .conflictMarkers:
+            String(localized: "These notes still have conflict markers, so nothing was saved to the history. Remove the markers and save, or save anyway.")
         case .other(let message):
             String(format: String(localized: "Syncing stopped: %@"), message)
         }
@@ -314,6 +316,7 @@ enum SyncText {
         case .undoMerge: String(localized: "Undo the Merge")
         case .showInFinder: String(localized: "Show in Finder")
         case .keepFolder: String(localized: "Keep the Folder as It Is")
+        case .saveAnyway: String(localized: "Save Anyway")
         case .openNote(let path): path
         case .keep(.mine, _): String(localized: "Keep Mine")
         case .keep(.theirs, _): String(localized: "Keep Theirs")

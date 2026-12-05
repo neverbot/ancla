@@ -378,10 +378,10 @@ final class Workspace {
     }
 
     /// Writes every note with unsaved edits, then, in a repository, commits the folder's changes and syncs them.
-    /// Nothing reaches git when a note cannot be written.
-    func saveAndSync() {
+    /// Nothing reaches git when a note cannot be written. `anyway` commits files that hold conflict markers.
+    func saveAndSync(anyway: Bool = false) {
         guard saveAllNotes() else { return }
-        git?.save(reason: .manual)
+        git?.save(reason: anyway ? .anyway : .manual)
     }
 
     /// Saves every note with unsaved edits. On the first failure shows why and returns false.
