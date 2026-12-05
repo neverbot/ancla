@@ -196,7 +196,7 @@
 "1 minute" = "1 minuto";
 "2 minutes" = "2 minutos";
 "5 minutes" = "5 minutos";
-"Saving writes the note, records the change in git and sends it to the remote." = "Guardar escribe la nota, registra el cambio en git y lo envía al remoto.";
+"Saves the notes after a pause. In a git repository, it also records the changes and sends them to the remote." = "Guarda las notas tras una pausa. En un repositorio git, también registra los cambios y los envía al remoto.";
 "Account" = "Cuenta";
 "Name" = "Nombre";
 "Email" = "Correo";

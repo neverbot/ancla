@@ -10,6 +10,53 @@ public enum QuitSkip: Equatable, Sendable {
     case identityMissing
     /// These files hold the app's own conflict markers.
     case conflictMarkers([String])
+    /// The time allowed ran out before the commit could start.
+    case timedOut
+}
+
+/// Lets a save made as the app quits run out of time without ever stopping a commit halfway: once time runs out a
+/// commit that has not started never starts and the push stops, while a commit already running ends first and
+/// `commitEnded` then says so.
+public final class QuitCommitGate: @unchecked Sendable {
+    private enum State { case waiting, committing, committed }
+
+    private let lock = NSLock()
+    private var state = State.waiting
+    private let commitEnded: @Sendable () -> Void
+    /// Set once time runs out; stops the push.
+    public let cancellation = CancellationFlag()
+
+    /// `commitEnded` is called, on the thread that committed, when a commit that was running as time ran out ends.
+    public init(commitEnded: @escaping @Sendable () -> Void = {}) {
+        self.commitEnded = commitEnded
+    }
+
+    /// The time allowed ran out: the push stops. Returns true when the caller may go on at once, false while a commit
+    /// runs: `commitEnded` follows when it ends.
+    public func timeOut() -> Bool {
+        lock.withLock {
+            cancellation.cancel()
+            return state != .committing
+        }
+    }
+
+    /// Whether a commit may start now; false once time ran out.
+    func beginCommit() -> Bool {
+        lock.withLock {
+            guard !cancellation.isCancelled else { return false }
+            state = .committing
+            return true
+        }
+    }
+
+    /// The commit `beginCommit` allowed ended, made or not.
+    func endCommit() {
+        let late = lock.withLock {
+            state = .committed
+            return cancellation.isCancelled
+        }
+        if late { commitEnded() }
+    }
 }
 
 /// What saving before the app quits did.
@@ -26,9 +73,12 @@ extension SyncEngine {
     ///
     /// Commits nothing, and uses no connection, while a merge is in progress (even one whose conflicts are all
     /// resolved), while an interrupted update waits or another program's operation is in progress, when there are
-    /// changes and no `identity`, and when a file holds the app's own conflict markers.
+    /// changes and no `identity`, and when a file holds the app's own conflict markers. Commits nothing either once
+    /// `gate` ran out of time; a commit it let start is never stopped. The push uses `gate.cancellation` through
+    /// `context`.
     public static func saveBeforeQuit(
-        identity: GitIdentity?, in repository: GitRepository, context: @Sendable () throws -> TransportContext
+        identity: GitIdentity?, in repository: GitRepository, gate: QuitCommitGate,
+        context: @Sendable () throws -> TransportContext
     ) throws -> QuitSave {
         if repository.hasInterruptedUpdate { return .skipped(.repositoryBusy) }
         let status = try repository.status()
@@ -42,6 +92,8 @@ extension SyncEngine {
         var committed: GitCommitID?
         if !status.changes.isEmpty {
             guard let identity else { return .skipped(.identityMissing) }
+            guard gate.beginCommit() else { return .skipped(.timedOut) }
+            defer { gate.endCommit() }
             do {
                 committed = try repository.commitChanges(
                     message: CommitMessage.describe(status.changes), identity: identity)

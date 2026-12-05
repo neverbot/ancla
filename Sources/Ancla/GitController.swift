@@ -646,14 +646,15 @@ final class GitController {
         return true
     }
 
-    // MARK: - Quitting
+    // MARK: - Leaving
 
-    /// Commits the folder's changes and pushes the commits the remote lacks as the app quits, on the worker, after
-    /// stopping the operation that runs now; nothing else runs afterwards. The remote's changes are not brought in.
-    /// Calls `done` once that ends, or once `limit` passed, whichever comes first; the push is stopped then. Returns
+    /// Commits the folder's changes and pushes the commits the remote lacks as the app quits or another folder
+    /// opens, on the worker, after stopping the operation that runs now; nothing else runs afterwards. The remote's
+    /// changes are not brought in. Calls `done` once that ends, or once `limit` passed, whichever comes first; the
+    /// push stops then, a commit not yet started never starts, and a commit already running is waited for. Returns
     /// false, without calling `done`, when nothing is worth waiting for: no repository, a merge in progress, or
     /// changes and no name and email address to sign them with. The notes must be written to the folder first.
-    func saveBeforeQuit(limit: Duration, done: @escaping @MainActor () -> Void) -> Bool {
+    func saveBeforeLeaving(limit: Duration, done: @escaping @MainActor () -> Void) -> Bool {
         guard isRepository, !isClosed, !isMerging else { return false }
         let appIdentity = self.appIdentity()
         let known = IdentityDecision(repository: repositoryIdentity, app: appIdentity, suggestion: nil).identity
@@ -661,12 +662,15 @@ final class GitController {
         isClosed = true
         pendingSave = nil
         statusTask?.cancel()
-        // A pull or a save running now gives way; the quit's own commit runs after it on the worker.
+        // A pull or a save running now gives way; this commit runs after it on the worker.
         cancellation.cancel()
 
         TerminationHold.begin()
         let ending = QuitEnding(done)
-        let flag = CancellationFlag()
+        // A commit still running when time runs out is waited for: it is local and short, and stopping it would
+        // leave the repository locked.
+        let gate = QuitCommitGate { QuitEnding.onMainRunLoop { ending.finish() } }
+        let flag = gate.cancellation
         let hosts = HostRecorder()
         let lookup = credentials.blockingLookup()
         let client = self.client
@@ -684,9 +688,8 @@ final class GitController {
         let timer = Timer(timeInterval: Self.seconds(limit), repeats: false) { _ in
             MainActor.assumeIsolated {
                 guard !ending.isFinished else { return }
-                Self.log.info("Quitting without waiting longer for the remote")
-                flag.cancel()
-                ending.finish()
+                Self.log.info("Leaving without waiting longer for the remote")
+                if gate.timeOut() { ending.finish() }
             }
         }
         for mode in QuitEnding.modes { RunLoop.main.add(timer, forMode: mode) }
@@ -698,11 +701,12 @@ final class GitController {
                 let result = try await worker.withRepository { repository in
                     let identity = IdentityDecision(
                         repository: repository.configuredIdentity(), app: appIdentity, suggestion: nil).identity
-                    return try SyncEngine.saveBeforeQuit(identity: identity, in: repository, context: context)
+                    return try SyncEngine.saveBeforeQuit(
+                        identity: identity, in: repository, gate: gate, context: context)
                 }
-                Self.log.info("Saved before quitting in \(started.duration(to: .now), privacy: .public): \(String(describing: result), privacy: .public)")
+                Self.log.info("Saved before leaving in \(started.duration(to: .now), privacy: .public): \(String(describing: result), privacy: .public)")
             } catch {
-                Self.log.error("Saving before quitting stopped: \(Self.describe(error), privacy: .private)")
+                Self.log.error("Saving before leaving stopped: \(Self.describe(error), privacy: .private)")
             }
             QuitEnding.onMainRunLoop { ending.finish() }
         }
@@ -756,7 +760,7 @@ final class GitController {
     }
 }
 
-/// Calls its closure once, when the quit's save ends or its time runs out, whichever comes first.
+/// Calls its closure once, when the save made on leaving ends or its time runs out, whichever comes first.
 @MainActor
 private final class QuitEnding {
     private var done: (@MainActor () -> Void)?

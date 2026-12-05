@@ -66,7 +66,7 @@ struct SettingsView: View {
                     }
                     .fixedSize()
                     .disabled(!preferences.autoSave)
-                    footnote(String(localized: "Saving writes the note, records the change in git and sends it to the remote."))
+                    footnote(String(localized: "Saves the notes after a pause. In a git repository, it also records the changes and sends them to the remote."))
                 }
             }
             if let git = workspace.git, git.isRepository {

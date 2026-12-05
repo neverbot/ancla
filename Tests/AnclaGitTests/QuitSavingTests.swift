@@ -2,20 +2,26 @@
 import Foundation
 import Testing
 
-/// Counts the transport contexts asked for; each carries `cancellation`.
+/// Counts the transport contexts asked for; each carries the gate's cancellation.
 private final class CountingContexts: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
-    let cancellation: CancellationFlag
+    let gate: QuitCommitGate
+    var cancellation: CancellationFlag { gate.cancellation }
 
-    init(cancellation: CancellationFlag = CancellationFlag()) {
-        self.cancellation = cancellation
+    /// Time runs out as the push asks for its connection, after the commit.
+    let timesOutOnConnecting: Bool
+
+    init(gate: QuitCommitGate = QuitCommitGate(), timesOutOnConnecting: Bool = false) {
+        self.gate = gate
+        self.timesOutOnConnecting = timesOutOnConnecting
     }
 
     var calls: Int { lock.withLock { count } }
 
     func next() throws -> TransportContext {
         lock.withLock { count += 1 }
+        if timesOutOnConnecting { _ = gate.timeOut() }
         return TransportContext(client: RefusingClient(), cancellation: cancellation)
     }
 }
@@ -25,7 +31,8 @@ private final class CountingContexts: @unchecked Sendable {
         _ root: URL, identity: GitIdentity? = Fixture.author, contexts: CountingContexts = CountingContexts()
     ) throws -> QuitSave {
         let repository = try #require(try GitRepository.open(root))
-        return try SyncEngine.saveBeforeQuit(identity: identity, in: repository, context: { try contexts.next() })
+        return try SyncEngine.saveBeforeQuit(
+            identity: identity, in: repository, gate: contexts.gate, context: { try contexts.next() })
     }
 
     @Test func commitsAndPushes() throws {
@@ -134,9 +141,7 @@ private final class CountingContexts: @unchecked Sendable {
         let pair = try Fixture.remotePair()
         let before = try Fixture.headCommit(in: pair.remote)
         try Fixture.write("Lorem notes, mine.\n", "alpha.md", in: pair.a)
-        let flag = CancellationFlag()
-        flag.cancel()
-        let result = try quit(pair.a, contexts: CountingContexts(cancellation: flag))
+        let result = try quit(pair.a, contexts: CountingContexts(timesOutOnConnecting: true))
         guard case .saved(let committed?, let pushed) = result else {
             Issue.record("Expected a commit, got \(result)")
             return
@@ -162,6 +167,55 @@ private final class CountingContexts: @unchecked Sendable {
         #expect(status.changes.isEmpty)
     }
 
+    @Test func timeRunOutBeforeTheCommitCommitsNothing() throws {
+        let pair = try Fixture.remotePair()
+        let before = try Fixture.headCommit(in: pair.a)
+        try Fixture.write("Lorem notes, mine.\n", "alpha.md", in: pair.a)
+        let gate = QuitCommitGate()
+        let replyNow = gate.timeOut()
+        let contexts = CountingContexts(gate: gate)
+        let result = try quit(pair.a, contexts: contexts)
+        #expect(replyNow)
+        #expect(result == .skipped(.timedOut))
+        #expect(contexts.calls == 0)
+        #expect(try Fixture.headCommit(in: pair.a) == before)
+        let lock = pair.a.appendingPathComponent(".git/index.lock").path
+        #expect(!FileManager.default.fileExists(atPath: lock))
+        let repository = try #require(try GitRepository.open(pair.a))
+        #expect(try repository.status().changes == [GitChange(path: "alpha.md", kind: .modified)])
+    }
+
+    @Test func timeRunningOutDuringTheCommitWaitsForIt() {
+        let ended = Counter()
+        let gate = QuitCommitGate { ended.add() }
+        let mayCommit = gate.beginCommit()
+        let replyNow = gate.timeOut()
+        #expect(mayCommit)
+        #expect(!replyNow)
+        #expect(gate.cancellation.isCancelled)
+        #expect(ended.value == 0)
+        gate.endCommit()
+        #expect(ended.value == 1)
+    }
+
+    @Test func timeRunningOutAfterTheCommitRepliesAtOnce() {
+        let ended = Counter()
+        let gate = QuitCommitGate { ended.add() }
+        let mayCommit = gate.beginCommit()
+        gate.endCommit()
+        let replyNow = gate.timeOut()
+        #expect(mayCommit)
+        #expect(replyNow)
+        #expect(ended.value == 0)
+    }
+
+    @Test func aCommitStartedAfterTimeRanOutIsRefused() {
+        let gate = QuitCommitGate()
+        _ = gate.timeOut()
+        let mayCommit = gate.beginCommit()
+        #expect(!mayCommit)
+    }
+
     @Test func withoutARemoteOnlyCommits() throws {
         let scratch = try Scratch()
         try Fixture.initRepository(at: scratch.url)
@@ -175,4 +229,11 @@ private final class CountingContexts: @unchecked Sendable {
         #expect(!pushed)
         #expect(contexts.calls == 0)
     }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func add() { lock.withLock { count += 1 } }
 }

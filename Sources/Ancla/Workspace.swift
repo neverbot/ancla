@@ -118,6 +118,9 @@ final class Workspace {
         accessedFolder = nil
         if let previous = git {
             git = nil
+            // With automatic saving on, the folder's changes are committed before it is let go, as at quit; closing
+            // waits for that on the worker.
+            if savesOnItsOwn(previous) { _ = previous.saveBeforeLeaving(limit: Self.quitLimit) {} }
             Task {
                 await previous.close()
                 previousFolder?.stopAccessingSecurityScopedResource()
@@ -214,7 +217,11 @@ final class Workspace {
 
     /// Whether closing a window, showing another note and quitting commit and sync too, beyond writing the note.
     private var savesOnItsOwn: Bool {
-        allowsAutomaticSaving && git?.autoSave.savesOnClose == true
+        git.map(savesOnItsOwn) ?? false
+    }
+
+    private func savesOnItsOwn(_ git: GitController) -> Bool {
+        allowsAutomaticSaving && git.autoSave.savesOnClose
     }
 
     /// The text of a note in the open folder changed: the automatic save waits for the quiet period from now.
@@ -287,7 +294,7 @@ final class Workspace {
         pullTimer?.invalidate()
         pullTimer = nil
         guard savesOnItsOwn, let git else { return false }
-        return git.saveBeforeQuit(limit: Self.quitLimit, done: done)
+        return git.saveBeforeLeaving(limit: Self.quitLimit, done: done)
     }
 
     // MARK: - Identity and accounts

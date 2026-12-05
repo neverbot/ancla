@@ -997,6 +997,22 @@ enum SnapshotMode {
             controller.syncPopover.close()
             autoSaveReport("git-autosave-binary, kept theirs", controller)
         },
+        gitPullStep("git-autosave-switch", window: { _ in nil }) { _ in
+            guard let (controller, git) = await openForAutoSave("git-autosave-switch"), let output,
+                  let work = gitClones?.work
+            else { return }
+            git.autoSave.quietPeriod = .seconds(300)
+            type("\nTyped before opening another folder \(stamp()).", in: controller)
+            await open { try SnapshotFixtures.makeFolder(in: output.appendingPathComponent("fixtures/git-autosave-switch")) }
+            await waitUntil(seconds: 10) { TerminationHold.count == 0 }
+            let state = await Task.detached { () -> String in
+                guard let repository = try? GitRepository.open(work), let status = try? repository.status() else {
+                    return "unreadable"
+                }
+                return "ahead \(status.ahead), changes \(status.changes.count), state \(status.state)"
+            }.value
+            print("snapshot: git-autosave-switch: after opening another folder, the clone has \(state), terminations held \(TerminationHold.count)")
+        },
         gitPullStep("git-relaunch") { _ in
             await openWorkClone()
             guard let controller = workspace?.windows[pullNote], let git = workspace?.git else { return }
