@@ -69,10 +69,11 @@ public final class URLSessionSmartHTTPClient: SmartHTTPClient, @unchecked Sendab
         return response
     }
 
-    /// How a challenge is answered: the system checks server certificates; every request for credentials is
-    /// declined, since the only credential sent is the `Authorization` header set on the request.
-    static func disposition(for method: String) -> URLSession.AuthChallengeDisposition {
-        method == NSURLAuthenticationMethodServerTrust ? .performDefaultHandling : .rejectProtectionSpace
+    /// How a challenge is answered: the system checks server certificates and signs in to proxies as it is set up
+    /// to; every other request for credentials is declined, since the only credential sent to a remote is the
+    /// `Authorization` header set on the request.
+    static func disposition(for method: String, isProxy: Bool = false) -> URLSession.AuthChallengeDisposition {
+        isProxy || method == NSURLAuthenticationMethodServerTrust ? .performDefaultHandling : .rejectProtectionSpace
     }
 
     /// Whether two addresses have the same scheme, host and port (the scheme's default when none is written).
@@ -139,7 +140,8 @@ private final class SessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
         _ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
         completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
-        completionHandler(URLSessionSmartHTTPClient.disposition(for: challenge.protectionSpace.authenticationMethod), nil)
+        let space = challenge.protectionSpace
+        completionHandler(URLSessionSmartHTTPClient.disposition(for: space.authenticationMethod, isProxy: space.isProxy()), nil)
     }
 
     func urlSession(

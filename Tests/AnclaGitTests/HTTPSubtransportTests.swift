@@ -578,6 +578,30 @@ private let goodCredential = HTTPCredential(username: "test", secret: secret)
         }
     }
 
+    @Test func proxySignInIsLeftToTheSystem() {
+        let disposition = URLSessionSmartHTTPClient.disposition(for: NSURLAuthenticationMethodHTTPBasic, isProxy: true)
+        #expect(disposition == .performDefaultHandling)
+    }
+
+    @Test func controlCharactersInARefusalAreDropped() throws {
+        let scratch = try Scratch()
+        let backend = HTTPBackend(root: scratch.path("served"))
+        defer { backend.stop() }
+        backend.responder = { _ in
+            HTTPBackend.Answer(status: 403, headers: [:], body: Data("Permission\u{1b}[31m denied\0 for\r test-token-1.\nsecond line".utf8))
+        }
+        let repository = try Self.repository(in: scratch, remote: "https://\(backend.host)/remote.git")
+        let error = #expect(throws: GitError.self) {
+            try repository.fetch(try #require(try repository.remoteInfo()), context: TransportContext(
+                client: HTTPBackend.client(), credential: goodCredential, for: backend.host
+            ))
+        }
+        let message = error?.message ?? ""
+        let controls = message.unicodeScalars.filter { $0.properties.generalCategory == .control }
+        #expect(controls.isEmpty)
+        #expect(message == "The remote refused access: Permission[31m denied for <redacted>.")
+    }
+
     @Test func sameOriginMeansSchemeHostAndPort() {
         let base = URL(string: "https://git.example.invalid/a")!
         let samePort = URLSessionSmartHTTPClient.sameOrigin(base, URL(string: "https://GIT.example.invalid:443/b")!)

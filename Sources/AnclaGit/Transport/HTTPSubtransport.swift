@@ -310,8 +310,10 @@ extension HTTPSubtransport {
         var bytes = [UInt8](repeating: 0, count: 512)
         let count = (try? bytes.withUnsafeMutableBytes { try response.read(into: $0) }) ?? 0
         let text = String(decoding: bytes[0..<count], as: UTF8.self)
-        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        return Redactor.redact(line.trimmingCharacters(in: .whitespaces), secrets: secret.map { [$0] } ?? [])
+        let line = text.split(separator: "\n").first.map(String.init) ?? ""
+        // Control characters (terminal escapes, carriage returns, NUL) never reach a message shown to the user.
+        let printable = String(String.UnicodeScalarView(line.unicodeScalars.filter { $0.properties.generalCategory != .control }))
+        return Redactor.redact(printable.trimmingCharacters(in: .whitespaces), secrets: secret.map { [$0] } ?? [])
     }
 }
 
