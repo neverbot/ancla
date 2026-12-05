@@ -1,0 +1,142 @@
+import CLibgit2
+import Foundation
+
+/// The id of a commit.
+public struct GitCommitID: Hashable, Sendable {
+    /// The id in hexadecimal.
+    public let hex: String
+
+    public init(hex: String) {
+        self.hex = hex
+    }
+
+    init(_ id: git_oid) {
+        var id = id
+        var text = [CChar](repeating: 0, count: Int(GIT_OID_MAX_HEXSIZE) + 1)
+        git_oid_tostr(&text, text.count, &id)
+        hex = String(decoding: text.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+}
+
+extension GitRepository {
+    /// Stages every change `status()` reports (so only paths `ChangeFilter` accepts) and commits it on HEAD.
+    /// Returns nil when nothing was eligible.
+    ///
+    /// Outside a merge the index is first reset to HEAD's tree, so entries staged earlier by another tool (a rename
+    /// moved again since, a file deleted after it was staged, a temporary file) never reach the commit: the commit
+    /// records exactly HEAD plus the eligible changes in the folder.
+    ///
+    /// While a merge is in progress, refuses with `.mergeConflict` if conflicts remain; otherwise makes the merge
+    /// commit (parents HEAD and every MERGE_HEAD) and clears the merge state. Refuses with `.locked` during a
+    /// rebase, cherry-pick, revert, bisect or mailbox apply started elsewhere.
+    public func commitChanges(message: String, identity: GitIdentity, date: Date = Date()) throws -> GitCommitID? {
+        let author = identity.trimmed
+        guard author.isValid else {
+            throw GitError(kind: .other(GIT_EINVALID.rawValue), message: "A commit needs a name and an email address without line breaks or angle brackets.")
+        }
+        let merging: Bool
+        switch state {
+        case .clean: merging = false
+        case .merging: merging = true
+        case .other(let operation):
+            throw GitError(kind: .locked, message: "The repository is in the middle of a \(operation) started by another program.")
+        }
+
+        var index: OpaquePointer?
+        try GitError.call { git_repository_index(&index, pointer) }
+        defer { git_index_free(index) }
+        if merging, git_index_has_conflicts(index) != 0 {
+            throw GitError(kind: .mergeConflict, message: "Some files still have changes from both sides.")
+        }
+
+        let changes = try status().changes
+        if changes.isEmpty, !merging { return nil }
+
+        let parent = try headCommit()
+        defer { git_commit_free(parent) }
+        // A merge keeps the index the merge left; otherwise start from HEAD's tree.
+        if !merging {
+            if let parent {
+                var tree: OpaquePointer?
+                try GitError.call { git_commit_tree(&tree, parent) }
+                defer { git_tree_free(tree) }
+                try GitError.call { git_index_read_tree(index, tree) }
+            } else {
+                try GitError.call { git_index_clear(index) }
+            }
+        }
+        for change in changes {
+            switch change.kind {
+            case .added, .modified, .typeChanged:
+                try GitError.call { git_index_add_bypath(index, change.path) }
+            case .deleted:
+                try GitError.call { git_index_remove_bypath(index, change.path) }
+            case .renamed(let from):
+                try GitError.call { git_index_remove_bypath(index, from) }
+                try GitError.call { git_index_add_bypath(index, change.path) }
+            }
+        }
+        try GitError.call { git_index_write(index) }
+
+        var treeID = git_oid()
+        try GitError.call { git_index_write_tree(&treeID, index) }
+        if !merging, let parent, git_oid_equal(&treeID, git_commit_tree_id(parent)) != 0 { return nil }
+        var tree: OpaquePointer?
+        try GitError.call { git_tree_lookup(&tree, pointer, &treeID) }
+        defer { git_tree_free(tree) }
+
+        var parents: [OpaquePointer?] = parent.map { [$0] } ?? []
+        if merging { parents += try mergeHeads() }
+        defer { for other in parents.dropFirst() { git_commit_free(other) } }
+
+        var signature: UnsafeMutablePointer<git_signature>?
+        let seconds = git_time_t(date.timeIntervalSince1970.rounded(.down))
+        let offset = Int32(TimeZone.current.secondsFromGMT(for: date) / 60)
+        try GitError.call { git_signature_new(&signature, author.name, author.email, seconds, offset) }
+        defer { git_signature_free(signature) }
+
+        var commitID = git_oid()
+        try GitError.call {
+            git_commit_create(&commitID, pointer, "HEAD", signature, signature, nil, message, tree, parents.count, &parents)
+        }
+        if merging {
+            try GitError.call { git_repository_state_cleanup(pointer) }
+        }
+        return GitCommitID(commitID)
+    }
+
+    /// The commit HEAD points at, or nil when the branch is unborn. The caller frees it.
+    private func headCommit() throws -> OpaquePointer? {
+        guard !isUnborn else { return nil }
+        var id = git_oid()
+        try GitError.call { git_reference_name_to_id(&id, pointer, "HEAD") }
+        var commit: OpaquePointer?
+        try GitError.call { git_commit_lookup(&commit, pointer, &id) }
+        return commit
+    }
+
+    /// The commits named in MERGE_HEAD, in order. The caller frees them.
+    private func mergeHeads() throws -> [OpaquePointer?] {
+        final class Collected { var ids: [git_oid] = [] }
+        let collected = Collected()
+        try GitError.call {
+            git_repository_mergehead_foreach(pointer, { id, payload in
+                guard let id, let payload else { return -1 }
+                Unmanaged<Collected>.fromOpaque(payload).takeUnretainedValue().ids.append(id.pointee)
+                return 0
+            }, Unmanaged.passUnretained(collected).toOpaque())
+        }
+        var commits: [OpaquePointer?] = []
+        do {
+            for var id in collected.ids {
+                var commit: OpaquePointer?
+                try GitError.call { git_commit_lookup(&commit, pointer, &id) }
+                commits.append(commit)
+            }
+        } catch {
+            commits.forEach { git_commit_free($0) }
+            throw error
+        }
+        return commits
+    }
+}

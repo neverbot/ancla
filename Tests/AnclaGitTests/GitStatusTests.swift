@@ -122,7 +122,8 @@ import Testing
 
     @Test func detachedHeadHasNoBranch() throws {
         let scratch = try committed()
-        let commit = try Fixture.commitAll(in: scratch.url, message: "Empty lorem")
+        try Fixture.write("Ipsum.\n", "beta.md", in: scratch.url)
+        let commit = try Fixture.commitAll(in: scratch.url, message: "Ipsum lorem")
         try Fixture.write(commit + "\n", ".git/HEAD", in: scratch.url)
         let status = try status(scratch)
         #expect(status.branch == nil)
