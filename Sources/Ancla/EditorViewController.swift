@@ -14,6 +14,9 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     /// Height of a title bar without a toolbar. The window's title bar is taller, and the first line keeps the
     /// place it would have below the shorter one.
     static let compactTitlebarHeight: CGFloat = 28
+    /// Distance from the indicator's dot to the right and bottom edges of the page.
+    static let indicatorRight: CGFloat = 16
+    static let indicatorBottom: CGFloat = 12
 
     let session: NoteSession
     let textView: EditorTextView
@@ -207,10 +210,12 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            indicator.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            indicator.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12),
-            indicator.widthAnchor.constraint(equalToConstant: SaveIndicatorView.diameter),
-            indicator.heightAnchor.constraint(equalToConstant: SaveIndicatorView.diameter),
+            // The dot's edge 16 points from the right and 12 from the bottom; the view reaches past it to take
+            // clicks, and grows leftwards.
+            indicator.trailingAnchor.constraint(
+                equalTo: view.trailingAnchor, constant: SaveIndicatorView.padding - Self.indicatorRight),
+            indicator.bottomAnchor.constraint(
+                equalTo: view.bottomAnchor, constant: SaveIndicatorView.padding - Self.indicatorBottom),
             noticeLabel.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             noticeLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
             noticeLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
@@ -245,7 +250,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let pageNotice = session.notice.flatMap { $0.hidesText ? $0 : nil }
         noticeLabel.stringValue = pageNotice?.text ?? ""
         noticeLabel.isHidden = pageNotice == nil
-        indicator.isEdited = session.isEdited
+        onIndicatorChange?()
         showNoticeBar()
         scrollView.contentView.scroll(to: NSPoint(x: 0, y: -scrollView.contentInsets.top))
         scrollView.reflectScrolledClipView(scrollView.contentView)
@@ -367,8 +372,12 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         noticeLabel.textColor = theme.muted
         noticeBar.setColors(text: theme.ink, background: theme.code, rule: theme.rule)
         indicator.color = theme.muted
+        indicator.amber = theme.amber
         onThemeChange?(theme)
     }
+
+    /// Called when the indicator may show something else: another note is on the page.
+    var onIndicatorChange: (() -> Void)?
 
     /// Called when the page shows a theme, at first and after each change.
     var onThemeChange: ((ThemeAttributes) -> Void)? {

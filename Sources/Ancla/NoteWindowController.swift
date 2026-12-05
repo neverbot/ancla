@@ -1,6 +1,8 @@
 import AnclaCore
 import AnclaEditor
+import AnclaGit
 import AppKit
+import Observation
 import os
 
 /// One window per note. Closing it saves unsaved edits; when the save fails the window stays open.
@@ -13,7 +15,11 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     let editor: EditorViewController
     let panels: PanelHost
     let quickOpen = QuickOpenController()
+    /// Opened from the indicator in the page's corner.
+    let syncPopover = SyncPopover()
     private weak var workspace: Workspace?
+    /// The window still follows the folder's repository.
+    private var followsGit = true
 
     init(session: NoteSession, workspace: Workspace, cascadeFrom previous: NSWindow?) {
         self.session = session
@@ -90,6 +96,11 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         quickOpen.onOpen = { [weak self] path, newWindow in
             self?.open(path, scrollingTo: nil, newWindow: newWindow)
         }
+
+        editor.indicator.onClick = { [weak self] in self?.showSyncPopover() }
+        editor.onIndicatorChange = { [weak self] in self?.updateIndicator() }
+        syncPopover.model.perform = { [weak self] action in self?.perform(action) }
+        followGit()
     }
 
     let navigation = TitlebarNavigation()
@@ -99,7 +110,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
 
     private func editedDidChange(_ edited: Bool) {
         window?.isDocumentEdited = edited
-        editor.indicator.isEdited = edited
+        updateIndicator()
         workspace?.noteEditedDidChange(path: session.path, edited: edited)
     }
 
@@ -428,6 +439,104 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         navigation.update(canGoBack: session.history.canGoBack, canGoForward: session.history.canGoForward)
     }
 
+    // MARK: - Indicator and syncing
+
+    /// Whether the app can sign in to GitHub: the app's client ID is configured.
+    private static let gitHubSignIn = GitHubApp(bundle: .main) != nil
+
+    /// The open folder's repository, when this note is in it.
+    private var git: GitController? {
+        guard let workspace, workspace.files?.root == session.files.root else { return nil }
+        return workspace.git
+    }
+
+    /// Shows the repository's state in the indicator and the popover, and does it again after each change of the
+    /// folder's repository or of its state. Observation reports one change and stops, so it is armed again each
+    /// time.
+    private func followGit() {
+        guard followsGit else { return }
+        withObservationTracking {
+            updateIndicator()
+        } onChange: { [weak self] in
+            // Called before the new value is stored.
+            Task { @MainActor in self?.followGit() }
+        }
+    }
+
+    /// Shows the note's and the repository's state in the indicator, and in the popover when it is open.
+    func updateIndicator() {
+        let git = self.git
+        let status = git?.isRepository == true ? git?.status : nil
+        let remote = status == nil ? nil : git?.remote
+        let activity = git?.activity ?? .idle
+        let problem = git?.problem
+        editor.indicator.state = SyncIndicatorState.make(
+            noteEdited: session.isEdited, status: status, hasRemote: remote != nil, activity: activity,
+            problem: problem)
+        var summary = SyncSummary.make(
+            noteEdited: session.isEdited, status: status, remote: remote, activity: activity, problem: problem,
+            gitHubSignIn: Self.gitHubSignIn)
+        summary.actions = summary.actions.filter(Self.isAvailable)
+        let model = syncPopover.model
+        if model.summary != summary { model.summary = summary }
+        let lastSynced = status == nil ? nil : git?.lastSynced
+        if model.lastSynced != lastSynced { model.lastSynced = lastSynced }
+        let syncing = activity == .syncing
+        if model.isSyncing != syncing { model.isSyncing = syncing }
+    }
+
+    /// The popover's actions this window can run.
+    private static func isAvailable(_ action: SyncAction) -> Bool {
+        switch action {
+        case .save, .syncNow, .useHTTPSAddress: true
+        case .signIn, .useToken, .allowAccess, .enterIdentity, .undoMerge: false
+        }
+    }
+
+    func showSyncPopover() {
+        updateIndicator()
+        syncPopover.show(relativeTo: editor.indicator, night: editor.applier.theme.variant == .night)
+    }
+
+    private func perform(_ action: SyncAction) {
+        switch action {
+        case .save:
+            save()
+        case .syncNow:
+            git?.syncNow()
+        case .useHTTPSAddress(let url):
+            syncPopover.close()
+            confirmHTTPSAddress(url)
+        case .signIn, .useToken, .allowAccess, .enterIdentity, .undoMerge:
+            break
+        }
+    }
+
+    /// Asks before changing the remote's address to `url`, then changes it and syncs.
+    private func confirmHTTPSAddress(_ url: URL) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = String(format: String(localized: "Change the remote's address to %@?"), url.absoluteString)
+        alert.informativeText = String(localized: "The folder then syncs over HTTPS. Only this repository's settings change.")
+        alert.addButton(withTitle: String(localized: "Use the HTTPS Address"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            MainActor.assumeIsolated {
+                guard let self, let git = self.git else { return }
+                Task {
+                    let changed = await git.useHTTPSAddress(url)
+                    guard !changed, let window = self.window else { return }
+                    let failed = NSAlert()
+                    failed.alertStyle = .warning
+                    failed.messageText = String(localized: "The remote's address could not be changed.")
+                    failed.informativeText = String(localized: "This repository's settings turn the HTTPS address into one that is not HTTPS, or the remote is gone.")
+                    failed.beginSheetModal(for: window) { _ in }
+                }
+            }
+        }
+    }
+
     // MARK: - NSWindowDelegate
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -436,6 +545,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         quickOpen.close(restoringFocus: false)
+        syncPopover.close()
+        followsGit = false
         if session.isEdited { session.isEdited = false }
         workspace?.noteWindowWillClose(self)
     }

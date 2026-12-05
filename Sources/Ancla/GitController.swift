@@ -12,6 +12,8 @@ final class GitController {
         case manual
         /// The app saved on its own.
         case automatic
+        /// The user asked to sync without saving: nothing is committed.
+        case syncOnly
     }
 
     private static let log = Logger(subsystem: "com.neverbot.ancla", category: "git")
@@ -147,11 +149,27 @@ final class GitController {
     func save(reason: SaveReason) {
         guard !isClosed else { return }
         guard !isBusy else {
-            if pendingSave != .manual { pendingSave = reason }
+            pendingSave = Self.stronger(pendingSave, reason)
             return
         }
         guard isRepository else { return }
         Task { await self.sync(reason: reason) }
+    }
+
+    /// Brings in the remote's changes and sends the commits it lacks, committing nothing; waits like `save` while
+    /// another operation runs. Does nothing without a remote.
+    func syncNow() {
+        guard isOpening || remote != nil else { return }
+        save(reason: .syncOnly)
+    }
+
+    /// The pending request that covers both: any save commits, and a manual one wins over an automatic one.
+    private static func stronger(_ pending: SaveReason?, _ asked: SaveReason) -> SaveReason {
+        switch (pending, asked) {
+        case (.manual?, _), (_, .manual): .manual
+        case (.automatic?, _), (_, .automatic): .automatic
+        default: .syncOnly
+        }
     }
 
     private func runPendingSave() {
@@ -185,7 +203,7 @@ final class GitController {
                 let used = try repository.remoteInfo()
                 let status = try repository.status()
                 let request = SyncRequest(
-                    commitMessage: CommitMessage.describe(status.changes),
+                    commitMessage: reason == .syncOnly ? nil : CommitMessage.describe(status.changes),
                     identity: repository.configuredIdentity(), push: true)
                 return (try SyncEngine.run(request, in: repository, context: context), used)
             }
@@ -211,6 +229,52 @@ final class GitController {
         guard !isClosed else { return }
         activity = .idle
         runPendingSave()
+    }
+
+    // MARK: - Remote address
+
+    /// Changes the remote's fetch address to `url`, an HTTPS address the user confirmed, then syncs. Returns false
+    /// when the repository refuses it; the address is left as it was.
+    func useHTTPSAddress(_ url: URL) async -> Bool {
+        guard isRepository, !isBusy, !isClosed, let name = remote?.name else { return false }
+        do {
+            try await worker.withRepository { repository in try repository.setRemoteURL(name, to: url) }
+        } catch {
+            Self.log.error("The remote's address was not changed: \(Self.describe(error), privacy: .private)")
+            return false
+        }
+        guard !isClosed else { return true }
+        problem = nil
+        try? await readState()
+        syncNow()
+        return true
+    }
+
+    // MARK: - Snapshots
+
+    /// What the controller shows in a snapshot run.
+    struct SnapshotState {
+        var status: GitStatus?
+        var remote: RemoteInfo?
+        var activity: SyncActivity = .idle
+        var problem: SyncProblem?
+        var lastSynced: Date?
+    }
+
+    /// Shows `state` and stops reading the folder, so the snapshot keeps it. Only in snapshot runs.
+    func snapshotState(_ state: SnapshotState) {
+        guard SnapshotMode.isActive else { return }
+        // Nothing reads the repository or syncs from here on, as after `close()`.
+        isClosed = true
+        isOpening = false
+        pendingSave = nil
+        statusTask?.cancel()
+        isRepository = state.status != nil
+        status = state.status
+        remote = state.remote
+        activity = state.activity
+        problem = state.problem
+        lastSynced = state.lastSynced
     }
 
     /// An error's message for the log. Library errors are redacted already.

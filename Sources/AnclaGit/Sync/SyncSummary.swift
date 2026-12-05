@@ -1,0 +1,163 @@
+import Foundation
+
+/// Something the user can do from the indicator's popover.
+public enum SyncAction: Equatable, Sendable {
+    /// Write the notes and commit and sync the folder.
+    case save
+    /// Bring in the remote's changes and send the commits it lacks, committing nothing.
+    case syncNow
+    /// Sign in to the GitHub account that reaches `host`.
+    case signIn(host: String)
+    /// Paste a personal access token for `host`.
+    case useToken(host: String)
+    /// Change the remote's address to this HTTPS one, after the user confirms.
+    case useHTTPSAddress(URL)
+    /// Open the page where the GitHub account lets the app reach the repository.
+    case allowAccess(host: String)
+    /// Ask for the name and email address commits are signed with.
+    case enterIdentity
+    /// Go back to the state before the merge that stopped at conflicts.
+    case undoMerge
+}
+
+/// What the indicator's popover says: one sentence, the paths it is about, and what can be done.
+public struct SyncSummary: Equatable, Sendable {
+    public enum Headline: Equatable, Sendable {
+        /// The folder is not a repository: notes are saved as files only.
+        case notRepository
+        case syncing
+        /// A merge waits for its conflicts to be resolved.
+        case conflict
+        /// The last sync did not finish, or an operation started elsewhere holds the repository.
+        case problem(SyncProblem)
+        /// The note has unwritten edits and nothing else in the folder changed.
+        case noteUnsaved
+        /// This many changes in the folder are not committed.
+        case unsaved(Int)
+        /// This many commits have not reached the remote.
+        case ahead(Int)
+        /// The remote has this many commits the branch does not.
+        case behind(Int)
+        case saved(hasRemote: Bool)
+    }
+
+    public enum Line: Equatable, Sendable {
+        /// A change not committed yet.
+        case change(GitChange)
+        /// A path the headline is about.
+        case path(String)
+    }
+
+    /// The popover lists at most this many lines; the rest are counted.
+    public static let maximumLines = 8
+
+    public var headline: Headline
+    public var lines: [Line]
+    /// Lines left out after `maximumLines`.
+    public var hiddenLines: Int
+    public var actions: [SyncAction]
+
+    public init(headline: Headline, lines: [Line] = [], hiddenLines: Int = 0, actions: [SyncAction] = []) {
+        self.headline = headline
+        self.lines = lines
+        self.hiddenLines = hiddenLines
+        self.actions = actions
+    }
+
+    /// `status` is nil for a folder that is not a repository. `gitHubSignIn` says whether the app can sign in to
+    /// GitHub; without it a token is the only credential offered and access cannot be granted from the app.
+    ///
+    /// The headline is the first that applies: not a repository, a conflict, syncing, a problem that needs the
+    /// user (an operation started elsewhere counts), the note's or the folder's uncommitted changes, commits to
+    /// send, commits to bring in, all saved. Lines are the problem's paths when it has some, the conflicted paths
+    /// during a merge, otherwise the uncommitted changes. Save is offered while anything is not committed, Sync Now
+    /// while there is a remote, then the problem's own action.
+    public static func make(
+        noteEdited: Bool, status: GitStatus?, remote: RemoteInfo?, activity: SyncActivity, problem: SyncProblem?,
+        gitHubSignIn: Bool
+    ) -> SyncSummary {
+        guard let status else {
+            return SyncSummary(headline: .notRepository, actions: noteEdited ? [.save] : [])
+        }
+        let shown = SyncProblem(status: status, problem: problem).flatMap { problem in
+            problem.marksNotSynced || problem.isBlockedPull ? problem : nil
+        }
+        let heldElsewhere = if case .repositoryBusy = shown { true } else { false }
+        let merging = !heldElsewhere && (!status.conflicts.isEmpty || status.state == .merging)
+
+        var actions: [SyncAction] = []
+        if noteEdited || status.hasUncommittedChanges { actions.append(.save) }
+        if remote != nil { actions.append(.syncNow) }
+        if merging { actions.append(.undoMerge) }
+        if let shown { actions += shown.fixes(remote: remote, gitHubSignIn: gitHubSignIn) }
+
+        let headline: Headline
+        var lines: [Line]
+        if merging {
+            headline = .conflict
+            lines = status.conflicts.map { .path($0) }
+        } else if activity == .syncing {
+            headline = .syncing
+            lines = status.changes.map { .change($0) }
+        } else if let shown {
+            headline = .problem(shown)
+            lines = shown.paths.map { .path($0) }
+            if lines.isEmpty { lines = status.changes.map { .change($0) } }
+        } else {
+            lines = status.changes.map { .change($0) }
+            let hasRemote = remote != nil
+            if !status.changes.isEmpty || !status.conflicts.isEmpty {
+                headline = .unsaved(status.changes.count + status.conflicts.count)
+            } else if noteEdited {
+                headline = .noteUnsaved
+            } else if hasRemote, status.ahead > 0 {
+                headline = .ahead(status.ahead)
+            } else if hasRemote, status.behind > 0 {
+                headline = .behind(status.behind)
+            } else {
+                headline = .saved(hasRemote: hasRemote)
+            }
+        }
+        let hidden = max(0, lines.count - maximumLines)
+        return SyncSummary(headline: headline, lines: Array(lines.prefix(maximumLines)), hiddenLines: hidden, actions: actions)
+    }
+}
+
+extension SyncProblem {
+    var isBlockedPull: Bool {
+        if case .blockedByLocalChanges = self { true } else { false }
+    }
+
+    /// The paths the problem is about.
+    var paths: [String] {
+        switch self {
+        case .blockedByLocalChanges(let paths), .needsManualUpdate(let paths, _), .incomplete(let paths): paths
+        case .interruptedUpdate(.rolledBack(let unrestored)): unrestored
+        default: []
+        }
+    }
+
+    /// What the user can do about the problem beyond syncing again.
+    func fixes(remote: RemoteInfo?, gitHubSignIn: Bool) -> [SyncAction] {
+        switch self {
+        case .needsCredential(let host), .signInAgain(let host):
+            let signIn: [SyncAction] = gitHubSignIn && host == Self.gitHubHost ? [.signIn(host: host)] : []
+            return signIn + [.useToken(host: host)]
+        case .notInstalled(let host), .repositoryNotFound(let host):
+            return gitHubSignIn && host == Self.gitHubHost ? [.allowAccess(host: host)] : []
+        case .identityMissing:
+            return [.enterIdentity]
+        case .unsupportedRemote(let url):
+            // Only the fetch address is rewritten: a separate push address that is not HTTPS would stay, and the
+            // offer would come back after the next sync.
+            guard let https = url.httpsAlternative, let remote,
+                  remote.pushURL == remote.url || remote.pushURL.isReachable
+            else { return [] }
+            return [.useHTTPSAddress(https)]
+        default:
+            return []
+        }
+    }
+
+    private static let gitHubHost = "github.com"
+}

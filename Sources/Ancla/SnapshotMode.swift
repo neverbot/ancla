@@ -1,4 +1,5 @@
 import AnclaEditor
+import AnclaGit
 import AppKit
 
 /// Development aid: with `ANCLA_SNAPSHOT=<dir>` set, the app runs each step in `steps`, writes
@@ -57,7 +58,7 @@ enum SnapshotMode {
     }
 
     static var steps: [Step] {
-        start + editing + blocks + links + panels + quickOpen + watching + encodings + looks
+        start + editing + blocks + links + panels + quickOpen + watching + encodings + looks + git
             + (PerfProbe.isRequested ? [perf] : [])
             + (ProcessInfo.processInfo.environment["ANCLA_MEMORY"] == "1" ? [memory] : [])
     }
@@ -433,6 +434,88 @@ enum SnapshotMode {
         } + [0.8, 1.5, 2].map { scale in
             note("text-scale-\(Int((scale * 100).rounded()))") { _ in await look(scale: scale) }
         }
+    }
+
+    // MARK: - Git
+
+    private static let gitRemote = RemoteInfo(
+        name: "origin", url: RemoteURL("https://example.invalid/lorem/notes.git"),
+        pushURL: RemoteURL("https://example.invalid/lorem/notes.git"), remoteBranch: "main", hasUpstream: true)
+
+    private static func gitStatus(
+        changes: [GitChange] = [], conflicts: [String] = [], ahead: Int = 0, behind: Int = 0,
+        state: RepositoryState = .clean
+    ) -> GitStatus {
+        GitStatus(
+            branch: "main", isUnborn: false, upstream: "origin/main", changes: changes, conflicts: conflicts,
+            ahead: ahead, behind: behind, state: state)
+    }
+
+    /// The indicator and its popover with made-up repository states, by day and by night. Nothing reads a
+    /// repository or reaches a network: the folder's controller shows the state it is given.
+    private static var git: [Step] {
+        let synced = Date(timeIntervalSinceNow: -180)
+        let setup = GitChange(path: "guides/setup.md", kind: .modified)
+        let indicator: [(name: String, types: Bool, state: GitController.SnapshotState)] = [
+            ("saved", false, .init(status: gitStatus(), remote: gitRemote, lastSynced: synced)),
+            ("edited", true, .init(status: gitStatus(), remote: gitRemote)),
+            ("ahead", false, .init(status: gitStatus(ahead: 2), remote: gitRemote)),
+            ("behind", false, .init(status: gitStatus(behind: 1), remote: gitRemote)),
+            ("ahead-behind", false, .init(status: gitStatus(ahead: 2, behind: 1), remote: gitRemote)),
+            ("syncing", false, .init(status: gitStatus(changes: [setup]), remote: gitRemote, activity: .syncing)),
+            ("not-synced", false, .init(status: gitStatus(ahead: 1), remote: gitRemote, problem: .offline)),
+            ("conflict", false, .init(
+                status: gitStatus(conflicts: ["readme.md"], state: .merging), remote: gitRemote, problem: nil)),
+        ]
+        let changes = [
+            GitChange(path: "readme.md", kind: .modified), GitChange(path: "garden.md", kind: .added),
+            GitChange(path: "guides/old.md", kind: .deleted), GitChange(path: "guides/setup.md", kind: .renamed(from: "setup.md")),
+        ] + (1...7).map { GitChange(path: "journal/2026/day-\($0).md", kind: .added) }
+        let ssh = RemoteInfo(
+            name: "origin", url: RemoteURL("git@github.com:lorem/notes.git"),
+            pushURL: RemoteURL("git@github.com:lorem/notes.git"), remoteBranch: "main", hasUpstream: true)
+        let popover: [(name: String, state: GitController.SnapshotState)] = [
+            ("saved", .init(status: gitStatus(), remote: gitRemote, lastSynced: synced)),
+            ("changes", .init(status: gitStatus(changes: changes, ahead: 1), remote: gitRemote, lastSynced: synced)),
+            ("problem", .init(status: gitStatus(ahead: 1), remote: ssh, problem: .unsupportedRemote(ssh.url))),
+            ("conflict", .init(status: gitStatus(conflicts: ["readme.md"], state: .merging), remote: gitRemote)),
+            ("not-repository", .init(status: nil)),
+        ]
+        let appearances: [Appearance] = [.day, .night]
+        return appearances.flatMap { appearance in
+            indicator.map { item in
+                note("git-indicator-\(item.name)-\(appearance.rawValue)") { controller in
+                    if appearance == .night { await look(appearance: appearance) }
+                    if item.types {
+                        type("Typed.", in: controller)
+                        await settle(controller.editor)
+                    }
+                    await showGit(item.state)
+                    print("snapshot: git-indicator-\(item.name): \(controller.editor.indicator.state)")
+                }
+            }
+        } + appearances.flatMap { appearance in
+            popover.map { item in
+                note("git-popover-\(item.name)-\(appearance.rawValue)", window: { $0.syncPopover.window }, cleanup: { controller in
+                    controller.syncPopover.close()
+                }) { controller in
+                    if appearance == .night { await look(appearance: appearance) }
+                    await showGit(item.state)
+                    controller.showSyncPopover()
+                    try? await Task.sleep(for: .milliseconds(300))
+                    let shown = controller.syncPopover.isShown ? "shown" : "not shown"
+                    print("snapshot: git-popover-\(item.name): \(shown), \(controller.syncPopover.model.summary.headline)")
+                }
+            }
+        }
+    }
+
+    /// Gives the folder's controller `state` once it has opened, and lets the windows show it.
+    private static func showGit(_ state: GitController.SnapshotState) async {
+        guard let workspace else { return }
+        await waitUntil { workspace.git?.isBusy == false }
+        workspace.git?.snapshotState(state)
+        try? await Task.sleep(for: .milliseconds(100))
     }
 
     private static var perf: Step {

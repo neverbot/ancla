@@ -1,0 +1,178 @@
+@testable import AnclaGit
+import Foundation
+import Testing
+
+@Suite struct SyncSummaryTests {
+    func status(
+        changes: [GitChange] = [], conflicts: [String] = [], ahead: Int = 0, behind: Int = 0,
+        state: RepositoryState = .clean
+    ) -> GitStatus {
+        GitStatus(
+            branch: "main", isUnborn: false, upstream: "origin/main", changes: changes, conflicts: conflicts,
+            ahead: ahead, behind: behind, state: state
+        )
+    }
+
+    func remote(_ url: String = "https://example.invalid/lorem/notes.git", push: String? = nil) -> RemoteInfo {
+        RemoteInfo(
+            name: "origin", url: RemoteURL(url), pushURL: RemoteURL(push ?? url), remoteBranch: "main",
+            hasUpstream: true)
+    }
+
+    func make(
+        noteEdited: Bool = false, status: GitStatus?, remote: RemoteInfo? = nil, activity: SyncActivity = .idle,
+        problem: SyncProblem? = nil, gitHubSignIn: Bool = true
+    ) -> SyncSummary {
+        SyncSummary.make(
+            noteEdited: noteEdited, status: status, remote: remote, activity: activity, problem: problem,
+            gitHubSignIn: gitHubSignIn)
+    }
+
+    let alpha = GitChange(path: "alpha.md", kind: .modified)
+
+    @Test func folderThatIsNotARepository() {
+        let plain = make(status: nil)
+        #expect(plain.headline == .notRepository)
+        #expect(plain.actions == [])
+        let edited = make(noteEdited: true, status: nil)
+        #expect(edited.headline == .notRepository)
+        #expect(edited.actions == [.save])
+    }
+
+    @Test func savedAndSynced() {
+        let synced = make(status: status(), remote: remote())
+        #expect(synced.headline == .saved(hasRemote: true))
+        #expect(synced.actions == [.syncNow])
+        let local = make(status: status())
+        #expect(local.headline == .saved(hasRemote: false))
+        #expect(local.actions == [])
+    }
+
+    @Test func unsavedChangesComeFirst() {
+        let changes = [alpha, GitChange(path: "beta.md", kind: .added)]
+        let summary = make(status: status(changes: changes, ahead: 1, behind: 1), remote: remote())
+        #expect(summary.headline == .unsaved(2))
+        #expect(summary.lines == changes.map { .change($0) })
+        #expect(summary.actions == [.save, .syncNow])
+    }
+
+    @Test func noteEditedWithNothingElseChanged() {
+        let summary = make(noteEdited: true, status: status(), remote: remote())
+        #expect(summary.headline == .noteUnsaved)
+        #expect(summary.actions == [.save, .syncNow])
+    }
+
+    @Test func aheadThenBehind() {
+        #expect(make(status: status(ahead: 2, behind: 1), remote: remote()).headline == .ahead(2))
+        #expect(make(status: status(behind: 1), remote: remote()).headline == .behind(1))
+        // Without a remote the counts mean nothing.
+        #expect(make(status: status(ahead: 2)).headline == .saved(hasRemote: false))
+    }
+
+    @Test func syncingShowsOverEverythingButConflicts() {
+        let summary = make(status: status(changes: [alpha]), remote: remote(), activity: .syncing, problem: .offline)
+        #expect(summary.headline == .syncing)
+        #expect(summary.lines == [.change(alpha)])
+    }
+
+    @Test func linesStopAtEightAndCountTheRest() {
+        let changes = (1...12).map { GitChange(path: "note-\($0).md", kind: .added) }
+        let summary = make(status: status(changes: changes))
+        #expect(summary.lines.count == SyncSummary.maximumLines)
+        #expect(summary.hiddenLines == 4)
+        let few = make(status: status(changes: Array(changes.prefix(8))))
+        #expect(few.hiddenLines == 0)
+    }
+
+    @Test func conflictsListTheirPathsAndOfferUndo() {
+        let merging = status(changes: [alpha], conflicts: ["beta.md", "gamma.md"], state: .merging)
+        let summary = make(status: merging, remote: remote(), problem: .offline)
+        #expect(summary.headline == .conflict)
+        #expect(summary.lines == [.path("beta.md"), .path("gamma.md")])
+        #expect(summary.actions == [.save, .syncNow, .undoMerge])
+    }
+
+    @Test func operationStartedElsewhereIsAProblem() {
+        let summary = make(status: status(conflicts: ["beta.md"], state: .other("rebase")), remote: remote())
+        #expect(summary.headline == .problem(.repositoryBusy(operation: "rebase")))
+    }
+
+    @Test func problemsThatNeedNothingAreNotShown() {
+        #expect(make(status: status(), remote: remote(), problem: .cancelled).headline == .saved(hasRemote: true))
+        let completed = SyncProblem.interruptedUpdate(.completed)
+        #expect(make(status: status(), remote: remote(), problem: completed).headline == .saved(hasRemote: true))
+    }
+
+    @Test func blockedPullIsExplainedWithItsPaths() {
+        let summary = make(status: status(changes: [alpha]), remote: remote(), problem: .blockedByLocalChanges(["alpha.md"]))
+        #expect(summary.headline == .problem(.blockedByLocalChanges(["alpha.md"])))
+        #expect(summary.lines == [.path("alpha.md")])
+        #expect(summary.actions == [.save, .syncNow])
+    }
+
+    @Test func problemPathsReplaceTheChanges() {
+        let manual = SyncProblem.needsManualUpdate(["link.md"], .symbolicLink)
+        #expect(make(status: status(changes: [alpha]), remote: remote(), problem: manual).lines == [.path("link.md")])
+        let rolledBack = SyncProblem.interruptedUpdate(.rolledBack(unrestored: ["beta.md"]))
+        #expect(make(status: status(), remote: remote(), problem: rolledBack).lines == [.path("beta.md")])
+        let incomplete = SyncProblem.incomplete(["gamma.md"])
+        #expect(make(status: status(), remote: remote(), problem: incomplete).lines == [.path("gamma.md")])
+    }
+
+    @Test func credentialsOnGitHub() {
+        let problem = SyncProblem.needsCredential(host: "github.com")
+        let summary = make(status: status(), remote: remote(), problem: problem)
+        #expect(summary.headline == .problem(problem))
+        #expect(summary.actions == [.syncNow, .signIn(host: "github.com"), .useToken(host: "github.com")])
+        let noApp = make(status: status(), remote: remote(), problem: problem, gitHubSignIn: false)
+        #expect(noApp.actions == [.syncNow, .useToken(host: "github.com")])
+    }
+
+    @Test func credentialsElsewhere() {
+        let problem = SyncProblem.needsCredential(host: "git.example.invalid")
+        let summary = make(status: status(), remote: remote(), problem: problem)
+        #expect(summary.actions == [.syncNow, .useToken(host: "git.example.invalid")])
+        let again = make(status: status(), remote: remote(), problem: .signInAgain(host: "github.com"))
+        #expect(again.actions == [.syncNow, .signIn(host: "github.com"), .useToken(host: "github.com")])
+    }
+
+    @Test func accessOnGitHub() {
+        let installed = make(status: status(), remote: remote(), problem: .notInstalled(host: "github.com"))
+        #expect(installed.actions == [.syncNow, .allowAccess(host: "github.com")])
+        let missing = make(status: status(), remote: remote(), problem: .repositoryNotFound(host: "github.com"))
+        #expect(missing.actions == [.syncNow, .allowAccess(host: "github.com")])
+        let elsewhere = make(status: status(), remote: remote(), problem: .repositoryNotFound(host: "git.example.invalid"))
+        #expect(elsewhere.actions == [.syncNow])
+        let noApp = make(status: status(), remote: remote(), problem: .notInstalled(host: "github.com"), gitHubSignIn: false)
+        #expect(noApp.actions == [.syncNow])
+    }
+
+    @Test func identityIsAsked() {
+        let summary = make(status: status(changes: [alpha]), remote: remote(), problem: .identityMissing)
+        #expect(summary.actions == [.save, .syncNow, .enterIdentity])
+    }
+
+    @Test func sshOnGitHubOffersTheHTTPSAddress() throws {
+        let ssh = remote("git@github.com:lorem/notes.git")
+        let summary = make(status: status(), remote: ssh, problem: .unsupportedRemote(ssh.url))
+        let https = try #require(URL(string: "https://github.com/lorem/notes.git"))
+        #expect(summary.actions == [.syncNow, .useHTTPSAddress(https)])
+    }
+
+    @Test func sshElsewhereOffersNothing() {
+        let ssh = remote("git@git.example.invalid:lorem/notes.git")
+        let summary = make(status: status(), remote: ssh, problem: .unsupportedRemote(ssh.url))
+        #expect(summary.actions == [.syncNow])
+    }
+
+    @Test func separateSSHPushAddressIsNotFixedByTheFetchAddress() {
+        // Rewriting the fetch address leaves a separate push address as it is, so the offer would come back.
+        let mixed = remote("git@github.com:lorem/notes.git", push: "git@github.com:lorem/other.git")
+        let summary = make(status: status(), remote: mixed, problem: .unsupportedRemote(mixed.url))
+        #expect(summary.actions == [.syncNow])
+        let push = remote("https://github.com/lorem/notes.git", push: "git@github.com:lorem/notes.git")
+        let pushSummary = make(status: status(), remote: push, problem: .unsupportedPushURL(push.pushURL))
+        #expect(pushSummary.headline == .problem(.unsupportedPushURL(push.pushURL)))
+        #expect(pushSummary.actions == [.syncNow])
+    }
+}
