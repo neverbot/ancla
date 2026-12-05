@@ -207,6 +207,32 @@ import Testing
         #expect(status.behind == 2)
     }
 
+    @Test func nestedRepositoryIsLeftOut() throws {
+        let scratch = try committed()
+        try Fixture.initRepository(at: scratch.path("ext"))
+        try Fixture.write("Ipsum.\n", "ext/beta.md", in: scratch.url)
+        try Fixture.write("Dolor.\n", "gamma.md", in: scratch.url)
+        let status = try status(scratch)
+        #expect(status.changes == [GitChange(path: "gamma.md", kind: .added)])
+    }
+
+    @Test(arguments: ["refs/heads/a..b", "bogus", "refs/heads/"])
+    func malformedUpstreamCountsAsNone(merge: String) throws {
+        let scratch = try committed()
+        try addRemote(in: scratch.url)
+        try withRepository(scratch.url) { repo in
+            var config: OpaquePointer?
+            try GitError.call { git_repository_config(&config, repo) }
+            defer { git_config_free(config) }
+            try GitError.call { git_config_set_string(config, "branch.main.remote", "origin") }
+            try GitError.call { git_config_set_string(config, "branch.main.merge", merge) }
+        }
+        let status = try status(scratch)
+        #expect(status.upstream == nil)
+        #expect(status.ahead == 1)
+        #expect(status.behind == 0)
+    }
+
     @Test func statusThroughTheWorkerKeepsTheRepositoryOpen() async throws {
         let scratch = try committed()
         let worker = GitWorker()

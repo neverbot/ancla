@@ -176,6 +176,9 @@ extension GitRepository {
 
     /// Drops ineligible paths; a rename with one ineligible side becomes the addition or deletion of the other.
     private static func filtered(_ change: GitChange) -> GitChange? {
+        // A path ending in `/` is a nested repository that is not a registered submodule; committing it would record
+        // a link to another repository, so it is never part of the changes.
+        guard !change.path.hasSuffix("/") else { return nil }
         guard case .renamed(let from) = change.kind else {
             return ChangeFilter.isEligible(change.path) ? change : nil
         }
@@ -192,19 +195,19 @@ extension GitRepository {
         return String(cString: path)
     }
 
-    /// The upstream of HEAD's branch and the distance to it, or nil when the branch has none.
+    /// The upstream of HEAD's branch and the distance to it, or nil when the branch has none or its settings are
+    /// unusable.
     private func upstreamDistance() throws -> (name: String, ahead: Int, behind: Int)? {
         var head: OpaquePointer?
         try GitError.call { git_repository_head(&head, pointer) }
         defer { git_reference_free(head) }
         var upstream: OpaquePointer?
         git_error_clear()
-        let code = git_branch_upstream(&upstream, head)
-        if code == GIT_ENOTFOUND.rawValue {
+        // Not found, or settings that name no valid branch (a malformed `branch.<name>.merge`): no upstream.
+        guard git_branch_upstream(&upstream, head) == 0 else {
             git_error_clear()
             return nil
         }
-        try GitError.check(code)
         defer { git_reference_free(upstream) }
         guard let local = git_reference_target(head)?.pointee, let remote = git_reference_target(upstream)?.pointee
         else { return nil }
