@@ -6,6 +6,8 @@ final class RemoteOperation {
     let context: TransportContext
     /// The references a push sent that the remote refused, with the reason it gave.
     var rejectedReferences: [(name: String, reason: String)] = []
+    /// Replaces the status the remote reports for each pushed reference; set from `GitRepository` in tests.
+    var pushStatusForTesting: ((_ reference: String, _ status: String?) -> String?)?
 
     init(context: TransportContext) {
         self.context = context

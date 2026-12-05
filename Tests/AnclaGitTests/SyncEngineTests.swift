@@ -30,8 +30,11 @@ private final class ContextSource: @unchecked Sendable {
         SyncRequest(commitMessage: message, identity: identity, push: push)
     }
 
-    private func run(_ request: SyncRequest, in root: URL, source: ContextSource = ContextSource()) throws -> SyncReport {
+    private func run(
+        _ request: SyncRequest, in root: URL, source: ContextSource = ContextSource(), prepare: (GitRepository) -> Void = { _ in }
+    ) throws -> SyncReport {
         let repository = try #require(try GitRepository.open(root))
+        prepare(repository)
         return try SyncEngine.run(request, in: repository, context: { try source.next() })
     }
 
@@ -342,5 +345,59 @@ private final class ContextSource: @unchecked Sendable {
         let status = try repository.status()
         #expect(status.changes.isEmpty)
         #expect(status.ahead == 1)
+    }
+
+    @Test func nothingToPushAsksOnlyForTheFetch() throws {
+        let pair = try Fixture.remotePair()
+        let source = ContextSource()
+        let report = try run(save(nil), in: pair.a, source: source)
+        #expect(report.integrate == .upToDate)
+        #expect(!report.pushed)
+        #expect(source.calls == 1)
+    }
+
+    @Test func aRefusalReportedByTheRemoteIsRetried() throws {
+        let pair = try Fixture.remotePair()
+        try Fixture.write("Lorem notes, mine.\n", "alpha.md", in: pair.a)
+        let source = ContextSource()
+        final class Count: @unchecked Sendable { var value = 0 }
+        let count = Count()
+        let report = try run(save(), in: pair.a, source: source) { repository in
+            repository.pushStatusForTesting = { _, status in
+                count.value += 1
+                return count.value == 1 ? "fetch first" : status
+            }
+        }
+        #expect(report.pushed)
+        #expect(source.calls == 4)
+        #expect(try Fixture.headCommit(in: pair.remote) == Fixture.headCommit(in: pair.a))
+    }
+
+    @Test func aHookRefusalIsThrownWithoutRetrying() throws {
+        let pair = try Fixture.remotePair()
+        try Fixture.write("Lorem notes, mine.\n", "alpha.md", in: pair.a)
+        let source = ContextSource()
+        let error = #expect(throws: GitError.self) {
+            try run(save(), in: pair.a, source: source) { repository in
+                repository.pushStatusForTesting = { _, _ in "rejected: file too large" }
+            }
+        }
+        #expect(error?.kind == .other(GIT_ERROR.rawValue))
+        #expect(source.calls == 2)
+    }
+
+    @Test func aFetchRefspecOutsideTheRemotesFolderDoesNotRepeatPushes() throws {
+        let made = try Fixture.emptyRemote(committed: false, fetchspec: "+refs/heads/*:refs/mirror/*")
+        try Fixture.write("Lorem notes.\n", "alpha.md", in: made.local)
+        let first = try run(save(), in: made.local)
+        let committed = try #require(first.committed)
+        #expect(first.pushed)
+        #expect(try Fixture.reference("refs/heads/main", in: made.remote) == committed.hex)
+
+        let source = ContextSource()
+        let second = try run(save(nil), in: made.local, source: source)
+        #expect(!second.pushed)
+        #expect(source.calls == 1)
+        #expect(second.integrate == .upToDate)
     }
 }

@@ -14,10 +14,10 @@ extension RemoteOperation {
         }
         callbacks.push_update_reference = { name, status, payload in
             guard let operation = RemoteOperation.from(payload) else { return GIT_EUSER.rawValue }
-            if let status {
-                let reference = name.map { String(cString: $0) } ?? ""
-                operation.rejectedReferences.append((reference, String(cString: status)))
-            }
+            let reference = name.map { String(cString: $0) } ?? ""
+            var reason = status.map { String(cString: $0) }
+            if let replace = operation.pushStatusForTesting { reason = replace(reference, reason) }
+            if let reason { operation.rejectedReferences.append((reference, reason)) }
             return 0
         }
     }
@@ -27,11 +27,17 @@ extension GitRepository {
     /// Pushes HEAD's branch to `remote.remoteBranch` on the remote, and makes that branch the upstream when the
     /// branch had none (the same setting `git push -u` writes).
     ///
-    /// Throws `.nonFastForward` when the remote branch has commits HEAD does not contain (fetch and integrate, then
-    /// push again); `.unsupportedRemote` before any connection when the address the push would use is not HTTPS or
-    /// a local path; `.cancelled` once `context.cancellation` is set. Refuses with `.mergeConflict` while a merge is
-    /// in progress and with `.locked` while an interrupted update waits, a detached HEAD or a branch without
-    /// commits, so a push never sends a state the folder has not settled.
+    /// When the remote's settings give that branch no upstream name (a fetch refspec outside `refs/remotes/<remote>/`),
+    /// the push still counts as done: `refs/remotes/<remote>/<branch>` is pointed at the pushed commit, so the next
+    /// sync does not push it again.
+    ///
+    /// Throws `.nonFastForward` when the remote branch has commits HEAD does not contain, or the remote refuses the
+    /// update with `non-fast-forward`, `fetch first` or `stale info` (fetch and integrate, then push again); other
+    /// refusals throw `.other` with the remote's reason. Throws `.unsupportedRemote` before any connection when the
+    /// address the push would use is not HTTPS or a local path, and `.cancelled` once `context.cancellation` is set.
+    /// Refuses before connecting, so a push never sends a state the folder has not settled: `.locked` while an
+    /// interrupted update waits or another program's operation is in progress, `.mergeConflict` while a merge is in
+    /// progress, `.other(GIT_EINVALID)` on a detached HEAD and `.unbornBranch` on a branch without commits.
     public func push(_ remote: RemoteInfo, context: TransportContext) throws {
         let operation = RemoteOperation(context: context)
         try operation.checkCancelled()
@@ -62,6 +68,7 @@ extension GitRepository {
         try GitError.call { git_push_options_init(&options, UInt32(GIT_PUSH_OPTIONS_VERSION)) }
         options.follow_redirects = GIT_REMOTE_REDIRECT_NONE
         operation.installPush(in: &options.callbacks)
+        operation.pushStatusForTesting = pushStatusForTesting
         let refspec = "refs/heads/\(branch):refs/heads/\(remote.remoteBranch)"
         try operation.run {
             try refspec.withCString { text in
@@ -76,19 +83,41 @@ extension GitRepository {
             throw Self.pushRejection(rejection.reason)
         }
 
-        if !remote.hasUpstream {
-            var local: OpaquePointer?
-            try GitError.call { git_branch_lookup(&local, pointer, branch, GIT_BRANCH_LOCAL) }
-            defer { git_reference_free(local) }
-            try GitError.call { git_branch_set_upstream(local, "\(remote.name)/\(remote.remoteBranch)") }
+        // The push is done: nothing after this point throws.
+        if !remote.hasUpstream, !setUpstream(of: branch, to: remote) {
+            recordPushed(branch: branch, to: remote)
         }
     }
 
-    /// The error for a reference the remote refused with `reason`: `.nonFastForward` when the remote has commits the
-    /// push did not include, which another fetch and integrate resolve.
+    /// Makes `<remote>/<remoteBranch>` the upstream of `branch`; false when the settings cannot name it.
+    private func setUpstream(of branch: String, to remote: RemoteInfo) -> Bool {
+        var local: OpaquePointer?
+        defer {
+            git_reference_free(local)
+            git_error_clear()
+        }
+        guard git_branch_lookup(&local, pointer, branch, GIT_BRANCH_LOCAL) == 0 else { return false }
+        return git_branch_set_upstream(local, "\(remote.name)/\(remote.remoteBranch)") == 0
+    }
+
+    /// Points `refs/remotes/<remote>/<remoteBranch>`, which integrating and `hasUnpushedCommits` compare with, at
+    /// the commit `branch` was pushed with. Left as it is if that fails.
+    private func recordPushed(branch: String, to remote: RemoteInfo) {
+        defer { git_error_clear() }
+        var id = git_oid()
+        guard git_reference_name_to_id(&id, pointer, "refs/heads/\(branch)") == 0 else { return }
+        var reference: OpaquePointer?
+        if git_reference_create(&reference, pointer, "refs/remotes/\(remote.name)/\(remote.remoteBranch)", &id, 1, "push") == 0 {
+            git_reference_free(reference)
+        }
+    }
+
+    /// The error for a reference the remote refused with `reason`: `.nonFastForward` for the reasons git's server
+    /// gives when it has commits the push did not include, which another fetch and integrate resolve; `.other` with
+    /// the reason (redacted) for anything else, such as a hook's refusal, which pushing again would not change.
     static func pushRejection(_ reason: String) -> GitError {
-        let lowered = reason.lowercased()
-        if ["non-fast-forward", "fetch first", "rejected", "stale info"].contains(where: lowered.contains) {
+        let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        if ["non-fast-forward", "fetch first", "stale info"].contains(trimmed) {
             return GitError(kind: .nonFastForward, message: "The remote has changes that are not here yet.")
         }
         return GitError(kind: .other(GIT_ERROR.rawValue), message: "The remote refused the update: \(reason)")

@@ -19,6 +19,8 @@ public final class GitRepository {
     var afterCheckoutForTesting: (() -> Void)?
     /// Set by tests to change the text a merge produced for a conflicted file before it is used.
     var mergedTextForTesting: ((inout git_merge_file_result) -> Void)?
+    /// Set by tests to replace the status the remote reports for a pushed reference (nil means accepted).
+    var pushStatusForTesting: ((_ reference: String, _ status: String?) -> String?)?
 
     /// Settings forced on every repository, above anything its own configuration says. Held in memory only.
     static let overrides = """

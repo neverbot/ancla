@@ -3,27 +3,53 @@ import CLibgit2
 import Foundation
 import Testing
 
-@Suite struct PushingTests {
-    /// A repository with one commit on `main` and an `origin` pointing at an empty bare repository.
-    private func newRepositoryWithEmptyRemote() throws -> (scratch: Scratch, local: URL, remote: URL) {
-        let scratch = try Scratch()
-        let local = scratch.path("local")
-        let remote = scratch.path("remote.git")
-        try Fixture.initRepository(at: local)
-        try Fixture.initRepository(at: remote, bare: true)
-        try Fixture.write("Lorem notes.\n", "alpha.md", in: local)
-        try Fixture.commitAll(in: local)
-        try Fixture.withRepository(local) { repo in
+/// A working repository whose `origin` is an empty bare repository, in a folder removed with the value.
+struct EmptyRemote {
+    let scratch: Scratch
+    var local: URL { scratch.path("local") }
+    var remote: URL { scratch.path("remote.git") }
+}
+
+extension Fixture {
+    /// A repository on `main`, with one commit unless `committed` is false, and an `origin` pointing at an empty
+    /// bare repository, fetched with `fetchspec` when given.
+    static func emptyRemote(committed: Bool = true, fetchspec: String? = nil) throws -> EmptyRemote {
+        let made = EmptyRemote(scratch: try Scratch())
+        try initRepository(at: made.local)
+        try initRepository(at: made.remote, bare: true)
+        if committed {
+            try write("Lorem notes.\n", "alpha.md", in: made.local)
+            try commitAll(in: made.local)
+        }
+        try withRepository(made.local) { repo in
             var handle: OpaquePointer?
-            try GitError.call { git_remote_create(&handle, repo, "origin", remote.path) }
+            if let fetchspec {
+                try GitError.call { git_remote_create_with_fetchspec(&handle, repo, "origin", made.remote.path, fetchspec) }
+            } else {
+                try GitError.call { git_remote_create(&handle, repo, "origin", made.remote.path) }
+            }
             git_remote_free(handle)
         }
-        return (scratch, local, remote)
+        return made
     }
 
+    /// The hexadecimal id `name` points at in the repository at `root`, or nil when it does not exist.
+    static func reference(_ name: String, in root: URL) throws -> String? {
+        try withRepository(root) { repo in
+            var id = git_oid()
+            guard git_reference_name_to_id(&id, repo, name) == 0 else {
+                git_error_clear()
+                return nil
+            }
+            return hex(id)
+        }
+    }
+}
+
+@Suite struct PushingTests {
     @Test func firstPushSetsTheUpstream() throws {
-        let (scratch, local, remote) = try newRepositoryWithEmptyRemote()
-        defer { withExtendedLifetime(scratch) {} }
+        let made = try Fixture.emptyRemote()
+        let (local, remote) = (made.local, made.remote)
         let repository = try #require(try GitRepository.open(local))
         let info = try #require(try repository.remoteInfo())
         #expect(!info.hasUpstream)
@@ -139,14 +165,72 @@ import Testing
         #expect(try Fixture.headCommit(in: pair.remote) == before)
     }
 
-    @Test(arguments: ["non-fast-forward", "fetch first", "rejected", "stale info"])
+    @Test(arguments: ["non-fast-forward", "fetch first", "stale info", " fetch first\n"])
     func remoteRefusalsThatAFetchResolves(reason: String) {
         #expect(GitRepository.pushRejection(reason).kind == .nonFastForward)
     }
 
-    @Test func otherRemoteRefusalsKeepTheirReason() {
-        let error = GitRepository.pushRejection("pre-receive hook declined")
+    @Test(arguments: ["rejected", "rejected: file too large", "pre-receive hook declined", "non-fast-forward, and declined by hook"])
+    func otherRemoteRefusalsAreNotRetried(reason: String) {
+        #expect(GitRepository.pushRejection(reason).kind == .other(GIT_ERROR.rawValue))
+    }
+
+    @Test func otherRemoteRefusalsKeepTheirReasonRedacted() {
+        let error = GitRepository.pushRejection("rejected: see https://writer:test-token-1@example.invalid/notes")
         #expect(error.kind == .other(GIT_ERROR.rawValue))
-        #expect(error.message == "The remote refused the update: pre-receive hook declined")
+        let leaked = error.message.contains("test-token-1")
+        #expect(!leaked)
+        #expect(error.message.hasPrefix("The remote refused the update: rejected: see https://"))
+    }
+
+    @Test func aRefusalReportedByTheRemoteIsThrown() throws {
+        let pair = try Fixture.remotePair()
+        try Fixture.write("Lorem notes, mine.\n", "alpha.md", in: pair.a)
+        try Fixture.commitAll(in: pair.a)
+        let repository = try #require(try GitRepository.open(pair.a))
+        repository.pushStatusForTesting = { _, _ in "fetch first" }
+        let error = #expect(throws: GitError.self) {
+            try repository.push(try #require(try repository.remoteInfo()), context: TransportContext(client: RefusingClient()))
+        }
+        #expect(error?.kind == .nonFastForward)
+    }
+
+    @Test func aDetachedHeadIsNotPushed() throws {
+        let pair = try Fixture.remotePair()
+        try Fixture.write("Lorem notes, mine.\n", "alpha.md", in: pair.a)
+        try Fixture.commitAll(in: pair.a)
+        try Fixture.withRepository(pair.a) { repo in
+            try GitError.call { git_repository_detach_head(repo) }
+        }
+        let before = try Fixture.headCommit(in: pair.remote)
+        let repository = try #require(try GitRepository.open(pair.a))
+        let remote = RemoteInfo(name: "origin", url: .local(pair.remote.path), pushURL: .local(pair.remote.path), remoteBranch: "main", hasUpstream: true)
+        let error = #expect(throws: GitError.self) {
+            try repository.push(remote, context: TransportContext(client: RefusingClient()))
+        }
+        #expect(error?.kind == .other(GIT_EINVALID.rawValue))
+        #expect(try Fixture.headCommit(in: pair.remote) == before)
+    }
+
+    @Test func anUnbornBranchIsNotPushed() throws {
+        let made = try Fixture.emptyRemote(committed: false)
+        let repository = try #require(try GitRepository.open(made.local))
+        let error = #expect(throws: GitError.self) {
+            try repository.push(try #require(try repository.remoteInfo()), context: TransportContext(client: RefusingClient()))
+        }
+        #expect(error?.kind == .unbornBranch)
+        #expect(try Fixture.reference("refs/heads/main", in: made.remote) == nil)
+    }
+
+    @Test func anUpstreamTheSettingsCannotNameStillCountsAsPushed() throws {
+        let made = try Fixture.emptyRemote(fetchspec: "+refs/heads/*:refs/mirror/*")
+        let repository = try #require(try GitRepository.open(made.local))
+        try repository.push(try #require(try repository.remoteInfo()), context: TransportContext(client: RefusingClient()))
+        let head = try Fixture.headCommit(in: made.local)
+        #expect(try Fixture.reference("refs/heads/main", in: made.remote) == head)
+        #expect(try Fixture.reference("refs/remotes/origin/main", in: made.local) == head)
+        let info = try #require(try repository.remoteInfo())
+        let unpushed = try repository.hasUnpushedCommits(info)
+        #expect(!unpushed)
     }
 }
