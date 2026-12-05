@@ -11,6 +11,8 @@ public final class GitWorker: @unchecked Sendable {
         var jobs: [@Sendable () -> Void] = []
         var head = 0
         var stopped = false
+        /// The repository the worker serves. Read and written only on the worker thread.
+        var repository: GitRepository?
 
         func drain() {
             while true {
@@ -18,6 +20,8 @@ public final class GitWorker: @unchecked Sendable {
                 while head == jobs.count && !stopped { condition.wait() }
                 if head == jobs.count {
                     condition.unlock()
+                    // Freed here so the library object never outlives its thread.
+                    repository = nil
                     return
                 }
                 let job = jobs[head]
@@ -57,6 +61,36 @@ public final class GitWorker: @unchecked Sendable {
                 continuation.resume(with: Result { try body() })
             }
         }
+    }
+
+    /// Opens the repository at `root` on the worker thread and keeps it there for `withRepository`, replacing any
+    /// repository opened before. Returns false, keeping none, when `root` is not a repository `GitRepository.open`
+    /// accepts.
+    public func open(_ root: URL) async throws -> Bool {
+        let queue = self.queue
+        return try await run {
+            queue.repository = nil
+            queue.repository = try GitRepository.open(root)
+            return queue.repository != nil
+        }
+    }
+
+    /// Runs `body` on the worker thread with the repository `open` kept. Throws `GitError` with `.notFound` when
+    /// none is open. The repository must not escape `body`.
+    public func withRepository<T: Sendable>(_ body: @escaping @Sendable (GitRepository) throws -> T) async throws -> T {
+        let queue = self.queue
+        return try await run {
+            guard let repository = queue.repository else {
+                throw GitError(kind: .notFound, message: "No git repository is open.")
+            }
+            return try body(repository)
+        }
+    }
+
+    /// Releases the repository `open` kept, after every job enqueued before.
+    public func close() async {
+        let queue = self.queue
+        _ = try? await run { queue.repository = nil }
     }
 
     /// Adds a job to the end of the queue.
