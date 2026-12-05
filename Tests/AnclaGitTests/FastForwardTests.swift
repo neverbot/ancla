@@ -191,92 +191,115 @@ import Testing
         #expect(unborn)
     }
 
-    @Test func symbolicLinkIsWrittenAsAPlainFile() throws {
+    /// A remote whose `main` holds `files`, and a clone `a` where every link is a plain file holding its target, as
+    /// the app writes links.
+    private func pairWithLinks(_ files: [String: Fixture.Entry]) throws -> RemotePair {
+        let pair = RemotePair(scratch: try Scratch())
+        try Fixture.initRepository(at: pair.remote, bare: true)
+        try Fixture.commitTree(files, in: pair.remote)
+        try Fixture.clone(pair.remote, to: pair.a)
+        for (path, entry) in files {
+            guard case .link(let target) = entry else { continue }
+            let url = pair.a.appendingPathComponent(path)
+            try FileManager.default.removeItem(at: url)
+            try Data(target.utf8).write(to: url)
+        }
+        return pair
+    }
+
+    /// Asserts that `a` holds the initial notes, HEAD did not move and no update marker is left.
+    private func expectUntouched(_ pair: RemotePair, head: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
+        #expect(try Fixture.read("alpha.md", in: pair.a) == "Lorem notes.\n", sourceLocation: sourceLocation)
+        #expect(try Fixture.headCommit(in: pair.a) == head, sourceLocation: sourceLocation)
+        let marker = FileManager.default.fileExists(atPath: pair.a.appendingPathComponent(".git/ancla-integrating").path)
+        #expect(!marker, sourceLocation: sourceLocation)
+    }
+
+    @Test func addedLinkNeedsAManualUpdate() throws {
         let pair = try Fixture.remotePair()
+        let head = try Fixture.headCommit(in: pair.a)
         var files = Fixture.initialFiles
         files["link"] = .link("/etc/hosts")
+        files["alpha.md"] = .file("Lorem notes, second draft.\n")
         try Fixture.commitTree(files, in: pair.remote)
 
         let result = try Fixture.pull(in: pair.a)
-        #expect(result == .fastForwarded(changed: ["link"]))
-        let link = pair.a.appendingPathComponent("link")
-        #expect(fileType(link) == S_IFREG)
-        #expect(try Fixture.read("link", in: pair.a) == "/etc/hosts")
-        let after = try status(of: pair.a)
-        #expect(after.changes == [])
+        #expect(result == .needsManualUpdate(["link"], .symbolicLink))
+        try expectUntouched(pair, head: head)
+        #expect(fileType(pair.a.appendingPathComponent("link")) == nil)
     }
 
-    @Test func linkWrittenAsAFileFollowsRemoteChanges() throws {
-        let pair = try Fixture.remotePair()
+    @Test func unchangedLinkStaysAPlainFile() throws {
         var files = Fixture.initialFiles
         files["link"] = .link("alpha.md")
+        let pair = try pairWithLinks(files)
+        let clean = try status(of: pair.a)
+        #expect(clean.changes == [])
+        files["alpha.md"] = .file("Lorem notes, second draft.\n")
         try Fixture.commitTree(files, in: pair.remote)
-        try Fixture.pull(in: pair.a).expectFastForward()
 
-        files["link"] = .link("beta.md")
-        try Fixture.commitTree(files, in: pair.remote)
-        let changed = try Fixture.pull(in: pair.a)
-        #expect(changed == .fastForwarded(changed: ["link"]))
-        #expect(try Fixture.read("link", in: pair.a) == "beta.md")
-
-        files["link"] = nil
-        try Fixture.commitTree(files, in: pair.remote)
-        let removed = try Fixture.pull(in: pair.a)
-        #expect(removed == .fastForwarded(changed: ["link"]))
-        let exists = FileManager.default.fileExists(atPath: pair.a.appendingPathComponent("link").path)
-        #expect(!exists)
+        let result = try Fixture.pull(in: pair.a)
+        #expect(result == .fastForwarded(changed: ["alpha.md"]))
+        #expect(fileType(pair.a.appendingPathComponent("link")) == S_IFREG)
+        #expect(try Fixture.read("link", in: pair.a) == "alpha.md")
         let after = try status(of: pair.a)
         #expect(after.changes == [])
-    }
-
-    @Test func linkWrittenAsAFileIsCommittedAsALink() throws {
-        let pair = try Fixture.remotePair()
-        var files = Fixture.initialFiles
-        files["link"] = .link("alpha.md")
-        try Fixture.commitTree(files, in: pair.remote)
-        try Fixture.pull(in: pair.a).expectFastForward()
-        try Fixture.write("Lorem notes, second draft.\n", "alpha.md", in: pair.a)
+        try Fixture.write("Lorem notes, third draft.\n", "alpha.md", in: pair.a)
         let id = try Fixture.commitAll(in: pair.a)
         let info = try Fixture.commitInfo(id, in: pair.a)
         #expect(info.files["link"] == UInt32(GIT_FILEMODE_LINK.rawValue))
-        #expect(info.contents["link"] == "alpha.md")
     }
 
-    @Test func editedLinkFileBlocksARemoteChange() throws {
-        let pair = try Fixture.remotePair()
+    @Test func changedOrRemovedLinkNeedsAManualUpdate() throws {
         var files = Fixture.initialFiles
         files["link"] = .link("alpha.md")
-        try Fixture.commitTree(files, in: pair.remote)
-        try Fixture.pull(in: pair.a).expectFastForward()
-        let mine = "Text typed over the link.\n"
-        try Fixture.write(mine, "link", in: pair.a)
+        let pair = try pairWithLinks(files)
+        let head = try Fixture.headCommit(in: pair.a)
         files["link"] = .link("beta.md")
         files["alpha.md"] = .file("Lorem notes, second draft.\n")
         try Fixture.commitTree(files, in: pair.remote)
-
-        #expect(try Fixture.pull(in: pair.a) == .blockedByLocalChanges(["link"]))
-        #expect(try Fixture.read("link", in: pair.a) == mine)
-        #expect(try Fixture.read("alpha.md", in: pair.a) == "Lorem notes.\n")
-    }
-
-    @Test func linkFileBlocksNothingWhenAnotherEditDoes() throws {
-        let pair = try Fixture.remotePair()
-        var files = Fixture.initialFiles
-        files["link"] = .link("alpha.md")
-        try Fixture.commitTree(files, in: pair.remote)
-        try Fixture.pull(in: pair.a).expectFastForward()
-        let mine = "Lorem notes, edited here and not saved.\n"
-        try Fixture.write(mine, "alpha.md", in: pair.a)
-        files["link"] = .link("beta.md")
-        files["alpha.md"] = .file("Lorem notes, second draft.\n")
-        try Fixture.commitTree(files, in: pair.remote)
-
-        #expect(try Fixture.pull(in: pair.a) == .blockedByLocalChanges(["alpha.md", "link"]))
+        #expect(try Fixture.pull(in: pair.a) == .needsManualUpdate(["link"], .symbolicLink))
+        try expectUntouched(pair, head: head)
         #expect(try Fixture.read("link", in: pair.a) == "alpha.md")
-        #expect(try Fixture.read("alpha.md", in: pair.a) == mine)
+
+        files["link"] = nil
+        try Fixture.commitTree(files, in: pair.remote)
+        #expect(try Fixture.pull(in: pair.a) == .needsManualUpdate(["link"], .symbolicLink))
+        try expectUntouched(pair, head: head)
     }
 
-    @Test func folderTurnedIntoALinkStaysInTheRepository() throws {
+    @Test func linkReplacedByAFolderNeedsAManualUpdate() throws {
+        var files = Fixture.initialFiles
+        files["Docs"] = .link("alpha.md")
+        let pair = try pairWithLinks(files)
+        let head = try Fixture.headCommit(in: pair.a)
+        files["Docs"] = nil
+        files["docs/payload.md"] = .file("Lorem payload.\n")
+        files["alpha.md"] = .file("Lorem notes, second draft.\n")
+        try Fixture.commitTree(files, in: pair.remote)
+
+        #expect(try Fixture.pull(in: pair.a) == .needsManualUpdate(["Docs"], .symbolicLink))
+        try expectUntouched(pair, head: head)
+        #expect(fileType(pair.a.appendingPathComponent("Docs")) == S_IFREG)
+        #expect(fileType(pair.a.appendingPathComponent("docs/payload.md")) == nil)
+    }
+
+    @Test func deletedLinkFileTurnedIntoANoteNeedsAManualUpdate() throws {
+        var files = Fixture.initialFiles
+        files["link"] = .link("alpha.md")
+        let pair = try pairWithLinks(files)
+        let head = try Fixture.headCommit(in: pair.a)
+        try FileManager.default.removeItem(at: pair.a.appendingPathComponent("link"))
+        files["link"] = .file("Now a note.\n")
+        files["alpha.md"] = .file("Lorem notes, second draft.\n")
+        try Fixture.commitTree(files, in: pair.remote)
+
+        #expect(try Fixture.pull(in: pair.a) == .needsManualUpdate(["link"], .symbolicLink))
+        try expectUntouched(pair, head: head)
+        #expect(fileType(pair.a.appendingPathComponent("link")) == nil)
+    }
+
+    @Test func folderTurnedIntoALinkNeedsAManualUpdate() throws {
         let pair = try Fixture.remotePair()
         let outside = pair.scratch.path("outside")
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
@@ -284,42 +307,218 @@ import Testing
         files["docs/gamma.md"] = .file("Dolor notes.\n")
         try Fixture.commitTree(files, in: pair.remote)
         try Fixture.pull(in: pair.a).expectFastForward()
+        let head = try Fixture.headCommit(in: pair.a)
 
-        // The folder becomes a link to a folder outside the repository, then gains a file again.
         files["docs/gamma.md"] = nil
         files["docs"] = .link(outside.path)
         try Fixture.commitTree(files, in: pair.remote)
-        try Fixture.pull(in: pair.a).expectFastForward()
-        #expect(fileType(pair.a.appendingPathComponent("docs")) == S_IFREG)
-
-        files["docs"] = nil
-        files["docs/delta.md"] = .file("Sit notes.\n")
-        try Fixture.commitTree(files, in: pair.remote)
-        try Fixture.pull(in: pair.a).expectFastForward()
+        #expect(try Fixture.pull(in: pair.a) == .needsManualUpdate(["docs"], .symbolicLink))
+        try expectUntouched(pair, head: head)
         #expect(fileType(pair.a.appendingPathComponent("docs")) == S_IFDIR)
-        #expect(try Fixture.read("docs/delta.md", in: pair.a) == "Sit notes.\n")
-        let after = try status(of: pair.a)
-        #expect(after.changes == [])
+        #expect(try Fixture.read("docs/gamma.md", in: pair.a) == "Dolor notes.\n")
         let written = try FileManager.default.contentsOfDirectory(atPath: outside.path)
         #expect(written == [])
     }
 
-    @Test func linkAndFolderDifferingInCaseWriteNothingOutside() throws {
+    @Test func linkAndFolderDifferingInCaseWriteNothing() throws {
         let pair = try Fixture.remotePair()
+        let head = try Fixture.headCommit(in: pair.a)
         let outside = pair.scratch.path("outside")
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
         var files = Fixture.initialFiles
         files["Docs"] = .link(outside.path)
         files["docs/payload.md"] = .file("Lorem payload.\n")
+        files["alpha.md"] = .file("Lorem notes, second draft.\n")
         try Fixture.commitTree(files, in: pair.remote)
 
-        _ = try? Fixture.pull(in: pair.a)
+        #expect(try Fixture.pull(in: pair.a) == .needsManualUpdate(["Docs"], .symbolicLink))
+        try expectUntouched(pair, head: head)
         let written = try FileManager.default.contentsOfDirectory(atPath: outside.path)
         #expect(written == [])
-        let entries = try FileManager.default.contentsOfDirectory(atPath: pair.a.path)
-        for name in entries {
-            #expect(fileType(pair.a.appendingPathComponent(name)) != S_IFLNK)
+        #expect(fileType(pair.a.appendingPathComponent("docs")) == nil)
+    }
+
+    @Test(arguments: [
+        [("Gamma.md", "Dolor.\n"), ("gamma.md", "Sit.\n")],
+        [("Notes", "Dolor.\n"), ("notes/x.md", "Sit.\n")],
+        [("Cafe\u{301}.md", "Dolor.\n"), ("Caf\u{E9}.md", "Sit.\n")],
+        [("Re\u{301}sume\u{301}/x.md", "Dolor.\n"), ("R\u{E9}sum\u{E9}", "Sit.\n")],
+    ])
+    func namesEqualOnThisDiskNeedAManualUpdate(added: [(String, String)]) throws {
+        let pair = try Fixture.remotePair()
+        let head = try Fixture.headCommit(in: pair.a)
+        var files: [(String, Fixture.Entry)] = added.map { ($0.0, .file($0.1)) }
+        files += Fixture.initialFiles.filter { $0.key != "alpha.md" }.map { ($0.key, $0.value) }
+        files.append(("alpha.md", .file("Lorem notes, second draft.\n")))
+        try Fixture.commitTree(files, in: pair.remote)
+
+        let result = try Fixture.pull(in: pair.a)
+        guard case .needsManualUpdate(let paths, .caseCollision) = result else {
+            Issue.record("Expected a name collision, got \(result)")
+            return
         }
+        // Compared as bytes: the two names of a pair are equal as Swift strings.
+        let expected = Set(added.map { Array($0.0.split(separator: "/")[0].utf8) })
+        let reported = Set(paths.map { Array($0.utf8) })
+        #expect(reported == expected)
+        try expectUntouched(pair, head: head)
+        let entries = try FileManager.default.contentsOfDirectory(atPath: pair.a.path).sorted()
+        #expect(entries == [".git", "alpha.md", "beta.md"])
+    }
+
+    @Test func renameByCaseNeedsAManualUpdate() throws {
+        let pair = try Fixture.remotePair()
+        let head = try Fixture.headCommit(in: pair.a)
+        var files = Fixture.initialFiles
+        files["alpha.md"] = nil
+        files["Alpha.md"] = .file("Lorem notes.\n")
+        try Fixture.commitTree(files, in: pair.remote)
+
+        #expect(try Fixture.pull(in: pair.a) == .needsManualUpdate(["Alpha.md", "alpha.md"], .caseCollision))
+        try expectUntouched(pair, head: head)
+    }
+
+    @Test func decomposedLinkNameNeedsAManualUpdate() throws {
+        let pair = try Fixture.remotePair()
+        let head = try Fixture.headCommit(in: pair.a)
+        var files = Fixture.initialFiles
+        files["Cafe\u{301}"] = .link("alpha.md")
+        try Fixture.commitTree(files, in: pair.remote)
+        #expect(try Fixture.pull(in: pair.a) == .needsManualUpdate(["Cafe\u{301}"], .symbolicLink))
+        try expectUntouched(pair, head: head)
+    }
+
+    @Test func decomposedNamesAreReportedComposed() throws {
+        let pair = try Fixture.remotePair()
+        let repository = try #require(try GitRepository.open(pair.a))
+        let precompose = try repository.configBool("core.precomposeunicode")
+        #expect(precompose == true)
+        try Fixture.write("Dolor.\n", "Cafe\u{301}.md", in: pair.a)
+        let changes = try repository.status().changes
+        let paths = changes.map { Array($0.path.unicodeScalars) }
+        #expect(paths == [Array("Caf\u{E9}.md".unicodeScalars)])
+    }
+
+    @Test func folderChangedBehindTheCheckoutIsUndone() throws {
+        let pair = try Fixture.remotePair()
+        let head = try Fixture.headCommit(in: pair.a)
+        try Fixture.write("Lorem notes, second draft.\n", "alpha.md", in: pair.b)
+        try Fixture.write("Dolor notes.\n", "gamma.md", in: pair.b)
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.fetch(in: pair.a)
+
+        let repository = try #require(try GitRepository.open(pair.a))
+        let gamma = pair.a.appendingPathComponent("gamma.md")
+        repository.afterCheckoutForTesting = { try? FileManager.default.removeItem(at: gamma) }
+        let result = try repository.integrate(try #require(try repository.remoteInfo()))
+        #expect(result == .incomplete(["gamma.md"]))
+        try expectUntouched(pair, head: head)
+        let after = try repository.status()
+        #expect(after.changes == [])
+        #expect(after.behind == 1)
+    }
+
+    @Test func textTypedBehindTheCheckoutIsKept() throws {
+        let pair = try Fixture.remotePair()
+        let head = try Fixture.headCommit(in: pair.a)
+        try Fixture.write("Lorem notes, second draft.\n", "alpha.md", in: pair.b)
+        try Fixture.write("Ipsum notes, second draft.\n", "beta.md", in: pair.b)
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.fetch(in: pair.a)
+
+        let repository = try #require(try GitRepository.open(pair.a))
+        let typed = "Ipsum notes, typed meanwhile.\n"
+        repository.afterCheckoutForTesting = { try? Fixture.write(typed, "beta.md", in: pair.a) }
+        let result = try repository.integrate(try #require(try repository.remoteInfo()))
+        #expect(result == .incomplete(["beta.md"]))
+        try expectUntouched(pair, head: head)
+        #expect(try Fixture.read("beta.md", in: pair.a) == typed)
+        let after = try repository.status()
+        #expect(after.changes == [GitChange(path: "beta.md", kind: .modified)])
+    }
+
+    @Test func interruptedUpdateIsUndoneThenApplied() throws {
+        let pair = try Fixture.remotePair()
+        try Fixture.write("Lorem notes, second draft.\n", "alpha.md", in: pair.b)
+        try Fixture.write("Dolor notes.\n", "gamma.md", in: pair.b)
+        try FileManager.default.removeItem(at: pair.b.appendingPathComponent("beta.md"))
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.fetch(in: pair.a)
+        // A crash after the first file was written: the marker names the remote commit.
+        let target = try Fixture.headCommit(in: pair.b)
+        try Fixture.write(target, ".git/ancla-integrating", in: pair.a)
+        try Fixture.write("Lorem notes, second draft.\n", "alpha.md", in: pair.a)
+
+        let repository = try #require(try GitRepository.open(pair.a))
+        #expect(repository.hasInterruptedUpdate)
+        let error = #expect(throws: GitError.self) {
+            try repository.commitChanges(message: "Lorem", identity: Fixture.author, date: Fixture.date)
+        }
+        #expect(error?.kind == .locked)
+
+        let result = try repository.integrate(try #require(try repository.remoteInfo()))
+        #expect(result == .fastForwarded(changed: ["alpha.md", "beta.md", "gamma.md"]))
+        #expect(!repository.hasInterruptedUpdate)
+        #expect(try Fixture.read("alpha.md", in: pair.a) == "Lorem notes, second draft.\n")
+        #expect(try Fixture.read("gamma.md", in: pair.a) == "Dolor notes.\n")
+        let after = try repository.status()
+        #expect(after.changes == [])
+        #expect(try Fixture.headCommit(in: pair.a) == target)
+    }
+
+    @Test func interruptedUpdateKeepsTextTypedSince() throws {
+        let pair = try Fixture.remotePair()
+        let head = try Fixture.headCommit(in: pair.a)
+        try Fixture.write("Lorem notes, second draft.\n", "alpha.md", in: pair.b)
+        try Fixture.commitAndPush(in: pair.b)
+        try Fixture.fetch(in: pair.a)
+        try Fixture.write(try Fixture.headCommit(in: pair.b), ".git/ancla-integrating", in: pair.a)
+        let typed = "Lorem notes, typed after the crash.\n"
+        try Fixture.write(typed, "alpha.md", in: pair.a)
+
+        let result = try Fixture.pull(in: pair.a)
+        #expect(result == .blockedByLocalChanges(["alpha.md"]))
+        #expect(try Fixture.read("alpha.md", in: pair.a) == typed)
+        #expect(try Fixture.headCommit(in: pair.a) == head)
+        let marker = try #require(try GitRepository.open(pair.a)).hasInterruptedUpdate
+        #expect(!marker)
+    }
+
+    @Test func markerLeftAfterHeadMovedIsRemoved() throws {
+        let pair = try Fixture.remotePair()
+        try Fixture.write(try Fixture.headCommit(in: pair.a), ".git/ancla-integrating", in: pair.a)
+        let result = try Fixture.pull(in: pair.a)
+        #expect(result == .upToDate)
+        let marker = try #require(try GitRepository.open(pair.a)).hasInterruptedUpdate
+        #expect(!marker)
+    }
+
+    @Test func untrackedFileWhereAFolderArrivesBlocks() throws {
+        let pair = try Fixture.remotePair()
+        let mine = "Dolor notes, written here.\n"
+        try Fixture.write(mine, "docs", in: pair.a)
+        try Fixture.write("Sit notes.\n", "docs/delta.md", in: pair.b)
+        try Fixture.commitAndPush(in: pair.b)
+
+        #expect(try Fixture.pull(in: pair.a) == .blockedByLocalChanges(["docs"]))
+        #expect(try Fixture.read("docs", in: pair.a) == mine)
+    }
+
+    @Test func committedFileTurnedIntoAFolderIsFastForwarded() throws {
+        let pair = try Fixture.remotePair()
+        var files = Fixture.initialFiles
+        files["docs"] = .file("Dolor notes.\n")
+        try Fixture.commitTree(files, in: pair.remote)
+        try Fixture.pull(in: pair.a).expectFastForward()
+        files["docs"] = nil
+        files["docs/delta.md"] = .file("Sit notes.\n")
+        try Fixture.commitTree(files, in: pair.remote)
+
+        let result = try Fixture.pull(in: pair.a)
+        #expect(result == .fastForwarded(changed: ["docs", "docs/delta.md"]))
+        #expect(try Fixture.read("docs/delta.md", in: pair.a) == "Sit notes.\n")
+        let after = try status(of: pair.a)
+        #expect(after.changes == [])
     }
 
     @Test func existingLinkInTheFolderIsNotFollowed() throws {
@@ -331,7 +530,7 @@ import Testing
         try Fixture.commitAndPush(in: pair.b)
 
         let result = try Fixture.pull(in: pair.a)
-        #expect(result == .blockedByLocalChanges(["docs/gamma.md"]))
+        #expect(result == .blockedByLocalChanges(["docs"]))
         let written = try FileManager.default.contentsOfDirectory(atPath: outside.path)
         #expect(written == [])
         #expect(fileType(pair.a.appendingPathComponent("docs")) == S_IFLNK)

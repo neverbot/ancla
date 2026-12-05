@@ -15,11 +15,14 @@ public enum RepositoryState: Equatable, Sendable {
 public final class GitRepository {
     let pointer: OpaquePointer
     public let root: URL
+    /// Set by tests to change the folder while an update is between writing it and checking it.
+    var afterCheckoutForTesting: (() -> Void)?
 
     /// Settings forced on every repository, above anything its own configuration says. Held in memory only.
     static let overrides = """
         [core]
         \tsymlinks = false
+        \tprecomposeunicode = true
         \tprotectHFS = true
         \tprotectNTFS = true
         \tfsmonitor = false

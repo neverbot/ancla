@@ -94,11 +94,18 @@ extension Fixture {
     /// library would refuse to create (such as `.GIT`) can be committed. Returns the commit's id.
     @discardableResult
     static func commitTree(_ files: [String: Entry], in root: URL) throws -> String {
+        try commitTree(files.map { ($0.key, $0.value) }, in: root)
+    }
+
+    /// `commitTree` with the files as a list, for names a dictionary would merge (Swift strings that differ only in
+    /// Unicode composition are equal keys).
+    @discardableResult
+    static func commitTree(_ files: [(String, Entry)], in root: URL) throws -> String {
         try withRepository(root) { repo in
             var odb: OpaquePointer?
             try GitError.call { git_repository_odb(&odb, repo) }
             defer { git_odb_free(odb) }
-            var treeID = try writeTree(files, repo: repo, odb: odb)
+            var treeID = try writeTree(files.map { (Array($0.0.utf8), $0.1) }, repo: repo, odb: odb)
             var tree: OpaquePointer?
             try GitError.call { git_tree_lookup(&tree, repo, &treeID) }
             defer { git_tree_free(tree) }
@@ -122,32 +129,29 @@ extension Fixture {
         }
     }
 
-    private static func writeTree(_ files: [String: Entry], repo: OpaquePointer?, odb: OpaquePointer?) throws -> git_oid {
-        var blobs: [String: Entry] = [:]
-        var folders: [String: [String: Entry]] = [:]
+    /// Paths and names are bytes throughout, so names differing only in composition stay apart.
+    private static func writeTree(_ files: [([UInt8], Entry)], repo: OpaquePointer?, odb: OpaquePointer?) throws -> git_oid {
+        var rows: [(key: [UInt8], mode: String, name: [UInt8], id: git_oid)] = []
+        var folders: [[UInt8]: [([UInt8], Entry)]] = [:]
         for (path, entry) in files {
-            if let slash = path.firstIndex(of: "/") {
-                folders[String(path[..<slash]), default: [:]][String(path[path.index(after: slash)...])] = entry
+            if let slash = path.firstIndex(of: UInt8(ascii: "/")) {
+                folders[Array(path[..<slash]), default: []].append((Array(path[(slash + 1)...]), entry))
             } else {
-                blobs[path] = entry
+                var id = git_oid()
+                let data = entry.data
+                try data.withUnsafeBytes { bytes in
+                    try GitError.call { git_blob_create_from_buffer(&id, repo, bytes.baseAddress, data.count) }
+                }
+                rows.append((path, entry.mode, path, id))
             }
-        }
-        var rows: [(key: [UInt8], mode: String, name: String, id: git_oid)] = []
-        for (name, entry) in blobs {
-            var id = git_oid()
-            let data = entry.data
-            try data.withUnsafeBytes { bytes in
-                try GitError.call { git_blob_create_from_buffer(&id, repo, bytes.baseAddress, data.count) }
-            }
-            rows.append((Array(name.utf8), entry.mode, name, id))
         }
         for (name, contents) in folders {
-            rows.append((Array((name + "/").utf8), "40000", name, try writeTree(contents, repo: repo, odb: odb)))
+            rows.append((name + [UInt8(ascii: "/")], "40000", name, try writeTree(contents, repo: repo, odb: odb)))
         }
         rows.sort { $0.key.lexicographicallyPrecedes($1.key) }
         var raw = Data()
         for var row in rows {
-            raw.append(contentsOf: Array("\(row.mode) \(row.name)".utf8) + [0])
+            raw.append(contentsOf: Array("\(row.mode) ".utf8) + row.name + [0])
             withUnsafeBytes(of: &row.id.id) { raw.append(contentsOf: $0.prefix(20)) }
         }
         var id = git_oid()

@@ -28,7 +28,8 @@ extension GitRepository {
     ///
     /// While a merge is in progress, refuses with `.mergeConflict` if conflicts remain; otherwise makes the merge
     /// commit (parents HEAD and every MERGE_HEAD) and clears the merge state. Refuses with `.locked` during a
-    /// rebase, cherry-pick, revert, bisect or mailbox apply started elsewhere.
+    /// rebase, cherry-pick, revert, bisect or mailbox apply started elsewhere, and while an interrupted update from
+    /// the remote waits for `integrate` to undo it.
     public func commitChanges(message: String, identity: GitIdentity, date: Date = Date()) throws -> GitCommitID? {
         try commit(try status().changes, message: message, identity: identity, date: date)
     }
@@ -39,6 +40,9 @@ extension GitRepository {
         let author = identity.trimmed
         guard author.isValid else {
             throw GitError(kind: .other(GIT_EINVALID.rawValue), message: "A commit needs a name and an email address without line breaks or angle brackets.")
+        }
+        if hasInterruptedUpdate {
+            throw GitError(kind: .locked, message: "An update from the remote did not finish. Sync again to complete it.")
         }
         let merging: Bool
         switch state {
