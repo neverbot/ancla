@@ -70,7 +70,7 @@ public struct TableGeometry: Equatable, Sendable {
             let more = wanted - least
             widths = zip(minimum, maximum).map { low, high in (low + extra * (high - low) / more).rounded(.down) }
         } else {
-            widths = minimum.map { least > 0 ? ($0 * room / least).rounded(.down) : 0 }
+            widths = Self.capped(minimum, to: room)
         }
         widths = widths.map { max($0, 1) }
         columnWidths = widths
@@ -88,6 +88,20 @@ public struct TableGeometry: Equatable, Sendable {
             heights.append((tallest + 2 * padding.vertical).rounded(.up))
         }
         rowHeights = heights
+    }
+
+    /// `wanted` with every width above a common cap lowered to it, the cap chosen so the widths fill `room`.
+    private static func capped(_ wanted: [Double], to room: Double) -> [Double] {
+        var left = room
+        var open = wanted.count
+        var cap = room
+        for width in wanted.sorted() {
+            cap = left / Double(open)
+            guard width <= cap else { break }
+            left -= width
+            open -= 1
+        }
+        return wanted.map { min($0, cap).rounded(.down) }
     }
 
     /// Rules and columns side by side.

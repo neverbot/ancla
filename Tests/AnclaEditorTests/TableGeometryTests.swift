@@ -94,10 +94,17 @@ private struct CharacterMeasure: TableTextMeasuring {
         let cells = [["abcdefghijklmnopqrst", "abcdefghij"]]
         let table = geometry(cells, available: 23)
         #expect(table.width <= 23)
-        // Shared in proportion to the words: 24 and 14 points wanted, 20 given.
-        #expect(table.columnWidths == [12, 7])
-        // 8 points of text: 20 characters take 3 lines; the 3 points of the second take 4 lines of 10.
+        // 24 and 14 points wanted, 20 given: neither word fits half of it, so both columns take half.
+        #expect(table.columnWidths == [10, 10])
+        // 6 points of text: 20 characters take 4 lines, 10 take 2.
         #expect(table.rowHeights == [42])
+    }
+
+    @Test func wordsThatFitKeepTheirWidthWhileALongerOneBreaks() {
+        let cells = [["abc", "abcdefghijklmnopqrst", "de"]]
+        let table = geometry(cells, available: 30)
+        // 26 points for the columns: the short words keep their 7 and 6, the long one takes the 13 left.
+        #expect(table.columnWidths == [7, 13, 6])
     }
 
     @Test func theTableNeverExceedsItsRoomEvenWithManyColumns() {
