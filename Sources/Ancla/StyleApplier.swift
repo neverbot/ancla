@@ -93,6 +93,11 @@ final class StyleApplier {
         if !staleTables.isEmpty { onStaleTables?() }
     }
 
+    /// The first marker that `location` ends or falls inside, past its first character.
+    private static func marker(endingAt location: Int, in plan: StylePlan) -> Marker? {
+        plan.markers.first { $0.range.location < location && location <= $0.range.end }
+    }
+
     /// The ranges of the markers whose look differs between two sets of revealed lines.
     func markersChanging(from old: RevealedLines, to new: RevealedLines) -> [UTF16Range] {
         guard let rendering else { return [] }
@@ -126,18 +131,26 @@ final class StyleApplier {
     }
 
     /// The attributes for text typed at `location`: those of the character before it, unless that character is
-    /// markup or there is none, then the base attributes. Text typed after a closing `)` or `*` is plain.
+    /// markup or there is none, then the base attributes. Text typed after a closing `)` or `*` is plain; text typed
+    /// after the indent of indented code is code.
     /// `version` is the text's current version: the markers of an older rendering sit at stale offsets and are not
     /// consulted, so only hidden characters fall back to the base attributes until the new rendering arrives.
     func typingAttributes(
         at location: Int, in storage: NSTextStorage, version: Int
     ) -> [NSAttributedString.Key: Any] {
         guard location > 0, location <= storage.length else { return theme.base }
+        var afterCodeIndent = false
         if let rendering, rendering.version == version, rendering.utf16Length == storage.length,
-           rendering.plan.markers.contains(where: { $0.range.location < location && location <= $0.range.end }) {
-            return theme.base
+           let marker = Self.marker(endingAt: location, in: rendering.plan) {
+            guard marker.kind == .codeIndent else { return theme.base }
+            afterCodeIndent = true
         }
         var attributes = storage.attributes(at: location - 1, effectiveRange: nil)
+        if afterCodeIndent {
+            // The indent is hidden or muted; the code after it is in ink.
+            attributes[.font] = theme.codeFont
+            attributes[.foregroundColor] = theme.base[.foregroundColor]
+        }
         if (attributes[.font] as? NSFont)?.pointSize ?? 1 < 1 || attributes[.foregroundColor] as? NSColor == .clear {
             return theme.base
         }

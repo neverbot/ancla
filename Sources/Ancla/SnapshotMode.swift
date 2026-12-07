@@ -106,6 +106,16 @@ enum SnapshotMode {
         },
         note("note-caret-in-indented-code") { controller in
             await show(controller, from: "> A garden", caret: "rake --bed")
+            caret(in: controller, after: "rake --bed", offset: 0)
+            await passEvent()
+            let editor = controller.editor
+            let font = editor.textView.typingAttributes[.font] as? NSFont
+            let colour = editor.textView.typingAttributes[.foregroundColor] as? NSColor
+            let ink = editor.applier.theme.base[.foregroundColor] as? NSColor
+            let block = editor.textView.typingAttributes[.anclaBlock] is CodeBlockDecoration
+            check(font == editor.applier.theme.codeFont && colour == ink && block, "note-caret-in-indented-code",
+                  "text typed after the indent is code")
+            await show(controller, from: "> A garden", caret: "rake --bed")
         },
         note("note-end") { controller in
             controller.editor.textView.scrollToEndOfDocument(nil)
