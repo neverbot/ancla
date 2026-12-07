@@ -255,7 +255,8 @@ private struct PlanBuilder {
                 }
                 cursor = LineCursor(index: code.start, end: cursor.end, column: columns(from: line, to: code.start))
             }
-            let start = cursor.index
+            // A tab that a quote's marker holds stays the marker's: the two never share a character.
+            let start = cursor.tabIsMarked ? cursor.index + 1 : cursor.index
             if cursor.consumeBlanks(4, bytes) {
                 // A tab that reaches past the fourth column hides whole.
                 let end = cursor.isInsideTab ? cursor.index + 1 : cursor.index
@@ -578,6 +579,8 @@ private struct LineCursor {
     var column = 0
     /// The position is inside the tab at `index`, past its first column.
     private(set) var isInsideTab = false
+    /// That tab is part of a quote's marker, which hides it.
+    private(set) var tabIsMarked = false
 
     init(index: Int, end: Int, column: Int = 0) {
         self.index = index
@@ -603,6 +606,7 @@ private struct LineCursor {
                     column = tabEnd
                     index += 1
                     isInsideTab = false
+                    tabIsMarked = false
                 } else {
                     column = target
                     isInsideTab = true
@@ -636,7 +640,10 @@ private struct LineCursor {
             guard !isInsideTab, index < end, bytes[index] == UInt8(ascii: ">") else { return false }
             index += 1
             column += 1
-            if index < end, bytes[index] == Self.space || bytes[index] == Self.tab { _ = consumeBlanks(1, bytes) }
+            if index < end, bytes[index] == Self.space || bytes[index] == Self.tab {
+                _ = consumeBlanks(1, bytes)
+                tabIsMarked = isInsideTab
+            }
             return true
         }
     }

@@ -231,8 +231,19 @@ import Testing
 
     @Test func tabsInsideAQuoteHide() {
         let (locations, marks) = codeIndents("> q\n>\n>\t\tcode\n")
-        #expect(locations == [7])
-        #expect(marks == ["\t\t"])
+        #expect(locations == [8])
+        #expect(marks == ["\t"])
+    }
+
+    @Test func aTabTheQuoteMarkerHoldsIsNotPartOfTheCodeIndent() {
+        let (plan, _) = plan("> q\n>\n>\t\tcode\n")
+        let ranges = plan.markers.filter { $0.kind == .quote || $0.kind == .codeIndent }.map(\.range)
+        let overlaps = ranges.indices.contains { first in
+            ranges.indices.contains { second in
+                second > first && ranges[first].intersects(ranges[second])
+            }
+        }
+        #expect(!overlaps)
     }
 
     @Test func mixedSpacesAndTabsHideFourColumns() {
