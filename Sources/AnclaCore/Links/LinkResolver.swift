@@ -23,14 +23,22 @@ public struct LinkResolver: Sendable {
     public let snapshot: RepositorySnapshot
     /// Case-folded file name without extension → note paths, for wiki links by name.
     private let notesByName: [String: [String]]
+    /// Case-folded file name with its extension → paths of files that are not notes, for wiki embeds by name.
+    private let filesByName: [String: [String]]
 
     public init(snapshot: RepositorySnapshot) {
         self.snapshot = snapshot
         var byName: [String: [String]] = [:]
-        for path in snapshot.files where Self.isMarkdown(path) {
-            byName[Self.noteName(path), default: []].append(path)
+        var filesByName: [String: [String]] = [:]
+        for path in snapshot.files {
+            if Self.isMarkdown(path) {
+                byName[Self.noteName(path), default: []].append(path)
+            } else {
+                filesByName[Self.noteName(path), default: []].append(path)
+            }
         }
         notesByName = byName.mapValues { $0.sorted() }
+        self.filesByName = filesByName.mapValues { $0.sorted() }
     }
 
     public static func isMarkdown(_ path: String) -> Bool {
@@ -43,7 +51,7 @@ public struct LinkResolver: Sendable {
         assert(Self.isSnapshotPath(notePath), "the note path must be a normalised repository path")
         switch link.kind {
         case .wiki, .wikiEmbed:
-            return resolveWiki(link.destination, from: notePath)
+            return resolveWiki(link.destination, from: notePath, isEmbed: link.kind == .wikiEmbed)
         case .inline, .image, .reference, .autolink:
             return resolve(LinkReference(destination: link.destination), from: notePath)
         }
@@ -90,9 +98,10 @@ public struct LinkResolver: Sendable {
     }
 
     /// `[[target]]`: a path relative to the note, then to the root, with or without `.md`. A target without `/`
-    /// that matches no path is a note name looked up anywhere in the repository, ignoring case. A target that
-    /// climbs above the root from the note's folder is outside the repository.
-    private func resolveWiki(_ destination: String, from notePath: String) -> LinkResolution {
+    /// that matches no path is a note name looked up anywhere in the repository, ignoring case; for an embed, a name
+    /// that matches no note is then looked up among the other files, extension included. A target that climbs above
+    /// the root from the note's folder is outside the repository.
+    private func resolveWiki(_ destination: String, from notePath: String, isEmbed: Bool) -> LinkResolution {
         var target = destination
         var fragment: String?
         if let hash = destination.unicodeScalars.firstIndex(of: "#") {
@@ -129,10 +138,12 @@ public struct LinkResolver: Sendable {
         if let mismatch { return mismatch }
         if isPath { return .missing(path: written) }
 
-        let matches = notesByName[Self.noteName(target)] ?? []
+        let name = Self.noteName(target)
+        var matches = notesByName[name] ?? []
+        if matches.isEmpty, isEmbed { matches = filesByName[name] ?? [] }
         switch matches.count {
         case 0: return .missing(path: target)
-        case 1: return .note(path: matches[0], fragment: fragment)
+        case 1: return Self.isMarkdown(matches[0]) ? .note(path: matches[0], fragment: fragment) : .file(path: matches[0])
         default: return .ambiguous(matches)
         }
     }

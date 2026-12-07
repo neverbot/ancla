@@ -39,6 +39,17 @@ import Testing
         #expect(resolve("Guides", from: "readme.md", kind: .wiki) == .caseMismatch(written: "Guides", actual: "guides/README.md"))
     }
 
+    @Test func wikiEmbedsFindOtherFilesByName() {
+        #expect(resolve("shot.png", from: "readme.md", kind: .wikiEmbed) == .file(path: "guides/img/shot.png"))
+        #expect(resolve("Shot.PNG", from: "readme.md", kind: .wikiEmbed) == .file(path: "guides/img/shot.png"))
+        #expect(resolve("unique name", from: "readme.md", kind: .wikiEmbed) == .note(path: "solo/Unique Name.md", fragment: nil))
+        #expect(resolve("shot.png", from: "readme.md", kind: .wiki) == .missing(path: "shot.png"))
+        #expect(resolve("other.png", from: "readme.md", kind: .wikiEmbed) == .missing(path: "other.png"))
+        let twice = LinkResolver(snapshot: RepositorySnapshot(files: ["a/x.png", "b/x.png", "n.md"], directories: []))
+        let link = Link(kind: .wikiEmbed, destination: "x.png", range: ByteRange(0, 0))
+        #expect(twice.resolve(link, from: "n.md") == .ambiguous(["a/x.png", "b/x.png"]))
+    }
+
     @Test func trailingSlashAfterAFileIsMissing() {
         #expect(resolve("../readme.md/") == .missing(path: "readme.md/"))
     }
