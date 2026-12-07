@@ -94,8 +94,8 @@ public struct RepositorySnapshot: Sendable, Equatable {
         return exact ? .exact(path: folder, found) : .caseMismatch(actualPath: folder, found)
     }
 
-    /// Lists a folder on disk. Only regular files and folders are kept: names starting with `.` (`.git`,
-    /// `.DS_Store`…), symbolic links and special files are left out, so nothing outside the folder is ever reached
+    /// Lists a folder on disk. Only regular files and folders are kept: names whose first scalar is `.` (`.git`,
+    /// `.DS_Store`…, and `.` followed by a combining mark), symbolic links and special files are left out, so nothing outside the folder is ever reached
     /// through a link. Only the root listing can throw; an entry that cannot be read is skipped.
     public static func scan(_ root: URL) throws -> RepositorySnapshot {
         var files: [String] = []
@@ -111,7 +111,7 @@ public struct RepositorySnapshot: Sendable, Equatable {
                 guard let listed = try? FileManager.default.contentsOfDirectory(atPath: url.path) else { continue }
                 names = listed
             }
-            for name in names where !name.hasPrefix(".") {
+            for name in names where name.unicodeScalars.first != "." {
                 let child = url.appendingPathComponent(name)
                 guard let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey]),
                       values.isSymbolicLink != true else { continue }

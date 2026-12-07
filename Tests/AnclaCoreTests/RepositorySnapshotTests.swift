@@ -69,6 +69,13 @@ import Darwin
         #expect(scanned.files == ["a.md", "sub/b.md"])
     }
 
+    @Test func scanSkipsNamesWhoseFirstScalarIsADot() throws {
+        let folder = try TemporaryFolder(files: ["a.md": "", ".\u{301}git/config": "", ".\u{301}x.md": ""])
+        defer { folder.remove() }
+        let scanned = try RepositorySnapshot.scan(folder.url)
+        #expect(scanned.files == ["a.md"])
+    }
+
     @Test func scanSkipsUnreadableFolders() throws {
         let folder = try TemporaryFolder(files: ["a.md": "", "locked/x.md": "", "open/y.md": ""])
         let locked = folder.url.appendingPathComponent("locked").path
