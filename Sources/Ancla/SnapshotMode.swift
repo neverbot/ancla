@@ -126,6 +126,37 @@ enum SnapshotMode {
             controller.toggleSourceMode()
             await settle(controller.editor)
         },
+        note("source-paper-day") { controller in
+            await look(theme: .paper)
+            controller.toggleSourceMode()
+            await settle(controller.editor)
+        },
+        note("source-paper-night") { controller in
+            await look(theme: .paper, appearance: .night)
+            controller.toggleSourceMode()
+            await settle(controller.editor)
+        },
+        note("source-ends-on-other-note") { controller in
+            controller.toggleSourceMode()
+            await settle(controller.editor)
+            let checkedInSource = controller.sourceModeState == .on
+            controller.open("compost.md", scrollingTo: nil, newWindow: false)
+            await settle(controller.editor)
+            try? await Task.sleep(for: .milliseconds(300))
+            let editor = controller.editor
+            let storage = editor.textView.textStorage
+            let paragraphs = storage.map { storage in
+                (0..<storage.length).map { storage.attribute(.paragraphStyle, at: $0, effectiveRange: nil) as? NSParagraphStyle }
+            } ?? []
+            let sourceParagraph = editor.applier.theme.source[.paragraphStyle] as? NSParagraphStyle
+            let sourceStyled = !paragraphs.isEmpty && paragraphs.allSatisfy { $0 == sourceParagraph }
+            check(controller.session.path == "compost.md", "source-ends-on-other-note", "the other note is open")
+            check(checkedInSource, "source-ends-on-other-note", "checkmark on in source")
+            check(editor.mode == .styled && !editor.showsSource && editor.gutter.isHidden,
+                  "source-ends-on-other-note", "the other note opens styled")
+            check(!sourceStyled, "source-ends-on-other-note", "no source style")
+            check(controller.sourceModeState == .off, "source-ends-on-other-note", "checkmark off")
+        },
         note("source-night") { controller in
             await look(appearance: .night)
             controller.toggleSourceMode()

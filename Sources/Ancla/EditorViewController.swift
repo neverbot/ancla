@@ -255,8 +255,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         showSession()
     }
 
-    /// Puts the session's text and notice on the page.
-    func showSession() {
+    /// Puts the session's text and notice on the page. A note other than the one shown before (`newNote`) always
+    /// opens styled.
+    func showSession(newNote: Bool = false) {
+        if newNote, mode != .styled || showsSource { closeSourceForNewNote() }
         textView.session = session
         hideHoverLabel()
         applier.reset()
@@ -562,6 +564,18 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         applySourceAttributes()
         textView.typingAttributes = applier.theme.source
         relayoutColumn(keepingTopLine: anchor)
+    }
+
+    /// Leaves the source view at once, before another note's text replaces this one: nothing of it is kept.
+    private func closeSourceForNewNote() {
+        mode = .styled
+        showsSource = false
+        gutter.isHidden = true
+        appliedMarks = []
+        pendingTopLine = nil
+        columnAnchor = nil
+        appliedColumn = nil
+        if isViewLoaded { view.needsLayout = true }
     }
 
     /// Called once the styled rendering is on the text after the source view.

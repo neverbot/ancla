@@ -136,7 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item.state = keyNoteWindow?.panels.model.rightVisible == true ? .on : .off
             return keyNoteWindow != nil
         case #selector(toggleSourceMode(_:)):
-            item.state = keyNoteWindow?.editor.mode == .source ? .on : .off
+            item.state = keyNoteWindow?.sourceModeState ?? .off
             return keyNoteWindow != nil
         case #selector(quickOpen(_:)):
             return keyNoteWindow?.canLeaveNote ?? false

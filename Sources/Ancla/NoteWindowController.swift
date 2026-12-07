@@ -433,7 +433,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     private func show(_ path: String, scrollingTo target: EditorViewController.ScrollTarget) {
         let previous = session.path
         session.open(path: path)
-        editor.showSession()
+        editor.showSession(newNote: true)
         editor.renderAll()
         editor.scroll(to: target)
         window?.title = (path as NSString).lastPathComponent
@@ -451,6 +451,9 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     }
 
     // MARK: - Panels
+
+    /// The checkmark of the Source Mode menu item while this window is key.
+    var sourceModeState: NSControl.StateValue { editor.mode == .source ? .on : .off }
 
     /// Shows the note as source, or styled again. Each window keeps its own choice while it is open.
     func toggleSourceMode() {
