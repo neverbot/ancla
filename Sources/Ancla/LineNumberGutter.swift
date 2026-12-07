@@ -9,14 +9,45 @@ import AppKit
 final class LineNumberGutter: NSView {
     /// Where the lines of the text view's current text start; kept up to date by the editor.
     var lineStarts = LineStarts("" as NSString)
-    var font: NSFont = .monospacedDigitSystemFont(ofSize: 12, weight: .regular) {
-        didSet { baselineAboveBottom = nil }
-    }
-    /// Measured on a written line of the current font.
-    private var baselineAboveBottom: CGFloat?
+    private(set) var font: NSFont = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    /// The height of one line of the text, where an empty note's number goes.
+    private var lineHeight: CGFloat = 16
+    /// How far a written line's baseline sits above its bottom, measured on one line laid out alone with the
+    /// text's attributes. An empty line's glyph origin sits higher than a written one's, so every number is placed
+    /// from the bottom of its line.
+    private var baselineAboveBottom: CGFloat = 3
     var color: NSColor = .secondaryLabelColor
     /// The space between the numbers and the text.
     var gap: CGFloat = 12
+
+    /// The text's attributes, whose font the numbers use.
+    func setTextAttributes(_ attributes: [NSAttributedString.Key: Any]) {
+        font = attributes[.font] as? NSFont ?? font
+        let measured = Self.measureLine(attributes)
+        lineHeight = measured.height
+        baselineAboveBottom = measured.baselineAboveBottom
+        refresh()
+    }
+
+    /// Lays out one written line with `attributes`, apart from any view.
+    private static func measureLine(
+        _ attributes: [NSAttributedString.Key: Any]
+    ) -> (height: CGFloat, baselineAboveBottom: CGFloat) {
+        let content = NSTextContentStorage()
+        let layout = NSTextLayoutManager()
+        layout.textContainer = NSTextContainer(size: NSSize(width: 1000, height: CGFloat.greatestFiniteMagnitude))
+        content.addTextLayoutManager(layout)
+        content.textStorage?.setAttributedString(NSAttributedString(string: "0", attributes: attributes))
+        layout.ensureLayout(for: layout.documentRange)
+        guard let fragment = layout.textLayoutFragment(for: layout.documentRange.location),
+              let line = fragment.textLineFragments.first
+        else {
+            let font = attributes[.font] as? NSFont ?? .systemFont(ofSize: 12)
+            return (font.ascender - font.descender, -font.descender)
+        }
+        let bounds = line.typographicBounds
+        return (bounds.maxY, bounds.maxY - (bounds.minY + line.glyphOrigin.y))
+    }
 
     private weak var textView: NSTextView?
 
@@ -41,27 +72,21 @@ final class LineNumberGutter: NSView {
         setNeedsDisplay(visibleRect)
     }
 
-    /// True when the line shows a character: it holds more than line breaks.
-    private func isWritten(_ line: NSTextLineFragment) -> Bool {
-        let string = line.attributedString.string as NSString
-        let range = line.characterRange
-        guard NSMaxRange(range) <= string.length else { return false }
-        for index in range.location..<NSMaxRange(range) {
-            let character = string.character(at: index)
-            if character != 10 && character != 13 { return true }
-        }
-        return false
-    }
-
     override func draw(_ dirtyRect: NSRect) {
         guard let textView, let layout = textView.textLayoutManager, let content = layout.textContentManager
         else { return }
         let origin = textView.textContainerOrigin
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-        let right = bounds.width - gap
         let documentStart = content.documentRange.location
         let top = max(0, dirtyRect.minY - origin.y)
         let bottom = dirtyRect.maxY - origin.y
+        if content.documentRange.isEmpty {
+            // An empty note has no line to lay out; its one line is numbered where it would be.
+            if dirtyRect.minY <= origin.y + lineHeight {
+                draw("1", baseline: origin.y + lineHeight - baselineAboveBottom, attributes: attributes)
+            }
+            return
+        }
         // Nothing below the last line; starting from the top would lay out everything above the rectangle.
         guard let first = layout.textLayoutFragment(for: CGPoint(x: 0, y: top)) else { return }
         var lastNumbered = -1
@@ -74,21 +99,21 @@ final class LineNumberGutter: NSView {
                 let offset = paragraphStart + line.characterRange.location
                 guard offset != lastNumbered, self.lineStarts.isLineStart(offset) else { continue }
                 lastNumbered = offset
-                let number = String(self.lineStarts.line(containing: offset)) as NSString
-                let width = number.size(withAttributes: attributes).width
+                let number = String(self.lineStarts.line(containing: offset))
                 let bounds = line.typographicBounds
-                // An empty line's glyph origin sits higher than a written line's: its number takes the distance from
-                // the bottom of the line to the baseline that written lines have.
-                if self.isWritten(line) {
-                    self.baselineAboveBottom = bounds.maxY - (bounds.minY + line.glyphOrigin.y)
-                }
-                let above = self.baselineAboveBottom ?? (bounds.maxY - (bounds.minY + line.glyphOrigin.y))
-                let baseline = origin.y + frame.minY + bounds.maxY - above
-                number.draw(
-                    with: NSRect(x: right - width, y: baseline, width: width, height: 0), options: [],
-                    attributes: attributes, context: nil)
+                let baseline = origin.y + frame.minY + bounds.maxY - self.baselineAboveBottom
+                self.draw(number, baseline: baseline, attributes: attributes)
             }
             return true
         }
+    }
+
+    /// Draws `number` right-aligned before the gap, on `baseline`.
+    private func draw(_ number: String, baseline: CGFloat, attributes: [NSAttributedString.Key: Any]) {
+        let string = number as NSString
+        let width = string.size(withAttributes: attributes).width
+        string.draw(
+            with: NSRect(x: bounds.width - gap - width, y: baseline, width: width, height: 0), options: [],
+            attributes: attributes, context: nil)
     }
 }

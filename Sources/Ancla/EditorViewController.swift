@@ -56,9 +56,19 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     private(set) var mode = PageMode.initial
     /// The line numbers, shown in the source view.
     let gutter: LineNumberGutter
-    /// The first character at the top of the page when the source view closed before its text had a rendering:
-    /// put back there once the styles are applied.
+    /// The characters carry the source style and the line numbers show. Set apart from `mode` while the page
+    /// goes back to styled: the source style stays until the styled rendering is applied.
+    private(set) var showsSource = false
+    /// The first character at the top of the page when the page left the source view: put back there once the
+    /// styles are applied. Moves with the edits made in between.
     private var pendingTopLine: Int?
+    /// The muted ranges on the text, from the last rendering applied in the source view.
+    private var appliedMarks: [UTF16Range] = []
+    private var appliedMarksLength = 0
+    /// The next rendering colours the markers of the whole text.
+    private var marksNeedFullApply = true
+    /// The number of digits of the last line number, which the left margin makes room for.
+    private var gutterDigits = 1
 
     init(session: NoteSession, theme: ThemeAttributes, index: RepositoryIndex?, images: ImageCache?) {
         self.session = session
@@ -381,7 +391,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         appliedColumn = nil
         view.needsLayout = true
         needsFullApply = true
-        if mode == .source {
+        if showsSource, mode == .source {
             applySourceAttributes()
             if reparses { requestRendering() }
         } else if !reparses, let rendering = applier.rendering, rendering.version == version {
@@ -399,7 +409,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.backgroundColor = theme.paper
         textView.insertionPointColor = theme.ink
         textView.typingAttributes = pageAttributes
-        gutter.font = theme.sourceFont
+        gutter.setTextAttributes(theme.source)
         gutter.color = theme.muted
         gutter.gap = theme.em
         gutter.refresh()
@@ -432,10 +442,18 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             scrollView.contentInsets = NSEdgeInsets(top: top, left: 0, bottom: Self.bottomSpace, right: 0)
         }
         let width = scrollView.contentSize.width
-        let font = mode == .source ? applier.theme.sourceFont : applier.theme.bodyFont
+        let font = showsSource ? applier.theme.sourceFont : applier.theme.bodyFont
         let digit = ("0" as NSString).size(withAttributes: [.font: font]).width
-        let column = max(80, min((Self.columnCharacters * digit).rounded(), width - 2 * Self.minimumMargin))
-        let inset = max(0, ((width - column) / 2).rounded(.down))
+        var column = max(80, min((Self.columnCharacters * digit).rounded(), width - 2 * Self.minimumMargin))
+        var inset = max(0, ((width - column) / 2).rounded(.down))
+        if showsSource {
+            // The margin holds the widest line number and its gap.
+            let needed = (CGFloat(gutterDigits) * digit + 1.5 * gutter.gap).rounded(.up)
+            if inset < needed {
+                inset = needed
+                column = max(80, min(column, width - needed - Self.minimumMargin))
+            }
+        }
         let scale = view.window?.backingScaleFactor ?? 2
         if applier.pixelScale != scale {
             applier.pixelScale = scale
@@ -501,56 +519,120 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     /// What the characters of the page start with: the body style, or the source style.
     private var pageAttributes: [NSAttributedString.Key: Any] {
-        mode == .source ? applier.theme.source : applier.theme.base
+        showsSource ? applier.theme.source : applier.theme.base
     }
 
     /// Shows the note styled or as source, on the same text storage: the characters, the selection, Undo and the
     /// edited state stay as they are, and the character at the top of the page stays there.
     func setMode(_ newMode: PageMode) {
-        guard newMode != mode, let storage = textView.textStorage else { return }
+        guard newMode != mode, textView.textStorage != nil else { return }
         if textView.hasMarkedText() { textView.unmarkText() }
         hideHoverLabel()
+        // Typing before and after the switch are separate Undo steps.
+        textView.breakUndoCoalescing()
         let anchor = firstVisibleCharacter()
         mode = newMode
-        gutter.isHidden = !mode.showsLineNumbers
         if mode == .source {
-            gutter.lineStarts = LineStarts(storage.string as NSString)
             pendingTopLine = nil
-            applySourceAttributes()
+            showSource(keepingTopLine: anchor)
         } else {
+            // The source style stays until the styled rendering is applied, which then leaves the source view.
             let current = applier.rendering
             applier.reset()
             needsFullApply = true
             pendingEdits = nil
             appliedRevealed = []
+            pendingTopLine = anchor
             if let current, current.version == version {
                 apply(current)
             } else {
-                pendingTopLine = anchor
                 requestRendering()
             }
         }
-        textView.typingAttributes = mode == .source
-            ? applier.theme.source
-            : applier.typingAttributes(at: textView.selectedRange().location, in: storage, version: version)
-        // The column is measured in the page's font, and the top line is put back once it is laid out.
+    }
+
+    private func showSource(keepingTopLine anchor: Int?) {
+        guard let storage = textView.textStorage else { return }
+        showsSource = true
+        gutter.lineStarts = LineStarts(storage.mutableString)
+        gutterDigits = String(gutter.lineStarts.count).count
+        gutter.isHidden = false
+        applySourceAttributes()
+        textView.typingAttributes = applier.theme.source
+        relayoutColumn(keepingTopLine: anchor)
+    }
+
+    /// Called once the styled rendering is on the text after the source view.
+    private func leaveSource() {
+        showsSource = false
+        gutter.isHidden = true
+        appliedMarks = []
+        let anchor = pendingTopLine
+        pendingTopLine = nil
+        relayoutColumn(keepingTopLine: anchor)
+    }
+
+    /// Measures the column again in the page's font, and puts `anchor` back at the top of the page.
+    private func relayoutColumn(keepingTopLine anchor: Int?) {
         columnAnchor = anchor
         appliedColumn = nil
         guard isViewLoaded else { return }
         layoutColumn()
         // The first scroll after the change of fonts and column places the lines above from estimated heights; the
         // second lands where they are laid out.
-        if let anchor { scrollLine(at: anchor, below: 0) }
+        if let anchor { scrollLine(at: min(anchor, (textView.string as NSString).length), below: 0) }
     }
 
-    /// Sets the source style on every character, in one editing pass that changes no character.
+    /// Sets the source style on every character, and the marker colour from the applied rendering when it matches
+    /// the text, in one editing pass that changes no character.
     private func applySourceAttributes() {
-        guard let storage = textView.textStorage, storage.length > 0 else { return }
+        guard let storage = textView.textStorage else { return }
+        marksNeedFullApply = true
+        guard storage.length > 0 else { return }
         storage.beginEditing()
         storage.setAttributes(applier.theme.source, range: NSRange(location: 0, length: storage.length))
+        if let rendering = applier.rendering, rendering.version == version, rendering.utf16Length == storage.length {
+            colourMarks(rendering, in: storage)
+        }
         storage.endEditing()
         relayOutViewport()
         gutter.refresh()
+    }
+
+    /// Colours the markers of `rendering` in Muted and the rest in Ink, over the paragraphs that changed since the
+    /// last rendering coloured: the edited characters and the markers that differ. Only colours change, so no line
+    /// changes height.
+    private func colourMarks(_ rendering: EditorRendering, in storage: NSTextStorage) {
+        let text = storage.mutableString
+        let marks = SourceMarkers.ranges(in: rendering.plan, text: text)
+        var ranges: [UTF16Range] = []
+        if marksNeedFullApply {
+            ranges = [UTF16Range(location: 0, length: storage.length)]
+        } else {
+            if let edits = pendingEdits { ranges.append(edits) }
+            if let changed = RenderingDiff.changedRange(
+                old: appliedMarks, new: marks, oldLength: appliedMarksLength, newLength: storage.length) {
+                ranges.append(changed)
+            }
+        }
+        let paragraphs = ParagraphRanges.covering(ranges, in: text)
+        if !paragraphs.isEmpty {
+            let ink = applier.theme.ink
+            let muted = applier.theme.muted
+            storage.beginEditing()
+            for paragraph in paragraphs {
+                storage.addAttribute(.foregroundColor, value: ink, range: paragraph)
+                for mark in SourceMarkers.ranges(marks, within: UTF16Range(paragraph)) {
+                    if let part = StyleApplier.clip(mark, to: paragraph) {
+                        storage.addAttribute(.foregroundColor, value: muted, range: part)
+                    }
+                }
+            }
+            storage.endEditing()
+        }
+        appliedMarks = marks
+        appliedMarksLength = storage.length
+        marksNeedFullApply = false
     }
 
     // MARK: - Rendering
@@ -581,9 +663,17 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
               storage.length == rendering.utf16Length
         else { return }
         if mode == .source {
-            // The source view shows no styles; the rendering is kept for headings to scroll to and for the styles
-            // applied when the view closes.
+            guard !textView.hasMarkedText() else {
+                renderingWaitsForMarkedText = true
+                return
+            }
+            // The source view colours only the markers; the rendering is kept for headings to scroll to and for
+            // the styles applied when the view closes.
             applier.adopt(rendering)
+            let clock = ContinuousClock()
+            let start = clock.now
+            colourMarks(rendering, in: storage)
+            PerfProbe.shared?.recordApply(clock.now - start)
             pendingEdits = nil
             if let target = pendingScroll {
                 pendingScroll = nil
@@ -620,12 +710,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         pendingEdits = nil
         appliedRevealed = revealedRanges
         textView.typingAttributes = applier.typingAttributes(at: textView.selectedRange().location, in: storage, version: version)
-        if let line = pendingTopLine {
-            pendingTopLine = nil
-            // Twice, as when the mode changes: the first pass places the lines above from estimated heights.
-            scrollLine(at: min(line, storage.length), below: 0)
-            scrollLine(at: min(line, storage.length), below: 0)
-        }
+        if showsSource { leaveSource() }
         if let target = pendingScroll {
             pendingScroll = nil
             scroll(to: target, in: rendering)
@@ -909,6 +994,20 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     // MARK: - NSTextStorageDelegate
 
+    /// In the source view, edited characters take the source style at once: an Undo or Redo brings back the
+    /// attributes the characters had when they were removed, which may be the styled page's.
+    nonisolated func textStorage(
+        _ textStorage: NSTextStorage, willProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange,
+        changeInLength delta: Int
+    ) {
+        guard editedMask.contains(.editedCharacters), editedRange.length > 0 else { return }
+        MainActor.assumeIsolated {
+            // The text view's storage, which is the one being edited.
+            guard showsSource, let storage = textView.textStorage else { return }
+            storage.setAttributes(applier.theme.source, range: editedRange)
+        }
+    }
+
     nonisolated func textStorage(
         _ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange,
         changeInLength delta: Int
@@ -928,9 +1027,17 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let moved = pendingEdits?.adjusted(forEdit: edited, delta: delta)
         pendingEdits = moved?.union(edited) ?? edited
         appliedRevealed = appliedRevealed.map { $0.adjusted(forEdit: edited, delta: delta) }
-        if mode == .source, let storage = textView.textStorage {
-            gutter.lineStarts.apply(edit: edited, delta: delta, in: storage.string as NSString)
+        if let line = pendingTopLine, line > edited.location {
+            pendingTopLine = line >= edited.end - delta ? line + delta : edited.location
+        }
+        if showsSource, let storage = textView.textStorage {
+            gutter.lineStarts.apply(edit: edited, delta: delta, in: storage.mutableString)
             gutter.refresh()
+            let digits = String(gutter.lineStarts.count).count
+            if digits != gutterDigits {
+                gutterDigits = digits
+                view.needsLayout = true
+            }
         }
         requestRendering()
     }
@@ -943,7 +1050,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     /// markup never takes the hidden style.
     func textViewDidChangeSelection(_ notification: Notification) {
         guard let storage = textView.textStorage, !textView.hasMarkedText() else { return }
-        guard mode == .styled else {
+        guard !showsSource else {
             textView.typingAttributes = applier.theme.source
             return
         }

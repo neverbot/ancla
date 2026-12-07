@@ -140,7 +140,9 @@ enum SnapshotMode {
             try? await Task.sleep(for: .milliseconds(300))
             let lines = controller.editor.gutter.lineStarts
             let counted = LineStarts(controller.editor.textView.string as NSString)
-            print("snapshot: source-typed: edited \(controller.session.isEdited), line numbers follow the text \(lines == counted)")
+            check(controller.session.isEdited, "source-typed", "edited")
+            check(lines == counted, "source-typed", "line numbers follow the text")
+            check(onlySourceStyle(controller.editor), "source-typed", "only the source style")
         },
         note("source-styled-again") { controller in
             let textView = controller.editor.textView
@@ -158,7 +160,10 @@ enum SnapshotMode {
             textView.undoManager?.undo()
             await settle(controller.editor)
             let sameText = textView.string == saved
-            print("snapshot: source-styled-again: selection kept \(sameSelection), still edited in source \(editedInSource), undo across the toggle gives the saved text \(sameText), edited \(controller.session.isEdited)")
+            check(sameSelection, "source-styled-again", "selection kept")
+            check(editedInSource, "source-styled-again", "still edited in source")
+            check(sameText, "source-styled-again", "undo across the toggle gives the saved text")
+            check(!controller.session.isEdited, "source-styled-again", "unedited after undo")
         },
         note("source-keeps-top-line", "long.md") { controller in
             let string = controller.editor.textView.string as NSString
@@ -177,9 +182,79 @@ enum SnapshotMode {
             controller.toggleSourceMode()
             await settle(controller.editor)
             try? await Task.sleep(for: .milliseconds(300))
-            print("snapshot: source-keeps-top-line: top \(before.scrollOffset), in source \(inSource.scrollOffset), styled again \(after.scrollOffset); caret \(before.selection) \(inSource.selection) \(after.selection)")
+            print("snapshot: source-keeps-top-line: top \(before.scrollOffset), in source \(inSource.scrollOffset), styled again \(after.scrollOffset)")
+            check(inSource.scrollOffset == before.scrollOffset, "source-keeps-top-line", "top line kept in source")
+            check(after.scrollOffset == before.scrollOffset, "source-keeps-top-line", "top line kept styled again")
+            check(after.selection == before.selection, "source-keeps-top-line", "caret kept")
+        },
+        note("source-empty") { controller in
+            controller.toggleSourceMode()
+            let textView = controller.editor.textView
+            textView.selectAll(nil)
+            textView.deleteBackward(nil)
+            await settle(controller.editor)
+            let count = controller.editor.gutter.lineStarts.count
+            check(textView.string.isEmpty && count == 1, "source-empty", "one line in an empty note")
+        },
+        note("source-undo-styled-deletion") { controller in
+            let textView = controller.editor.textView
+            let saved = textView.string
+            textView.selectAll(nil)
+            textView.deleteBackward(nil)
+            await settle(controller.editor)
+            controller.toggleSourceMode()
+            await settle(controller.editor)
+            textView.undoManager?.undo()
+            await settle(controller.editor)
+            textView.setSelectedRange(NSRange(location: 0, length: 0))
+            textView.scrollToBeginningOfDocument(nil)
+            try? await Task.sleep(for: .milliseconds(300))
+            check(textView.string == saved, "source-undo-styled-deletion", "undo brings the text back")
+            check(onlySourceStyle(controller.editor), "source-undo-styled-deletion", "only the source style after undo")
+        },
+        note("source-bigger-long-numbers", "long.md") { controller in
+            await look(scale: TextScale.range.upperBound)
+            controller.toggleSourceMode()
+            await settle(controller.editor)
+            controller.editor.textView.scrollToEndOfDocument(nil)
+            try? await Task.sleep(for: .milliseconds(300))
+            let editor = controller.editor
+            let digits = CGFloat(String(editor.gutter.lineStarts.count).count)
+            let digit = ("0" as NSString).size(withAttributes: [.font: editor.applier.theme.sourceFont]).width
+            check(editor.textView.textContainerInset.width >= digits * digit + editor.gutter.gap,
+                  "source-bigger-long-numbers", "margin holds the numbers")
         },
     ] }
+
+    /// True when every character of the editor's text has the source font and paragraph style, no styled-page
+    /// attribute, and Ink or Muted as its colour.
+    private static func onlySourceStyle(_ editor: EditorViewController) -> Bool {
+        guard let storage = editor.textView.textStorage else { return false }
+        let theme = editor.applier.theme
+        let paragraph = theme.source[.paragraphStyle] as? NSParagraphStyle
+        var plain = true
+        storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) { attributes, _, stop in
+            let colour = attributes[.foregroundColor] as? NSColor
+            let styled = attributes[.anclaBlock] != nil || attributes[.anclaTaskBox] != nil
+                || attributes[.anclaLink] != nil || attributes[.anclaCodeSpan] != nil || attributes[.kern] != nil
+                || attributes[.underlineStyle] != nil || attributes[.strikethroughStyle] != nil
+            if attributes[.font] as? NSFont != theme.sourceFont || attributes[.paragraphStyle] as? NSParagraphStyle != paragraph
+                || styled || (colour != theme.ink && colour != theme.muted) {
+                plain = false
+                stop.pointee = true
+            }
+        }
+        return plain
+    }
+
+    /// Checks found false while the steps ran.
+    private static var failedChecks: [String] = []
+
+    /// Prints a check of `step`, and records it when it fails: the run then ends with an error status.
+    private static func check(_ holds: Bool, _ step: String, _ what: String) {
+        print("snapshot: \(step): \(what) \(holds)")
+        if !holds { failedChecks.append("\(step): \(what)") }
+    }
 
     private static var blocks: [Step] { [
         note("blocks-day", "blocks.md") { _ in },
@@ -1603,6 +1678,10 @@ enum SnapshotMode {
             try? FileManager.default.removeItem(at: fixtures)
             print("snapshot: windows on a screen of scale \(denseScreen?.backingScaleFactor ?? 1)")
             print("snapshot: done in \(ContinuousClock.now - started)")
+            if !failedChecks.isEmpty {
+                print("snapshot: \(failedChecks.count) checks FAILED: \(failedChecks.joined(separator: "; "))")
+                exit(1)
+            }
             NSApp.terminate(nil)
         }
     }
