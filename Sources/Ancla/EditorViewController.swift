@@ -84,7 +84,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.textStorage?.delegate = self
         textView.taskBoxAt = { [weak self] index in self?.taskBox(at: index) }
         textView.onMarkedTextEnded = { [weak self] in self?.markedTextEnded() }
-        applier.visibleCharacters = { [weak self] in self?.visibleCharacters() }
+        applier.visibleCharacters = { [weak self] in self?.laidOutViewport() }
         applier.onStaleTables = { [weak self] in self?.scheduleTableRefresh() }
         session.onNoticeBarChange = { [weak self] in self?.showNoticeBar() }
         textView.linkAt = { [weak self] point in self?.link(at: point) }
@@ -960,6 +960,19 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     private func refreshVisibleTableRows() {
         guard canRefreshTables, let storage = textView.textStorage, let visible = visibleCharacters() else { return }
         applier.refreshStaleTables(in: visible, storage: storage)
+    }
+
+    /// The characters of the viewport as last laid out. Asks for no layout, so it is safe while the text storage
+    /// is being edited.
+    private func laidOutViewport() -> NSRange? {
+        guard let layout = textView.textLayoutManager, let content = layout.textContentManager,
+              let viewport = layout.textViewportLayoutController.viewportRange
+        else { return nil }
+        let start = content.documentRange.location
+        let first = content.offset(from: start, to: viewport.location)
+        let last = content.offset(from: start, to: viewport.endLocation)
+        guard last > first else { return nil }
+        return NSRange(location: first, length: last - first)
     }
 
     /// The characters of the lines between the top and the bottom of the page.

@@ -27,8 +27,19 @@ final class StyleApplier {
     var visibleCharacters: (@MainActor () -> NSRange?)?
     /// Called after a pass that leaves table rows lined up for an earlier layout.
     var onStaleTables: (@MainActor () -> Void)?
-    /// `visibleCharacters` during a pass.
-    private var visibleRange: NSRange?
+    /// `visibleCharacters` once a pass of `apply` asked for it; finding it costs a layout lookup.
+    private var passVisibleRange: NSRange??
+    /// Whether a pass of `apply` is running: only those leave rows for later.
+    private var isApplying = false
+
+    /// The characters on screen during a pass of `apply`, or nil for all of them.
+    private var visibleRange: NSRange? {
+        guard isApplying else { return nil }
+        if let known = passVisibleRange { return known }
+        let range = visibleCharacters?()
+        passVisibleRange = .some(range)
+        return range
+    }
     /// The lines revealed when the rendering was applied.
     private var appliedRevealed = RevealedLines([])
 
@@ -70,13 +81,15 @@ final class StyleApplier {
         }
         let paragraphs = ParagraphRanges.covering(covered, in: text)
         guard !paragraphs.isEmpty else { return }
-        visibleRange = visibleCharacters?()
+        isApplying = true
+        passVisibleRange = nil
         storage.beginEditing()
         for paragraph in paragraphs {
             style(paragraph, rendering: rendering, revealed: revealed, text: text, storage: storage)
         }
         storage.endEditing()
-        visibleRange = nil
+        isApplying = false
+        passVisibleRange = nil
         if !staleTables.isEmpty { onStaleTables?() }
     }
 
