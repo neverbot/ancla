@@ -89,7 +89,7 @@ struct ThemeAttributes {
         headingFonts = fonts
         headingParagraphs = paragraphs
         base = [.font: bodyFont, .foregroundColor: ink, .paragraphStyle: bodyParagraph]
-        // The source view's text size. `bodySize * CGFloat(type.codeScale)` gives the size of code blocks.
+        // The source view's text size.
         let sourceSize = bodySize
         sourceFont = FontRegistry.font(.mono, weight: .regular, italic: false, size: sourceSize)
         let sourceParagraph = Self.lineStyle(font: sourceFont, lineHeight: sourceSize * CGFloat(type.lineHeight))

@@ -20,7 +20,8 @@ import AnclaEditor
 
     @Test func linkMarkupAndDestination() {
         let found = muted("See [text](a.md) and <https://example.org>.\n")
-        #expect(found.joined().contains("](a.md)"))
+        let destination = found.joined().contains("](a.md)")
+        #expect(destination)
         #expect(found.contains("["))
         #expect(found.contains("<"))
         #expect(found.contains(">"))
@@ -55,15 +56,17 @@ import AnclaEditor
     @Test func tablePipesAndDelimiterRow() {
         let found = muted("| a | b |\n|---|---|\n| 1 | 2 |\n")
         let pipes = found.joined().filter { $0 == "|" }.count
+        let delimiterRow = found.joined().contains("|---|---|")
         #expect(pipes == 9)
-        #expect(found.joined().contains("|---|---|"))
+        #expect(delimiterRow)
     }
 
     @Test func frontMatterFences() {
         let found = muted("---\ntitle: x\n---\n\nText\n")
         let fences = found.filter { $0.hasPrefix("---") }
+        let content = found.joined().contains("title")
         #expect(fences.count == 2)
-        #expect(!found.joined().contains("title"))
+        #expect(!content)
     }
 
     @Test func sortedAndDisjoint() {
