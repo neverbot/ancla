@@ -24,6 +24,18 @@ final class PerfProbe {
         applies.append(duration)
     }
 
+    private var named: [String: [Duration]] = [:]
+
+    /// Records one sample of a named part of the work, reported by `report(_:)`.
+    func record(_ name: String, _ duration: Duration) {
+        named[name, default: []].append(duration)
+    }
+
+    /// One line per named part, in the order given, and a line for `samples` under `title`.
+    func report(_ names: [String], extra: [(title: String, samples: [Duration])] = []) -> String {
+        (names.map { line($0, named[$0] ?? []) } + extra.map { line($0.title, $0.samples) }).joined(separator: "\n")
+    }
+
     /// Types `count` characters in the middle of `editor`'s note, or right after the first `after` in it, one every
     /// `interval`. With `erasing`, every other keystroke deletes the character typed before it.
     func run(

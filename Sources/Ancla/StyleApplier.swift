@@ -9,8 +9,7 @@ final class StyleApplier {
         didSet {
             codeBlockParagraph = Self.codeBlockParagraph(theme)
             rowMeasures.removeAll()
-            tableLayouts = [:]
-            staleTables.removeAll()
+            forgetTables()
         }
     }
     private var codeBlockParagraph: NSParagraphStyle
@@ -23,7 +22,7 @@ final class StyleApplier {
     /// Pixels per point of the window's screen.
     var pixelScale: CGFloat = 2
     /// The characters on screen, or nil for all of them. When a table's columns move, only its rows there are lined
-    /// up again at once; the others wait in `staleTables`.
+    /// up again at once; the others wait in `tableLines` for `refreshStaleTables`.
     var visibleCharacters: (@MainActor () -> NSRange?)?
     /// Called after a pass that leaves table rows lined up for an earlier layout.
     var onStaleTables: (@MainActor () -> Void)?
@@ -54,13 +53,13 @@ final class StyleApplier {
     /// Forgets the applied rendering, so the next one is applied to the whole text.
     func reset() {
         rendering = nil
-        tableLayouts = [:]
-        staleTables.removeAll()
+        forgetTables()
     }
 
     /// Keeps `rendering` as the applied one without styling anything: the source view shows no styles.
     func adopt(_ rendering: EditorRendering) {
         self.rendering = rendering
+        forgetTables()
     }
 
     /// Styles the paragraphs touched by `ranges` from `rendering`, in one editing pass, and keeps `rendering` as the
@@ -68,6 +67,7 @@ final class StyleApplier {
     func apply(
         _ rendering: EditorRendering, revealed: RevealedLines, ranges: [UTF16Range], to storage: NSTextStorage
     ) {
+        carryTables(from: self.rendering, to: rendering)
         self.rendering = rendering
         appliedRevealed = revealed
         let text = storage.string as NSString
@@ -90,7 +90,7 @@ final class StyleApplier {
         storage.endEditing()
         isApplying = false
         passVisibleRange = nil
-        if !staleTables.isEmpty { onStaleTables?() }
+        if !tablesAreLinedUp { onStaleTables?() }
     }
 
     /// The first marker that `location` ends or falls inside, past its first character.
@@ -347,8 +347,8 @@ final class StyleApplier {
 
     static let codeBlockPadding: CGFloat = 12
 
-    /// How a table was last lined up, by its index in the plan. While a change leaves it as it was, only the
-    /// restyled rows are kerned; otherwise every row is.
+    /// What a table's widths depend on. While a change leaves it as it was, only the restyled rows are kerned;
+    /// otherwise every row is.
     private struct TableLayoutState: Equatable {
         let header: String
         let rows: Int
@@ -357,67 +357,162 @@ final class StyleApplier {
         let tableWidth: CGFloat
     }
 
-    private var tableLayouts: [Int: TableLayoutState] = [:]
+    /// One row of a laid-out table: its line, from the table's start, the kerning it takes, from the line's start,
+    /// and its decoration (none for the delimiter row).
+    private struct RowLines {
+        let offset: Int
+        let length: Int
+        let kerning: [(location: Int, kern: Double)]
+        let decoration: TableRowDecoration?
+    }
 
-    /// Tables with rows off screen that are lined up for an earlier layout of their table.
-    private var staleTables = TableRefreshQueue()
+    /// How a table is lined up, and which of its rows still carry an earlier layout.
+    private final class TableLines {
+        /// Where the table starts in the applied rendering.
+        var start: Int
+        let state: TableLayoutState
+        let rows: [RowLines]
+        var stale: IndexSet
+
+        init(start: Int, state: TableLayoutState, rows: [RowLines], stale: IndexSet) {
+            self.start = start
+            self.state = state
+            self.rows = rows
+            self.stale = stale
+        }
+
+        func line(_ row: Int) -> NSRange { NSRange(location: start + rows[row].offset, length: rows[row].length) }
+
+        /// The first row whose line ends after `location`; rows are in text order.
+        func firstRow(endingAfter location: Int) -> Int {
+            var low = 0
+            var high = rows.count
+            while low < high {
+                let middle = (low + high) / 2
+                if NSMaxRange(line(middle)) <= location { low = middle + 1 } else { high = middle }
+            }
+            return low
+        }
+    }
+
+    /// The laid-out tables, by their index in the applied rendering's plan.
+    private var tableLines: [Int: TableLines] = [:]
+    /// Tables of the applied rendering whose rows may carry an earlier layout and that have not been laid out since:
+    /// an edit in more than one place lost track of them.
+    private var unknownTables: Set<Int> = []
 
     /// Whether every table row is lined up for its table's current layout.
-    var tablesAreLinedUp: Bool { staleTables.isEmpty }
+    var tablesAreLinedUp: Bool { unknownTables.isEmpty && !tableLines.values.contains { !$0.stale.isEmpty } }
 
-    /// Rows of a table brought up to date outside a restyle.
-    private enum RowRefresh {
-        case none
-        /// By their place in the table, the delimiter row second.
-        case rows(Range<Int>)
-        /// The rows that share a character with the range.
-        case lines(NSRange)
+    private func forgetTables() {
+        tableLines = [:]
+        unknownTables = []
     }
 
-    /// Lines up at most `limit` rows of the stale tables, in one editing pass. False once every row is up to date,
-    /// or when the applied rendering no longer describes the text.
-    func refreshStaleTables(limit: Int, in storage: NSTextStorage) -> Bool {
-        guard let rendering, !staleTables.isEmpty else { return false }
+    /// Keeps what is known of the tables that `new` shares with `old`, under their index in `new`.
+    private func carryTables(from old: EditorRendering?, to new: EditorRendering) {
+        guard !tableLines.isEmpty || !unknownTables.isEmpty else { return }
+        guard let old else { return forgetTables() }
+        let newTables = new.plan.tables
+        let matched = TableMatching.previousIndices(
+            old: old.plan.tables.map(\.range), new: newTables.map(\.range),
+            lengthChange: new.utf16Length - old.utf16Length)
+        var carried: [Int: TableLines] = [:]
+        var unknown: Set<Int> = []
+        var kept: Set<Int> = []
+        for (index, previous) in matched.enumerated() {
+            guard let previous else { continue }
+            kept.insert(previous)
+            if unknownTables.contains(previous) { unknown.insert(index) }
+            guard let lines = tableLines[previous] else { continue }
+            lines.start = newTables[index].range.location
+            carried[index] = lines
+        }
+        let lost = unknownTables.subtracting(kept).count
+            + tableLines.filter { !kept.contains($0.key) && !$0.value.stale.isEmpty }.count
+        if lost > 0 {
+            // A table the edit changed is laid out again by this pass; any other one is checked by the refresh.
+            for (index, previous) in matched.enumerated() where previous == nil { unknown.insert(index) }
+        }
+        tableLines = carried
+        unknownTables = unknown
+    }
+
+    /// Lines up at most `limit` stale rows of one table, in one editing pass. Rows from `pageTop` on go first, then
+    /// the rows above it from the closest up, so the lines laid out again to keep the page in place are few. Says
+    /// whether rows are left, false also when the applied rendering no longer describes the text, and the characters
+    /// of the rows written.
+    func refreshStaleTables(limit: Int, pageTop: Int, in storage: NSTextStorage) -> (more: Bool, written: NSRange?) {
+        guard let rendering, !tablesAreLinedUp else { return (false, nil) }
         let text = storage.string as NSString
         guard text.length == rendering.utf16Length else {
-            staleTables.removeAll()
-            return false
+            forgetTables()
+            return (false, nil)
         }
         let tables = rendering.plan.tables
-        // The delimiter row counts as one more row.
-        guard let batch = staleTables.next(limit: limit, rowCount: { $0 < tables.count ? tables[$0].cells.count + 1 : nil })
-        else { return false }
         storage.beginEditing()
-        layOutTable(tables[batch.table], index: batch.table, plan: rendering.plan, within: NSRange(location: 0, length: 0),
-                    revealed: appliedRevealed, text: text, storage: storage, refresh: .rows(batch.rows))
-        storage.endEditing()
-        return !staleTables.isEmpty
+        defer { storage.endEditing() }
+        if let index = unknownTables.min() {
+            unknownTables.remove(index)
+            // Laid out with no row on screen: every row is queued, and lined up batch by batch.
+            if index < tables.count {
+                layOutTable(tables[index], index: index, plan: rendering.plan, within: NSRange(location: 0, length: 0),
+                            revealed: appliedRevealed, text: text, storage: storage, visible: NSRange(location: 0, length: 0))
+            }
+            // Nothing is written yet: an empty range at the end.
+            return (!tablesAreLinedUp, NSRange(location: text.length, length: 0))
+        }
+        let stale = tableLines.filter { !$0.value.stale.isEmpty }.sorted { $0.key < $1.key }.map(\.value)
+        var batch: (lines: TableLines, rows: [Int])?
+        for lines in stale {
+            let first = lines.firstRow(endingAfter: pageTop)
+            let below = lines.stale[lines.stale.indexRange(in: first..<lines.rows.count)].prefix(limit)
+            if !below.isEmpty {
+                batch = (lines, Array(below))
+                break
+            }
+        }
+        if batch == nil, let lines = stale.last {
+            batch = (lines, Array(lines.stale.reversed().prefix(limit)))
+        }
+        guard let (lines, rows) = batch else { return (false, nil) }
+        var written: NSRange?
+        for row in rows {
+            writeRow(row, of: lines, restyled: false, storage: storage)
+            written = written.map { NSUnionRange($0, lines.line(row)) } ?? lines.line(row)
+        }
+        return (!tablesAreLinedUp, written)
     }
 
-    /// Lines up the rows of the stale tables that share a character with `range`, without taking them off the queue.
+    /// Lines up the stale rows that share a character with `range`.
     func refreshStaleTables(in range: NSRange, storage: NSTextStorage) {
-        guard let rendering, !staleTables.isEmpty else { return }
-        let text = storage.string as NSString
-        guard text.length == rendering.utf16Length else { return }
-        let tables = rendering.plan.tables
-        storage.beginEditing()
-        for index in staleTables.tables where index < tables.count {
-            let table = tables[index]
-            guard table.range.location < NSMaxRange(range), table.range.end > range.location else { continue }
-            layOutTable(table, index: index, plan: rendering.plan, within: NSRange(location: 0, length: 0),
-                        revealed: appliedRevealed, text: text, storage: storage, refresh: .lines(range))
+        guard let rendering, !tableLines.isEmpty, storage.length == rendering.utf16Length else { return }
+        var begun = false
+        for lines in tableLines.values where !lines.stale.isEmpty {
+            // From the first row that ends after the range's start, on while they start before its end.
+            var row = lines.firstRow(endingAfter: range.location)
+            while row < lines.rows.count, lines.line(row).location < NSMaxRange(range) {
+                if lines.stale.contains(row) {
+                    if !begun {
+                        storage.beginEditing()
+                        begun = true
+                    }
+                    writeRow(row, of: lines, restyled: false, storage: storage)
+                }
+                row += 1
+            }
         }
-        storage.endEditing()
+        if begun { storage.endEditing() }
     }
 
     /// Lines up the columns of `table` with kerning, measured in the styled text, and marks its rows. Rows inside
     /// `range` were just restyled; the others keep their attributes. When the columns or the table's width change,
-    /// the visible ones are kerned again at once and the table is queued in `staleTables` for the rest. Rows named
-    /// by `refresh` are brought up to date whatever changed.
+    /// the rows in `visible` are kerned again at once and the others are left stale, for `refreshStaleTables`.
     private func layOutTable(
         _ table: PlannedTable, index: Int, plan: StylePlan, within range: NSRange, revealed: RevealedLines,
-        text: NSString, storage: NSTextStorage, refresh: RowRefresh = .none
+        text: NSString, storage: NSTextStorage, visible: NSRange? = nil
     ) {
+        let visible = visible ?? visibleRange
         guard table.cells.count == table.pipes.count, table.range.end <= text.length else { return }
         // Each cell's segment runs from the pipe before it to the pipe after it, blanks included.
         var rows: [(line: NSRange, segments: [(range: NSRange, pipeBefore: Int?)], isDelimiter: Bool)] = []
@@ -488,65 +583,75 @@ final class StyleApplier {
             header: text.substring(with: rows[0].line), rows: rows.count, alignments: table.alignments,
             columns: columns,
             tableWidth: tableWidth.rounded(.up))
-        let previous = tableLayouts[index]
-        tableLayouts[index] = state
-        let everyRow = previous != state
-        var deferred = false
+        let previous = tableLines[index]
+        let everyRow = previous?.state != state
+        let tableStart = table.range.location
+        var lined: [RowLines] = []
         var bodyRow = 0
         for (rowIndex, row) in rows.enumerated() {
+            let decoration = row.isDelimiter ? nil : TableRowDecoration(
+                isHeader: bodyRow == 0, tableWidth: state.tableWidth, fill: theme.code, rule: theme.rule)
+            if !row.isDelimiter { bodyRow += 1 }
+            lined.append(RowLines(
+                offset: row.line.location - tableStart, length: row.line.length,
+                kerning: kerning[rowIndex].map { ($0.location - row.line.location, $0.kern) }, decoration: decoration))
+        }
+        let lines = TableLines(start: tableStart, state: state, rows: lined,
+                               stale: everyRow ? IndexSet() : previous?.stale ?? IndexSet())
+        tableLines[index] = lines
+        unknownTables.remove(index)
+        for (rowIndex, row) in rows.enumerated() {
             let restyled = Self.contains(range, row.line)
-            defer { if !row.isDelimiter { bodyRow += 1 } }
-            if !restyled, !isRefreshed(rowIndex, line: row.line, by: refresh) {
-                guard everyRow else { continue }
-                if let visibleRange, NSIntersectionRange(visibleRange, row.line).length == 0 {
-                    deferred = true
-                    continue
-                }
-            }
             if restyled {
                 // A collapsed (hidden) delimiter row keeps its style.
                 let style = storage.attribute(.paragraphStyle, at: row.line.location, effectiveRange: nil)
                 if ((style as? NSParagraphStyle)?.maximumLineHeight ?? 0) != theme.collapsedParagraph.maximumLineHeight {
                     storage.addAttribute(.paragraphStyle, value: theme.tableParagraph, range: row.line)
                 }
-                for (location, kern) in kerning[rowIndex] {
-                    storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
+                writeRow(rowIndex, of: lines, restyled: true, storage: storage)
+            } else if everyRow {
+                if let visible, NSIntersectionRange(visible, row.line).length == 0 {
+                    lines.stale.insert(rowIndex)
+                } else {
+                    writeRow(rowIndex, of: lines, restyled: false, storage: storage)
                 }
-            } else {
-                // Only the kerning that differs is written: a wider column changes one value per row.
-                var wanted = Dictionary(uniqueKeysWithValues: kerning[rowIndex].map { ($0.location, $0.kern) })
-                storage.enumerateAttribute(.kern, in: row.line) { value, part, _ in
-                    for location in part.location..<NSMaxRange(part) {
-                        let current = (value as? NSNumber)?.doubleValue
-                        if let kern = wanted.removeValue(forKey: location) {
-                            if current != kern {
-                                storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
-                            }
-                        } else if current != nil {
-                            storage.removeAttribute(.kern, range: NSRange(location: location, length: 1))
-                        }
-                    }
-                }
-                for (location, kern) in wanted {
-                    storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
-                }
-            }
-            guard !row.isDelimiter else { continue }
-            let decoration = TableRowDecoration(
-                isHeader: bodyRow == 0, tableWidth: state.tableWidth, fill: theme.code, rule: theme.rule)
-            // An equal decoration is not written again: any write lays the row out again.
-            if restyled || !decoration.isEqual(storage.attribute(.anclaBlock, at: row.line.location, effectiveRange: nil)) {
-                storage.addAttribute(.anclaBlock, value: decoration, range: row.line)
             }
         }
-        if deferred { staleTables.enqueue(index) }
     }
 
-    private func isRefreshed(_ row: Int, line: NSRange, by refresh: RowRefresh) -> Bool {
-        switch refresh {
-        case .none: false
-        case .rows(let rows): rows.contains(row)
-        case .lines(let range): NSIntersectionRange(range, line).length > 0
+    /// Gives row `index` of `lines` its kerning and decoration. A restyled row has neither yet; on any other row only
+    /// what differs is written, since any write lays the row out again.
+    private func writeRow(_ index: Int, of lines: TableLines, restyled: Bool, storage: NSTextStorage) {
+        lines.stale.remove(index)
+        let row = lines.rows[index]
+        let line = lines.line(index)
+        guard NSMaxRange(line) <= storage.length else { return }
+        if restyled {
+            for (offset, kern) in row.kerning {
+                storage.addAttribute(.kern, value: kern, range: NSRange(location: line.location + offset, length: 1))
+            }
+        } else {
+            // A wider column changes one value per row.
+            var wanted = Dictionary(uniqueKeysWithValues: row.kerning.map { (line.location + $0.location, $0.kern) })
+            storage.enumerateAttribute(.kern, in: line) { value, part, _ in
+                for location in part.location..<NSMaxRange(part) {
+                    let current = (value as? NSNumber)?.doubleValue
+                    if let kern = wanted.removeValue(forKey: location) {
+                        if current != kern {
+                            storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
+                        }
+                    } else if current != nil {
+                        storage.removeAttribute(.kern, range: NSRange(location: location, length: 1))
+                    }
+                }
+            }
+            for (location, kern) in wanted {
+                storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
+            }
+        }
+        guard let decoration = row.decoration else { return }
+        if restyled || !decoration.isEqual(storage.attribute(.anclaBlock, at: line.location, effectiveRange: nil)) {
+            storage.addAttribute(.anclaBlock, value: decoration, range: line)
         }
     }
 

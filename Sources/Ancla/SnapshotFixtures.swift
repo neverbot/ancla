@@ -7,7 +7,8 @@ enum SnapshotFixtures {
     /// Writes a small notes folder at `<directory>/fixture`, replacing any earlier one, and returns it.
     static func makeFolder(in directory: URL) throws -> URL {
         // The performance run also types into a note of a megabyte.
-        let huge = PerfProbe.isRequested ? ["huge.md": longNote(kilobytes: 1024)] : [:]
+        let huge = PerfProbe.isRequested
+            ? ["huge.md": longNote(kilobytes: 1024), "table-3000.md": longTable(rows: 3000)] : [:]
         _ = try make(at: directory.appendingPathComponent("fixture", isDirectory: true), notes: huge.merging([
             "readme.md": """
                 ---
@@ -135,6 +136,7 @@ enum SnapshotFixtures {
                 """,
             "long.md": longNote(kilobytes: 50),
             "table.md": longTable(rows: 300),
+            "wide-table.md": wideTable(rows: 300),
             "code.md": longCodeBlock(lines: 500),
             "images.md": """
                 # Images
@@ -245,6 +247,16 @@ enum SnapshotFixtures {
             section += 1
         }
         return text
+    }
+
+    /// A note holding one table of `rows` body rows nearly as wide as the column.
+    static func wideTable(rows: Int) -> String {
+        var text = "# Wide table\n\n| Row | Notes | Litres |\n|:----|:------|------:|\n"
+        for row in 1...rows {
+            let notes = "water the bed by the wall early, then rake the path and turn"
+            text += "| \(row) | \(notes) | \(row * 3) |\n"
+        }
+        return text + "\nThe end.\n"
     }
 
     /// A note holding one table of `rows` body rows and three columns.

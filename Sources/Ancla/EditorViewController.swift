@@ -119,12 +119,39 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     private func restyleKeepingFirstVisibleLine(
         _ rendering: EditorRendering, ranges: [UTF16Range], storage: NSTextStorage
     ) {
+        keepingFirstVisibleLine { _ in
+            applier.apply(rendering, revealed: RevealedLines(currentRevealedLines()), ranges: ranges, to: storage)
+            return nil
+        }
+    }
+
+    /// Runs `restyle`, which styles text outside an edit, and scrolls so that the line at the top of the page stays
+    /// where it was. `restyle` gets the offset of that line (0 at the top of the note) and may return the characters
+    /// it changed; nothing is scrolled when they all sit below that line, and the lines above it are laid out again
+    /// from the first of them, else from the start.
+    private func keepingFirstVisibleLine(_ restyle: (Int) -> NSRange?) {
         let anchor = firstVisibleLine()
-        applier.apply(rendering, revealed: RevealedLines(currentRevealedLines()), ranges: ranges, to: storage)
-        if let anchor, let layout = textView.textLayoutManager {
-            // Lines above the anchor are laid out so its new place is exact.
-            layout.ensureLayout(for: NSTextRange(location: layout.documentRange.location, end: anchor.end)
-                ?? layout.documentRange)
+        let layout = textView.textLayoutManager
+        let content = layout?.textContentManager
+        let anchorOffset = anchor.flatMap { anchor in
+            content.map { $0.offset(from: $0.documentRange.location, to: anchor.location) }
+        } ?? 0
+        let changed = restyle(anchorOffset)
+        if let anchor, let layout, let content {
+            let documentStart = layout.documentRange.location
+            if let changed, changed.location >= anchorOffset {
+                relayOutViewport()
+                return
+            }
+            // Lines above the anchor are laid out so its new place is exact. Changed characters given: only their
+            // lines are, and the anchor's.
+            if let changed, let from = content.location(documentStart, offsetBy: changed.location),
+               let to = content.location(documentStart, offsetBy: NSMaxRange(changed)) {
+                layout.ensureLayout(for: NSTextRange(location: from, end: to) ?? layout.documentRange)
+                layout.ensureLayout(for: NSTextRange(location: anchor.location, end: anchor.end) ?? layout.documentRange)
+            } else {
+                layout.ensureLayout(for: NSTextRange(location: documentStart, end: anchor.end) ?? layout.documentRange)
+            }
             if let top = layout.textLayoutFragment(for: anchor.location)?.layoutFragmentFrame.minY, top != anchor.top {
                 let clip = scrollView.contentView
                 clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + top - anchor.top))
@@ -507,7 +534,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     }
 
     /// The first character at least partly visible under the title bar; nil when the page is at its top.
-    private func firstVisibleCharacter() -> Int? {
+    func firstVisibleCharacter() -> Int? {
         let clip = scrollView.contentView.bounds
         let pageTop = clip.minY + scrollView.contentInsets.top
         guard pageTop > textView.textContainerOrigin.y else { return nil }
@@ -938,7 +965,15 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     @objc private func clipViewDidScroll(_ notification: Notification) {
         if !hoverLabel.isHidden || hoverTask != nil { hideHoverLabel() }
-        if !applier.tablesAreLinedUp { refreshVisibleTableRows() }
+        guard !applier.tablesAreLinedUp else { return }
+        #if ANCLA_DEVELOPMENT
+        let clock = ContinuousClock()
+        let start = clock.now
+        refreshVisibleTableRows()
+        PerfProbe.shared?.record("table rows lined up on scroll", clock.now - start)
+        #else
+        refreshVisibleTableRows()
+        #endif
     }
 
     // MARK: - Tables
@@ -954,9 +989,21 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         tableRefresh = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             while !Task.isCancelled {
-                guard let self, self.canRefreshTables, let storage = self.textView.textStorage,
-                      self.applier.refreshStaleTables(limit: Self.tableRowsPerPass, in: storage)
-                else { return }
+                guard let self, self.canRefreshTables, let storage = self.textView.textStorage else { return }
+                var more = false
+                #if ANCLA_DEVELOPMENT
+                let clock = ContinuousClock()
+                let start = clock.now
+                #endif
+                self.keepingFirstVisibleLine { pageTop in
+                    let pass = self.applier.refreshStaleTables(limit: Self.tableRowsPerPass, pageTop: pageTop, in: storage)
+                    more = pass.more
+                    return pass.written
+                }
+                #if ANCLA_DEVELOPMENT
+                PerfProbe.shared?.record("table catch-up pass", clock.now - start)
+                #endif
+                guard more else { return }
                 try? await Task.sleep(for: .milliseconds(16))
             }
         }

@@ -345,6 +345,21 @@ enum SnapshotMode {
             print("snapshot: table-widened: every row lined up at once \(atOnce == full)")
             check(later == full, "table-widened", "every row lined up once typing pauses")
         },
+        // Rows above the page lined up after a pause leave the line at the top of the page where it was.
+        note("table-widened-top-line", "wide-table.md") { controller in
+            let editor = controller.editor
+            await show(controller, from: "| 150 |", caret: "| 160 |")
+            type("wide wide ", in: controller)
+            await settle(editor)
+            let top = editor.firstVisibleCharacter()
+            let scrolled = editor.textView.enclosingScrollView?.contentView.bounds.minY ?? 0
+            try? await Task.sleep(for: .milliseconds(2500))
+            let lined = editor.applier.tablesAreLinedUp
+            let after = editor.firstVisibleCharacter()
+            print("snapshot: table-widened-top-line: top character \(top ?? -1) then \(after ?? -1), scrolled \(scrolled)")
+            check(lined && top != nil && top == after, "table-widened-top-line",
+                  "the top line stays once the rows above are lined up")
+        },
         note("table-widened-scrolled", "table.md") { controller in
             await widenTableColumn(in: controller)
             let editor = controller.editor
@@ -1424,6 +1439,7 @@ enum SnapshotMode {
                 ("long", "long", nil, false, false), ("table", "table", nil, false, false),
                 ("table-cell", "table", "| 10", true, false), ("code", "code", nil, false, false),
                 ("source-long", "long", nil, false, true), ("source-huge", "huge", nil, false, true),
+                ("table-3000", "table-3000", "| 1500", false, false),
             ]
             for run in runs {
                 workspace.openNote(path: "\(run.note).md")
@@ -1440,7 +1456,44 @@ enum SnapshotMode {
                                 after: run.after, erasing: run.erasing)
                 PerfProbe.shared = nil
             }
+            await tableScrolling(output: output)
         }
+    }
+
+    /// Widens a column of a table of 3000 rows, then scrolls through it a page at a time before the pause that lines
+    /// up the rest, then lets that run; writes the times to `perf-table-3000-scroll.txt`.
+    private static func tableScrolling(output: URL) async {
+        guard let workspace else { return }
+        workspace.openNote(path: "table-3000.md")
+        guard let controller = workspace.windows["table-3000.md"], let scrollView = controller.editor.textView.enclosingScrollView
+        else { return }
+        let editor = controller.editor
+        await settle(editor)
+        let probe = PerfProbe()
+        PerfProbe.shared = probe
+        defer { PerfProbe.shared = nil }
+        await show(controller, from: "| 1000 |", caret: "| 1010 |")
+        type("wide wide ", in: controller)
+        await settle(editor)
+        let clock = ContinuousClock()
+        let clip = scrollView.contentView
+        var pages: [Duration] = []
+        for _ in 0..<40 {
+            let start = clock.now
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + clip.bounds.height))
+            scrollView.reflectScrolledClipView(clip)
+            editor.textView.displayIfNeeded()
+            pages.append(clock.now - start)
+        }
+        let staleAfterScrolling = !editor.applier.tablesAreLinedUp
+        let top = editor.firstVisibleCharacter()
+        try? await Task.sleep(for: .seconds(6))
+        let kept = top != nil && top == editor.firstVisibleCharacter()
+        let report = "table-3000 scroll: rows left for later after scrolling \(staleAfterScrolling), all lined up after the pause \(editor.applier.tablesAreLinedUp), top line kept \(kept)\n"
+            + probe.report(["table rows lined up on scroll", "table catch-up pass"],
+                           extra: [("page scroll + display", pages)]) + "\n"
+        print(report)
+        try? Data(report.utf8).write(to: output.appendingPathComponent("perf-table-3000-scroll.txt"))
     }
 
     /// With `ANCLA_MEMORY=1`: the long note open and left alone for ten seconds, then the memory the process uses.
