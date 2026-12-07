@@ -8,8 +8,7 @@ final class StyleApplier {
     var theme: ThemeAttributes {
         didSet {
             codeBlockParagraph = Self.codeBlockParagraph(theme)
-            rowMeasures.removeAll()
-            forgetTables()
+            renderedTables.removeAll()
         }
     }
     private var codeBlockParagraph: NSParagraphStyle
@@ -17,30 +16,10 @@ final class StyleApplier {
     private(set) var rendering: EditorRendering?
     /// Where images come from; without it every image shows its alternative text.
     var images: ImageCache?
-    /// The width of the text in the column, which an image never exceeds.
+    /// The width of the text in the column, which an image or a table never exceeds.
     var columnWidth: CGFloat = 600
     /// Pixels per point of the window's screen.
     var pixelScale: CGFloat = 2
-    /// The characters on screen, or nil for all of them. When a table's columns move, only its rows there are lined
-    /// up again at once; the others wait in `tableLines` for `refreshStaleTables`.
-    var visibleCharacters: (@MainActor () -> NSRange?)?
-    /// Called after a pass that leaves table rows lined up for an earlier layout.
-    var onStaleTables: (@MainActor () -> Void)?
-    /// `visibleCharacters` once a pass of `apply` asked for it; finding it costs a layout lookup.
-    private var passVisibleRange: NSRange??
-    /// Whether a pass of `apply` is running: only those leave rows for later.
-    private var isApplying = false
-
-    /// The characters on screen during a pass of `apply`, or nil for all of them.
-    private var visibleRange: NSRange? {
-        guard isApplying else { return nil }
-        if let known = passVisibleRange { return known }
-        let range = visibleCharacters?()
-        passVisibleRange = .some(range)
-        return range
-    }
-    /// The lines revealed when the rendering was applied.
-    private var appliedRevealed = RevealedLines([])
 
     /// The tallest an image is drawn, in points.
     static let maxImageHeight: CGFloat = 800
@@ -53,13 +32,11 @@ final class StyleApplier {
     /// Forgets the applied rendering, so the next one is applied to the whole text.
     func reset() {
         rendering = nil
-        forgetTables()
     }
 
     /// Keeps `rendering` as the applied one without styling anything: the source view shows no styles.
     func adopt(_ rendering: EditorRendering) {
         self.rendering = rendering
-        forgetTables()
     }
 
     /// Styles the paragraphs touched by `ranges` from `rendering`, in one editing pass, and keeps `rendering` as the
@@ -67,31 +44,33 @@ final class StyleApplier {
     func apply(
         _ rendering: EditorRendering, revealed: RevealedLines, ranges: [UTF16Range], to storage: NSTextStorage
     ) {
-        carryTables(from: self.rendering, to: rendering)
-        defer { settleReshapedTables() }
         self.rendering = rendering
-        appliedRevealed = revealed
         let text = storage.string as NSString
         guard text.length > 0, text.length == rendering.utf16Length else { return }
         // A code block's first and last drawn lines depend on its fences, so a change in one line restyles the
-        // whole block. A table restyles only the changed rows, and lines up the others again when its columns move.
+        // whole block. A table drawn as a grid is laid out from all of its rows, so a change in one restyles all of
+        // them; a table shown as its rows restyles only the changed ones.
         var covered = ranges
         for run in rendering.plan.runs {
             guard case .codeBlock = run.role, ranges.contains(where: { $0.intersects(run.range) }) else { continue }
             covered.append(run.range)
         }
+        for table in rendering.plan.tables where !revealed.intersects(Self.owner(of: table)) {
+            if ranges.contains(where: { $0.intersects(table.range) }) { covered.append(table.range) }
+        }
         let paragraphs = ParagraphRanges.covering(covered, in: text)
         guard !paragraphs.isEmpty else { return }
-        isApplying = true
-        passVisibleRange = nil
         storage.beginEditing()
         for paragraph in paragraphs {
             style(paragraph, rendering: rendering, revealed: revealed, text: text, storage: storage)
         }
         storage.endEditing()
-        isApplying = false
-        passVisibleRange = nil
-        if !tablesAreLinedUp { onStaleTables?() }
+    }
+
+    /// The range whose lines reveal a table when the selection touches them: the table without its last line break.
+    static func owner(of table: PlannedTable) -> UTF16Range {
+        UTF16Range(location: table.range.location, length: table.rows.last.map { $0.end - table.range.location }
+                   ?? table.range.length)
     }
 
     /// The first marker that `location` ends or falls inside, past its first character.
@@ -106,7 +85,8 @@ final class StyleApplier {
     }
 
     /// The ranges of `rendering`'s markers whose look differs between two sets of revealed lines, and of the images
-    /// that may be drawn whose lines were revealed or hidden: an image shows as text while its line is revealed.
+    /// that may be drawn and the tables whose lines were revealed or hidden: an image shows as text while its line
+    /// is revealed, a table as its rows while the selection touches any of them.
     static func revealChanges(
         in rendering: EditorRendering, from old: RevealedLines, to new: RevealedLines
     ) -> [UTF16Range] {
@@ -119,7 +99,16 @@ final class StyleApplier {
         where image.isAlone && position < rendering.imagePaths.count && rendering.imagePaths[position] != nil {
             if old.intersects(image.range) != new.intersects(image.range) { ranges.append(image.range) }
         }
+        for table in rendering.plan.tables {
+            let owner = owner(of: table)
+            if old.intersects(owner) != new.intersects(owner) { ranges.append(table.range) }
+        }
         return ranges
+    }
+
+    /// The ranges of the tables of `rendering`, which are laid out for the column's width.
+    static func tableRanges(in rendering: EditorRendering) -> [UTF16Range] {
+        rendering.plan.tables.map(\.range)
     }
 
     /// The ranges of the images of `rendering` that may be drawn and whose path passes `filter`.
@@ -157,7 +146,6 @@ final class StyleApplier {
         }
         attributes[.anclaLink] = nil
         attributes[.anclaTaskBox] = nil
-        attributes[.kern] = nil
         return attributes
     }
 
@@ -168,9 +156,22 @@ final class StyleApplier {
     ) {
         storage.setAttributes(theme.base, range: range)
         let plan = rendering.plan
+        // Tables in this range shown as their rows (`source`) or drawn as a grid.
+        var sourceTables: [UTF16Range] = []
+        var gridTables: [Int] = []
+        for (index, table) in plan.tables.enumerated() where Self.clip(table.range, to: range) != nil {
+            if revealed.intersects(Self.owner(of: table)) {
+                sourceTables.append(table.range)
+                // Every line of the table in the code font, the delimiter row's included.
+                if let part = Self.clip(Self.lines(of: table.range, in: text), to: range) {
+                    storage.addAttribute(.font, value: theme.codeFont, range: part)
+                }
+            } else {
+                gridTables.append(index)
+            }
+        }
         var listItems: [(prefix: UTF16Range, part: NSRange)] = []
         var codeBlocks: [(run: UTF16Range, language: String?)] = []
-        var tables: Set<Int> = []
         var taskBoxes: [Int: Bool] = [:]
         var images: [Int] = []
         for run in plan.runs {
@@ -180,9 +181,6 @@ final class StyleApplier {
                 listItems.append((prefix, part))
             case .codeBlock(let language):
                 codeBlocks.append((run.range, language))
-                styleRun(run, part: part, rendering: rendering, storage: storage)
-            case .tableRow(let table, _):
-                tables.insert(table)
                 styleRun(run, part: part, rendering: rendering, storage: storage)
             case .taskBox(let done):
                 taskBoxes[run.range.location] = done
@@ -196,7 +194,9 @@ final class StyleApplier {
         var replaced: [(marker: Marker, part: NSRange)] = []
         for marker in plan.markers {
             guard let part = Self.clip(marker.range, to: range) else { continue }
-            switch MarkerVisibility.visibility(of: marker, revealed: revealed) {
+            // A table shown as its rows shows all of its markup.
+            let inSource = sourceTables.contains { $0.location <= marker.range.location && marker.range.end <= $0.end }
+            switch inSource ? .dimmed : MarkerVisibility.visibility(of: marker, revealed: revealed) {
             case .dimmed:
                 storage.addAttribute(.foregroundColor, value: theme.muted, range: part)
             case .hidden:
@@ -237,13 +237,8 @@ final class StyleApplier {
             decorateCodeBlock(block.run, language: block.language, rendering: rendering, revealed: revealed,
                               within: range, text: text, storage: storage)
         }
-        // The delimiter row has no run of its own: a range holding only it still lines its table up.
-        for (index, table) in plan.tables.enumerated() where Self.clip(table.range, to: range) != nil {
-            tables.insert(index)
-        }
-        for table in tables.sorted() where table < plan.tables.count {
-            layOutTable(plan.tables[table], index: table, plan: plan, within: range, revealed: revealed, text: text,
-                        storage: storage)
+        for index in gridTables {
+            drawTable(plan.tables[index], rendering: rendering, text: text, storage: storage)
         }
         for (marker, part) in replaced {
             switch marker.kind {
@@ -348,427 +343,69 @@ final class StyleApplier {
 
     static let codeBlockPadding: CGFloat = 12
 
-    /// What a table's widths depend on. While a change leaves it as it was, only the restyled rows are kerned;
-    /// otherwise every row is.
-    private struct TableLayoutState: Equatable {
-        let header: String
-        let rows: Int
-        let alignments: [ColumnAlignment]
-        let columns: [Double]
-        let tableWidth: CGFloat
+    // MARK: Tables
+
+    /// Laid-out tables by their cells and the room they had: equal tables share one, and a table laid out again
+    /// for the same room costs a lookup.
+    private struct TableKey: Hashable {
+        let content: TableContent.LayoutKey
+        let available: CGFloat
     }
 
-    /// One row of a laid-out table: its line, from the table's start, the kerning it takes, from the line's start,
-    /// and its decoration (none for the delimiter row).
-    private struct RowLines {
-        let offset: Int
-        let length: Int
-        let kerning: [(location: Int, kern: Double)]
-        let decoration: TableRowDecoration?
+    private var renderedTables: [TableKey: RenderedTable] = [:]
+    private static let renderedTableLimit = 64
+
+    /// The whole lines `range` touches, line breaks included.
+    private static func lines(of range: UTF16Range, in text: NSString) -> UTF16Range {
+        let start = min(range.location, text.length)
+        return UTF16Range(text.paragraphRange(for: NSRange(location: start, length: min(range.end, text.length) - start)))
     }
 
-    /// How a table is lined up, and which of its rows still carry an earlier layout.
-    private final class TableLines {
-        /// Where the table starts in the applied rendering.
-        var start: Int
-        let state: TableLayoutState
-        let rows: [RowLines]
-        var stale: IndexSet
-
-        init(start: Int, state: TableLayoutState, rows: [RowLines], stale: IndexSet) {
-            self.start = start
-            self.state = state
-            self.rows = rows
-            self.stale = stale
+    /// Hides every character of `table` and draws it as a grid: each row's line takes no height of its own and
+    /// leaves room above itself for its row of the grid; the delimiter row's line takes no room.
+    private func drawTable(_ table: PlannedTable, rendering: EditorRendering, text: NSString, storage: NSTextStorage) {
+        guard table.range.end <= text.length, !table.rows.isEmpty else { return }
+        let lines = Self.lines(of: table.range, in: text).nsRange
+        // The grid starts where the header's text started: after a quote's indent or a list item's blanks.
+        let header = text.paragraphRange(for: NSRange(location: table.range.location, length: 0))
+        let style = storage.attribute(.paragraphStyle, at: header.location, effectiveRange: nil) as? NSParagraphStyle
+        let prefix = NSRange(location: header.location, length: table.range.location - header.location)
+        let indent = (style?.firstLineHeadIndent ?? 0)
+            + (prefix.length > 0 ? storage.attributedSubstring(from: prefix).size().width : 0)
+        let available = max(1, columnWidth - indent)
+        let checks = rendering.linkChecks
+        let content = TableContent(table, plan: rendering.plan, text: text) { index in
+            index < checks.count && checks[index]?.problem != nil
         }
-
-        func line(_ row: Int) -> NSRange { NSRange(location: start + rows[row].offset, length: rows[row].length) }
-
-        /// The first row whose line ends after `location`; rows are in text order.
-        func firstRow(endingAfter location: Int) -> Int {
-            var low = 0
-            var high = rows.count
-            while low < high {
-                let middle = (low + high) / 2
-                if NSMaxRange(line(middle)) <= location { low = middle + 1 } else { high = middle }
-            }
-            return low
-        }
-    }
-
-    /// The laid-out tables, by their index in the applied rendering's plan.
-    private var tableLines: [Int: TableLines] = [:]
-    /// Tables of the applied rendering whose rows may carry an earlier layout and that have not been laid out since:
-    /// an edit in more than one place lost track of them.
-    private var unknownTables: Set<Int> = []
-    /// Tables carried over from the previous rendering whose length the edit changed: their rows sit at other
-    /// offsets until the pass lays them out again.
-    private var reshapedTables: Set<Int> = []
-
-    /// Whether every table row is lined up for its table's current layout.
-    var tablesAreLinedUp: Bool { unknownTables.isEmpty && !tableLines.values.contains { !$0.stale.isEmpty } }
-
-    private func forgetTables() {
-        tableLines = [:]
-        unknownTables = []
-        reshapedTables = []
-    }
-
-    /// A reshaped table that the pass did not lay out keeps no layout; with rows left stale it is checked again.
-    private func settleReshapedTables() {
-        for index in reshapedTables {
-            if let lines = tableLines.removeValue(forKey: index), !lines.stale.isEmpty { unknownTables.insert(index) }
-        }
-        reshapedTables = []
-    }
-
-    /// Keeps what is known of the tables that `new` shares with `old`, under their index in `new`.
-    private func carryTables(from old: EditorRendering?, to new: EditorRendering) {
-        guard !tableLines.isEmpty || !unknownTables.isEmpty else { return }
-        guard let old else { return forgetTables() }
-        let newTables = new.plan.tables
-        let matched = TableMatching.previousIndices(
-            old: old.plan.tables.map(\.range), new: newTables.map(\.range),
-            lengthChange: new.utf16Length - old.utf16Length)
-        var carried: [Int: TableLines] = [:]
-        var unknown: Set<Int> = []
-        var kept: Set<Int> = []
-        for (index, previous) in matched.enumerated() {
-            guard let previous else { continue }
-            kept.insert(previous)
-            if unknownTables.contains(previous) { unknown.insert(index) }
-            guard let lines = tableLines[previous] else { continue }
-            lines.start = newTables[index].range.location
-            carried[index] = lines
-            // An edited table keeps its layout so that its widths are compared, and is laid out again by the pass.
-            if newTables[index].range.length != old.plan.tables[previous].range.length { reshapedTables.insert(index) }
-        }
-        let lost = unknownTables.subtracting(kept).count
-            + tableLines.filter { !kept.contains($0.key) && !$0.value.stale.isEmpty }.count
-        if lost > 0 {
-            // A table the edit changed is laid out again by this pass; any other one is checked by the refresh.
-            for (index, previous) in matched.enumerated() where previous == nil { unknown.insert(index) }
-        }
-        tableLines = carried
-        unknownTables = unknown
-    }
-
-    /// Lines up at most `limit` stale rows of one table, in one editing pass. Rows from `pageTop` on go first, then
-    /// the rows above it from the closest up, so the lines laid out again to keep the page in place are few. Says
-    /// whether rows are left, false also when the applied rendering no longer describes the text, and the characters
-    /// of the rows written.
-    func refreshStaleTables(limit: Int, pageTop: Int, in storage: NSTextStorage) -> (more: Bool, written: NSRange?) {
-        guard let rendering, !tablesAreLinedUp else { return (false, nil) }
-        let text = storage.string as NSString
-        guard text.length == rendering.utf16Length else {
-            forgetTables()
-            return (false, nil)
-        }
-        let tables = rendering.plan.tables
-        storage.beginEditing()
-        defer { storage.endEditing() }
-        if let index = unknownTables.min() {
-            unknownTables.remove(index)
-            // Laid out with no row on screen: every row is queued, and lined up batch by batch.
-            if index < tables.count {
-                layOutTable(tables[index], index: index, plan: rendering.plan, within: NSRange(location: 0, length: 0),
-                            revealed: appliedRevealed, text: text, storage: storage, visible: NSRange(location: 0, length: 0))
-            }
-            // Nothing is written yet: an empty range at the end.
-            return (!tablesAreLinedUp, NSRange(location: text.length, length: 0))
-        }
-        let stale = tableLines.filter { !$0.value.stale.isEmpty }.sorted { $0.key < $1.key }.map(\.value)
-        var batch: (lines: TableLines, rows: [Int])?
-        for lines in stale {
-            let first = lines.firstRow(endingAfter: pageTop)
-            let below = lines.stale[lines.stale.indexRange(in: first..<lines.rows.count)].prefix(limit)
-            if !below.isEmpty {
-                batch = (lines, Array(below))
-                break
-            }
-        }
-        if batch == nil, let lines = stale.last {
-            batch = (lines, Array(lines.stale.reversed().prefix(limit)))
-        }
-        guard let (lines, rows) = batch else { return (false, nil) }
-        var written: NSRange?
-        for row in rows where writeRow(row, of: lines, restyled: false, storage: storage) {
-            written = written.map { NSUnionRange($0, lines.line(row)) } ?? lines.line(row)
-        }
-        // Nothing written: an empty range at the end, below any line.
-        return (!tablesAreLinedUp, written ?? NSRange(location: text.length, length: 0))
-    }
-
-    /// Lines up the stale rows that share a character with `range`.
-    func refreshStaleTables(in range: NSRange, storage: NSTextStorage) {
-        guard let rendering, !tableLines.isEmpty, storage.length == rendering.utf16Length else { return }
-        var begun = false
-        for lines in tableLines.values where !lines.stale.isEmpty {
-            // From the first row that ends after the range's start, on while they start before its end.
-            var row = lines.firstRow(endingAfter: range.location)
-            while row < lines.rows.count, lines.line(row).location < NSMaxRange(range) {
-                if lines.stale.contains(row) {
-                    if !begun {
-                        storage.beginEditing()
-                        begun = true
-                    }
-                    writeRow(row, of: lines, restyled: false, storage: storage)
-                }
-                row += 1
-            }
-        }
-        if begun { storage.endEditing() }
-    }
-
-    /// Lines up the columns of `table` with kerning, measured in the styled text, and marks its rows. Rows inside
-    /// `range` were just restyled; the others keep their attributes. When the columns or the table's width change,
-    /// the rows in `visible` are kerned again at once and the others are left stale, for `refreshStaleTables`.
-    private func layOutTable(
-        _ table: PlannedTable, index: Int, plan: StylePlan, within range: NSRange, revealed: RevealedLines,
-        text: NSString, storage: NSTextStorage, visible: NSRange? = nil
-    ) {
-        let visible = visible ?? visibleRange
-        guard table.cells.count == table.pipes.count, table.range.end <= text.length else { return }
-        // Each cell's segment runs from the pipe before it to the pipe after it, blanks included.
-        var rows: [(line: NSRange, segments: [(range: NSRange, pipeBefore: Int?)], isDelimiter: Bool)] = []
-        for (cells, pipes) in zip(table.cells, table.pipes) {
-            guard let firstCell = cells.first else { continue }
-            let line = text.paragraphRange(for: NSRange(location: firstCell.location, length: 0))
-            rows.append((line, cells.map { cell in
-                let before = pipes.last { $0.end <= cell.location }
-                let after = pipes.first { $0.location >= cell.end }
-                let start = before?.end ?? cell.location
-                let end = after?.location ?? cell.end
-                return (NSRange(location: start, length: max(end - start, 0)), before?.location)
-            }, false))
-        }
-        guard rows.count == table.cells.count else { return }
-        // The delimiter row is lined up with the others, so it matches them while the caret reveals it. Hidden, its
-        // characters are next to nothing wide and do not widen a column.
-        if let header = table.cells.first?.first,
-           let delimiter = Self.delimiterSegments(after: header.location, columns: table.cells[0].count, in: table,
-                                                  text: text),
-           let first = delimiter.first {
-            let line = text.paragraphRange(for: NSRange(location: first.range.location, length: 0))
-            rows.insert((line, delimiter, true), at: 1)
-            if Self.contains(range, line) {
-                // Revealed, it is set in the table's font; hidden characters keep the hidden font.
-                storage.enumerateAttribute(.font, in: line) { value, part, _ in
-                    guard (value as? NSFont)?.pointSize ?? 0 >= 1 else { return }
-                    storage.addAttribute(.font, value: theme.codeFont, range: part)
-                }
-            }
-        }
-        let measures = rows.map { row in
-            measure(row.line, segments: row.segments.map(\.range), markers: Self.markers(in: row.line, of: plan),
-                    revealed: revealed, text: text, storage: storage)
-        }
-        let widths = measures.map { $0.segments.map(Double.init) }
-        let padding = TableLayout.padding(widths: widths, alignments: table.alignments)
-        var kerning: [[(location: Int, kern: Double)]] = []
-        var tableWidth: CGFloat = 0
-        for (rowIndex, row) in rows.enumerated() {
-            var kerns: [Int: Double] = [:]
-            for (column, segment) in row.segments.enumerated() {
-                var pad = padding[rowIndex][column]
-                // Dashes fill their cell from the left, whatever the column's alignment.
-                if row.isDelimiter { pad = CellPadding(before: 0, after: pad.before + pad.after) }
-                var after = pad.after
-                if let pipe = segment.pipeBefore {
-                    kerns[pipe, default: 0] += pad.before
-                } else {
-                    after += pad.before
-                }
-                let last = segment.range.length > 0 ? NSMaxRange(segment.range) - 1 : segment.pipeBefore
-                if let last { kerns[last, default: 0] += after }
-            }
-            let positive = kerns.filter { $0.value > 0 && $0.key < text.length }
-            kerning.append(positive.map { ($0.key, $0.value) })
-            if !row.isDelimiter {
-                tableWidth = max(tableWidth, measures[rowIndex].natural + CGFloat(positive.values.reduce(0, +)))
-            }
-        }
-        var columns: [Double] = []
-        for row in widths {
-            for (column, width) in row.enumerated() {
-                if column < columns.count { columns[column] = max(columns[column], width) } else { columns.append(width) }
-            }
-        }
-        let state = TableLayoutState(
-            header: text.substring(with: rows[0].line), rows: rows.count, alignments: table.alignments,
-            columns: columns,
-            tableWidth: tableWidth.rounded(.up))
-        let previous = tableLines[index]
-        let everyRow = previous?.state != state
-        let tableStart = table.range.location
-        var lined: [RowLines] = []
-        var bodyRow = 0
-        for (rowIndex, row) in rows.enumerated() {
-            let decoration = row.isDelimiter ? nil : TableRowDecoration(
-                isHeader: bodyRow == 0, tableWidth: state.tableWidth, fill: theme.code, rule: theme.rule)
-            if !row.isDelimiter { bodyRow += 1 }
-            lined.append(RowLines(
-                offset: row.line.location - tableStart, length: row.line.length,
-                kerning: kerning[rowIndex].map { ($0.location - row.line.location, $0.kern) }, decoration: decoration))
-        }
-        let lines = TableLines(start: tableStart, state: state, rows: lined,
-                               stale: everyRow ? IndexSet() : previous?.stale ?? IndexSet())
-        tableLines[index] = lines
-        unknownTables.remove(index)
-        reshapedTables.remove(index)
-        for (rowIndex, row) in rows.enumerated() {
-            let restyled = Self.contains(range, row.line)
-            if restyled {
-                // A collapsed (hidden) delimiter row keeps its style.
-                let style = storage.attribute(.paragraphStyle, at: row.line.location, effectiveRange: nil)
-                if ((style as? NSParagraphStyle)?.maximumLineHeight ?? 0) != theme.collapsedParagraph.maximumLineHeight {
-                    storage.addAttribute(.paragraphStyle, value: theme.tableParagraph, range: row.line)
-                }
-                writeRow(rowIndex, of: lines, restyled: true, storage: storage)
-            } else if everyRow {
-                if let visible, NSIntersectionRange(visible, row.line).length == 0 {
-                    lines.stale.insert(rowIndex)
-                } else {
-                    writeRow(rowIndex, of: lines, restyled: false, storage: storage)
-                }
-            }
-        }
-    }
-
-    /// Gives row `index` of `lines` its kerning and decoration. A restyled row has neither yet; on any other row only
-    /// what differs is written, since any write lays the row out again.
-    /// Says whether it wrote anything.
-    @discardableResult
-    private func writeRow(_ index: Int, of lines: TableLines, restyled: Bool, storage: NSTextStorage) -> Bool {
-        lines.stale.remove(index)
-        let row = lines.rows[index]
-        let line = lines.line(index)
-        guard NSMaxRange(line) <= storage.length else { return false }
-        var wrote = restyled
-        if restyled {
-            for (offset, kern) in row.kerning {
-                storage.addAttribute(.kern, value: kern, range: NSRange(location: line.location + offset, length: 1))
-            }
+        let key = TableKey(content: content.layoutKey, available: available)
+        let grid: RenderedTable
+        if let known = renderedTables[key] {
+            grid = known
         } else {
-            // A wider column changes one value per row.
-            var wanted = Dictionary(uniqueKeysWithValues: row.kerning.map { (line.location + $0.location, $0.kern) })
-            storage.enumerateAttribute(.kern, in: line) { value, part, _ in
-                for location in part.location..<NSMaxRange(part) {
-                    let current = (value as? NSNumber)?.doubleValue
-                    if let kern = wanted.removeValue(forKey: location) {
-                        if current != kern {
-                            storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
-                            wrote = true
-                        }
-                    } else if current != nil {
-                        storage.removeAttribute(.kern, range: NSRange(location: location, length: 1))
-                        wrote = true
-                    }
-                }
-            }
-            for (location, kern) in wanted {
-                storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
-                wrote = true
-            }
+            if renderedTables.count >= Self.renderedTableLimit { renderedTables.removeAll() }
+            grid = RenderedTable(content.layoutKey, available: available, theme: theme)
+            renderedTables[key] = grid
         }
-        guard let decoration = row.decoration else { return wrote }
-        if restyled || !decoration.isEqual(storage.attribute(.anclaBlock, at: line.location, effectiveRange: nil)) {
-            storage.addAttribute(.anclaBlock, value: decoration, range: line)
-            wrote = true
+        storage.addAttributes(
+            [.font: theme.hiddenFont, .foregroundColor: NSColor.clear, .paragraphStyle: theme.collapsedParagraph],
+            range: lines)
+        // Lines and backgrounds would still be drawn under the hidden characters; links stay for clicks in cells.
+        for key in [NSAttributedString.Key.underlineStyle, .strikethroughStyle, .anclaCodeSpan] {
+            storage.removeAttribute(key, range: lines)
         }
-        return wrote
-    }
-
-    private static func contains(_ range: NSRange, _ line: NSRange) -> Bool {
-        line.location >= range.location && NSMaxRange(line) <= NSMaxRange(range)
-    }
-
-    /// Widths of a table row's segments and of the whole row, before kerning.
-    private struct RowMeasure {
-        let segments: [CGFloat]
-        let natural: CGFloat
-    }
-
-    /// Rows measured in their styled text, by their characters and the place and visibility of their markers: what
-    /// their width depends on. The table's own markup is part of it: every pipe and the delimiter row are markers of
-    /// their row's line, so revealing the table changes the key. A reference link whose definition appears or goes
-    /// changes its markers, so its row is measured again. Typing in one cell measures that row only.
-    private var rowMeasures: [String: RowMeasure] = [:]
-    private static let rowMeasureLimit = 20_000
-
-    private func measure(
-        _ line: NSRange, segments: [NSRange], markers: ArraySlice<Marker>, revealed: RevealedLines, text: NSString,
-        storage: NSTextStorage
-    ) -> RowMeasure {
-        var content = line
-        while content.length > 0, [10, 13].contains(text.character(at: NSMaxRange(content) - 1)) {
-            content.length -= 1
+        for (row, start) in content.rowLines.enumerated() where start < text.length {
+            let line = text.paragraphRange(for: NSRange(location: start, length: 0))
+            let isFirst = row == 0
+            let isLast = row == content.rowLines.count - 1
+            let top = isFirst ? RenderedTable.margin : 0
+            let paragraph = theme.collapsedParagraph.mutableCopy() as! NSMutableParagraphStyle
+            paragraph.paragraphSpacingBefore = top + grid.blockHeight(row)
+            if isLast { paragraph.paragraphSpacing = RenderedTable.margin }
+            storage.addAttributes([
+                .paragraphStyle: paragraph,
+                .anclaBlock: TableRowDecoration(table: grid, row: row, top: top, indent: indent),
+            ], range: line)
         }
-        var key = text.substring(with: content)
-        for marker in markers {
-            let look: String
-            switch MarkerVisibility.visibility(of: marker, revealed: revealed) {
-            case .dimmed: look = "d"
-            case .hidden: look = "h"
-            case .replaced: look = "r"
-            }
-            key += "\u{0}\(marker.range.location - line.location),\(marker.range.length)\(look)"
-        }
-        if let known = rowMeasures[key] { return known }
-        if rowMeasures.count >= Self.rowMeasureLimit { rowMeasures.removeAll(keepingCapacity: true) }
-        func width(_ range: NSRange) -> CGFloat {
-            guard range.length > 0 else { return 0 }
-            // Kerning from an earlier layout is not part of the row's own width.
-            let part = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range))
-            part.removeAttribute(.kern, range: NSRange(location: 0, length: part.length))
-            return part.size().width
-        }
-        let measured = RowMeasure(segments: segments.map(width), natural: width(content))
-        rowMeasures[key] = measured
-        return measured
-    }
-
-    /// The cells of a table's delimiter row, the line after the header line, as segments between its pipes with the
-    /// pipe before each. Nil when that line is not a delimiter row.
-    private static func delimiterSegments(
-        after headerLocation: Int, columns: Int, in table: PlannedTable, text: NSString
-    ) -> [(range: NSRange, pipeBefore: Int?)]? {
-        let header = text.paragraphRange(for: NSRange(location: headerLocation, length: 0))
-        let line = text.paragraphRange(for: NSRange(location: NSMaxRange(header), length: 0))
-        guard line.location == NSMaxRange(header), line.length > 0, NSMaxRange(line) <= table.range.end else {
-            return nil
-        }
-        var end = NSMaxRange(line)
-        while end > line.location, [10, 13].contains(text.character(at: end - 1)) { end -= 1 }
-        let pipe = unichar(UInt8(ascii: "|"))
-        let allowed: Set<unichar> = [pipe, unichar(UInt8(ascii: "-")), unichar(UInt8(ascii: ":")),
-                                     unichar(UInt8(ascii: " ")), unichar(UInt8(ascii: "\t"))]
-        var pipes: [Int] = []
-        for location in line.location..<end {
-            let character = text.character(at: location)
-            guard allowed.contains(character) else { return nil }
-            if character == pipe { pipes.append(location) }
-        }
-        var start = line.location
-        while start < end, [32, 9].contains(text.character(at: start)) { start += 1 }
-        var segments: [(range: NSRange, pipeBefore: Int?)] = []
-        var segmentStart = start
-        var pipeBefore: Int?
-        for location in pipes {
-            if location == start {
-                segmentStart = location + 1
-                pipeBefore = location
-                continue
-            }
-            segments.append((NSRange(location: segmentStart, length: location - segmentStart), pipeBefore))
-            segmentStart = location + 1
-            pipeBefore = location
-        }
-        if segmentStart < end {
-            segments.append((NSRange(location: segmentStart, length: end - segmentStart), pipeBefore))
-        }
-        guard !segments.isEmpty else { return nil }
-        return Array(segments.prefix(columns))
     }
 
     private func styleRun(_ run: StyleRun, part: NSRange, rendering: EditorRendering, storage: NSTextStorage) {

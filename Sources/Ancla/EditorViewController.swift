@@ -84,8 +84,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.textStorage?.delegate = self
         textView.taskBoxAt = { [weak self] index in self?.taskBox(at: index) }
         textView.onMarkedTextEnded = { [weak self] in self?.markedTextEnded() }
-        applier.visibleCharacters = { [weak self] in self?.laidOutViewport() }
-        applier.onStaleTables = { [weak self] in self?.scheduleTableRefresh() }
+        textView.tableCaretAt = { [weak self] point in self?.tableSource(at: point)?.caret }
         session.onNoticeBarChange = { [weak self] in self?.showNoticeBar() }
         textView.linkAt = { [weak self] point in self?.link(at: point) }
         textView.followLink = { [weak self] hit, command in self?.follow(hit, newWindow: command) }
@@ -183,12 +182,13 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.needsLayout = true
     }
 
-    /// Styles every image line again, after the column width or the screen's resolution changed.
-    private func restyleImages() {
+    /// Styles every image line again, after the column width or the screen's resolution changed, and every table
+    /// with the column width.
+    private func restyleImages(tables: Bool = false) {
         guard mode == .styled, let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
               rendering.utf16Length == storage.length, !textView.hasMarkedText()
         else { return }
-        let ranges = StyleApplier.imageRanges(in: rendering)
+        let ranges = StyleApplier.imageRanges(in: rendering) + (tables ? StyleApplier.tableRanges(in: rendering) : [])
         guard !ranges.isEmpty else { return }
         restyleKeepingFirstVisibleLine(rendering, ranges: ranges, storage: storage)
     }
@@ -515,14 +515,14 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     /// The first character visible under the title bar before the column started changing; nil at the top.
     private var columnAnchor: Int?
-    /// The column width changed since images were last styled for it.
+    /// The column width changed since images and tables were last styled for it.
     private var imagesNeedRestyle = false
 
-    /// Restyles images for the new column and scrolls the line that was at the top back there.
+    /// Restyles images and tables for the new column and scrolls the line that was at the top back there.
     private func finishColumnChange() {
         if imagesNeedRestyle {
             imagesNeedRestyle = false
-            restyleImages()
+            restyleImages(tables: true)
         }
         if let anchor = columnAnchor {
             columnAnchor = nil
@@ -825,6 +825,14 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         guard mode == .styled, let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
               rendering.utf16Length == storage.length, storage.length > 0
         else { return nil }
+        // In a table drawn as a grid, the link is found by the character under the point in its cell.
+        if let found = tableSource(at: point) {
+            guard let character = found.character, character < storage.length,
+                  let index = storage.attribute(.anclaLink, at: character, effectiveRange: nil) as? Int,
+                  index < rendering.plan.links.count
+            else { return nil }
+            return hit(index, in: rendering)
+        }
         let insertion = textView.characterIndexForInsertion(at: point)
         for candidate in [insertion, insertion - 1] where candidate >= 0 && candidate < storage.length {
             guard let index = storage.attribute(.anclaLink, at: candidate, effectiveRange: nil) as? Int,
@@ -965,91 +973,27 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     @objc private func clipViewDidScroll(_ notification: Notification) {
         if !hoverLabel.isHidden || hoverTask != nil { hideHoverLabel() }
-        guard !applier.tablesAreLinedUp else { return }
-        #if ANCLA_DEVELOPMENT
-        let clock = ContinuousClock()
-        let start = clock.now
-        refreshVisibleTableRows()
-        PerfProbe.shared?.record("table rows lined up on scroll", clock.now - start)
-        #else
-        refreshVisibleTableRows()
-        #endif
     }
 
     // MARK: - Tables
 
-    private var tableRefresh: Task<Void, Never>?
-
-    /// Table rows lined up in one pass of the quiet-time refresh.
-    private static let tableRowsPerPass = 60
-
-    /// Lines up the rows of tables left for later once the page is quiet, a few rows per pass.
-    private func scheduleTableRefresh() {
-        tableRefresh?.cancel()
-        tableRefresh = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(400))
-            while !Task.isCancelled {
-                guard let self, self.canRefreshTables, let storage = self.textView.textStorage else { return }
-                var more = false
-                #if ANCLA_DEVELOPMENT
-                let clock = ContinuousClock()
-                let start = clock.now
-                #endif
-                self.keepingFirstVisibleLine { pageTop in
-                    let pass = self.applier.refreshStaleTables(limit: Self.tableRowsPerPass, pageTop: pageTop, in: storage)
-                    more = pass.more
-                    return pass.written
-                }
-                #if ANCLA_DEVELOPMENT
-                PerfProbe.shared?.record("table catch-up pass", clock.now - start)
-                #endif
-                guard more else { return }
-                try? await Task.sleep(for: .milliseconds(16))
-            }
-        }
-    }
-
-    /// Whether the applied rendering describes the styled text on the page.
-    private var canRefreshTables: Bool {
-        guard mode == .styled, !showsSource, !textView.hasMarkedText(), let storage = textView.textStorage,
-              let rendering = applier.rendering
-        else { return false }
-        return rendering.version == version && rendering.utf16Length == storage.length
-    }
-
-    /// Lines up the table rows that scrolled into view.
-    private func refreshVisibleTableRows() {
-        guard canRefreshTables, let storage = textView.textStorage, let visible = visibleCharacters() else { return }
-        applier.refreshStaleTables(in: visible, storage: storage)
-    }
-
-    /// The characters of the viewport as last laid out. Asks for no layout, so it is safe while the text storage
-    /// is being edited.
-    private func laidOutViewport() -> NSRange? {
-        guard let layout = textView.textLayoutManager, let content = layout.textContentManager,
-              let viewport = layout.textViewportLayoutController.viewportRange
+    /// Where a point of the text view falls in the source of a table drawn as a grid: the caret's place and the
+    /// character under the point, as offsets in the text. Nil when no table row is drawn there.
+    func tableSource(at point: NSPoint) -> (caret: Int, character: Int?)? {
+        guard mode == .styled, !showsSource, let layout = textView.textLayoutManager,
+              let content = layout.textContentManager
         else { return nil }
-        let start = content.documentRange.location
-        let first = content.offset(from: start, to: viewport.location)
-        let last = content.offset(from: start, to: viewport.endLocation)
-        guard last > first else { return nil }
-        return NSRange(location: first, length: last - first)
-    }
-
-    /// The characters of the lines between the top and the bottom of the page.
-    func visibleCharacters() -> NSRange? {
-        guard let layout = textView.textLayoutManager, let content = layout.textContentManager,
-              let length = textView.textStorage?.length
-        else { return nil }
-        let clip = scrollView.contentView.bounds
         let origin = textView.textContainerOrigin
-        let start = content.documentRange.location
-        let top = layout.textLayoutFragment(for: CGPoint(x: 0, y: max(0, clip.minY - origin.y)))
-        let bottom = layout.textLayoutFragment(for: CGPoint(x: 0, y: max(0, clip.maxY - origin.y)))
-        let first = top.map { content.offset(from: start, to: $0.rangeInElement.location) } ?? 0
-        let last = bottom.map { content.offset(from: start, to: $0.rangeInElement.endLocation) } ?? length
-        guard last > first else { return nil }
-        return NSRange(location: first, length: last - first)
+        let inContainer = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+        guard let fragment = layout.textLayoutFragment(for: inContainer) as? BlockLayoutFragment,
+              let start = fragment.textElement?.elementRange?.location
+        else { return nil }
+        let frame = fragment.layoutFragmentFrame
+        guard let found = fragment.tableSource(at: CGPoint(x: inContainer.x - frame.minX, y: inContainer.y - frame.minY))
+        else { return nil }
+        let paragraph = content.offset(from: content.documentRange.location, to: start)
+        let length = (textView.string as NSString).length
+        return (min(paragraph + found.caret, length), found.character.map { min(paragraph + $0, length) })
     }
 
     // MARK: - Places

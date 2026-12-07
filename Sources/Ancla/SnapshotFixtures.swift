@@ -134,6 +134,38 @@ enum SnapshotFixtures {
                 The end.
 
                 """,
+            "tables.md": """
+                # Tables
+
+                The beds and what grows in them.
+
+                | Bed | Plants | Litres | Notes |
+                |:----|:------:|-------:|-------|
+                | North | Roses and a long row of lavender by the wall, with *thyme* between them | 4 | Water **early**, see [the setup guide](guides/setup.md) |
+                | South | Tulips | 12 | `ph 6.5` and ~~sand~~ grit |
+                | East | Beans \\| peas | 7 |
+                | West | Herbs | 2 | Mint | dropped |
+                | Pergola | Averyveryverylongwordthatnolinecanholdinthiscolumnatanysize | 30 | Shade |
+
+                After the table.
+
+                - Tools for the beds:
+
+                  | Tool | Use |
+                  |------|-----|
+                  | Spade | Digging the beds |
+                  | Rake | Levelling the soil |
+
+                > A quoted table:
+                >
+                > | Month | Task |
+                > |:-----:|------|
+                > | March | Sow the *peas* |
+                > | May | Plant out |
+
+                The end.
+
+                """,
             "long.md": longNote(kilobytes: 50),
             "table.md": longTable(rows: 300),
             "wide-table.md": wideTable(rows: 300),

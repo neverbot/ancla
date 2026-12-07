@@ -65,6 +65,9 @@ final class EditorTextView: NSTextView {
 
     /// The link whose visible text lies under a point of this view; nil when there is none.
     var linkAt: ((NSPoint) -> LinkHit?)?
+    /// The caret's place in the source of a table cell drawn under a point of this view; nil when no table is drawn
+    /// there.
+    var tableCaretAt: ((NSPoint) -> Int?)?
     /// Follows a link: the hit, and whether ⌘ was held.
     var followLink: ((LinkHit, Bool) -> Void)?
     /// The pointer moved over the text (nil when it left), with the modifier keys held.
@@ -79,7 +82,8 @@ final class EditorTextView: NSTextView {
     var onEscape: (() -> Bool)?
 
     /// A click on a drawn task box flips it, as one undoable edit of its middle character, and leaves the selection
-    /// where it was. A click on link text follows the link when its markup is hidden, and a ⌘-click always does;
+    /// where it was. A click on link text follows the link when its markup is hidden, and a ⌘-click always does.
+    /// A click in a table drawn as a grid puts the caret in the cell's source, which shows the table as its rows;
     /// any other click goes to the text view.
     override func mouseDown(with event: NSEvent) {
         onMouseDown?()
@@ -97,6 +101,14 @@ final class EditorTextView: NSTextView {
             let command = modifiers == [.command]
             if modifiers.isEmpty || command, let hit = linkAt?(point), hit.follows(command: command) {
                 followLink?(hit, command)
+                return
+            }
+            // A click in a table drawn as a grid puts the caret in the source of the cell under it.
+            if modifiers.isEmpty, let caret = tableCaretAt?(point) {
+                window?.makeFirstResponder(self)
+                setSelectedRange(NSRange(location: caret, length: 0))
+                // The rows shown in place of the grid may move the cell's text.
+                scrollRangeToVisible(selectedRange())
                 return
             }
         }

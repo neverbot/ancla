@@ -39,28 +39,29 @@ final class CodeBlockDecoration: NSObject {
     override var hash: Int { language.hashValue ^ (isFirst ? 1 : 0) ^ (isLast ? 2 : 0) }
 }
 
-/// One row of a table.
+/// One row of a table drawn as a grid, in the room its line leaves above itself (the line's spacing before). The
+/// row's characters are hidden; the grid shows the cells' text.
 final class TableRowDecoration: NSObject {
-    let isHeader: Bool
-    /// The laid-out width of the table's widest row.
-    let tableWidth: CGFloat
-    let fill: NSColor
-    let rule: NSColor
+    let table: RenderedTable
+    let row: Int
+    /// Space above the row inside that room: the margin above the table, on its first row.
+    let top: CGFloat
+    /// Distance from the text's left edge to the grid.
+    let indent: CGFloat
 
-    init(isHeader: Bool, tableWidth: CGFloat, fill: NSColor, rule: NSColor) {
-        self.isHeader = isHeader
-        self.tableWidth = tableWidth
-        self.fill = fill
-        self.rule = rule
+    init(table: RenderedTable, row: Int, top: CGFloat, indent: CGFloat) {
+        self.table = table
+        self.row = row
+        self.top = top
+        self.indent = indent
     }
 
     override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? TableRowDecoration else { return false }
-        return isHeader == other.isHeader && tableWidth == other.tableWidth && fill == other.fill
-            && rule == other.rule
+        return table === other.table && row == other.row && top == other.top && indent == other.indent
     }
 
-    override var hash: Int { tableWidth.hashValue ^ (isHeader ? 1 : 0) }
+    override var hash: Int { ObjectIdentifier(table).hashValue ^ row }
 }
 
 /// A thematic break drawn as a line.
@@ -142,7 +143,7 @@ final class BlockLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
     }
 }
 
-/// Draws a paragraph's decorations behind (code, table header, code spans) or over (rules, task boxes) its text.
+/// Draws a paragraph's decorations behind (code, table rows, code spans) or over (rules, task boxes) its text.
 final class BlockLayoutFragment: NSTextLayoutFragment {
     static let codeCornerRadius: CGFloat = 3
     static let codeSpanPadding: CGFloat = 4
@@ -194,14 +195,6 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
     }
 
     override func draw(at point: CGPoint, in context: CGContext) {
-        // A table row never wraps: its text, shading and hairline stop at the column's edge.
-        let clipsToColumn = block is TableRowDecoration
-        if clipsToColumn {
-            context.saveGState()
-            let height = layoutFragmentFrame.height
-            context.clip(to: CGRect(x: point.x + columnRect.minX, y: point.y - height, width: containerWidth,
-                                    height: 3 * height))
-        }
         context.saveGState()
         context.translateBy(x: point.x, y: point.y)
         drawBackground(in: context)
@@ -211,7 +204,6 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         context.translateBy(x: point.x, y: point.y)
         drawForeground(in: context)
         context.restoreGState()
-        if clipsToColumn { context.restoreGState() }
     }
 
     // MARK: Behind the text
@@ -221,7 +213,8 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         case let code as CodeBlockDecoration:
             drawCodeBlock(code, in: context)
         case let row as TableRowDecoration:
-            drawTableRow(row, in: context)
+            let origin = tableRowOrigin(row)
+            row.table.drawRow(row.row, at: origin, limit: textColumnRect.maxX, in: context)
         case let image as ImageDecoration:
             drawImage(image, in: context)
         default:
@@ -271,16 +264,17 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         drawText(label, at: CGPoint(x: rect.maxX - 10 - size.width, y: rect.minY + Self.languageLabelTop), in: context)
     }
 
-    private func drawTableRow(_ row: TableRowDecoration, in context: CGContext) {
-        guard let line = textLineFragments.first else { return }
-        let x = line.typographicBounds.minX + line.locationForCharacter(at: line.characterRange.location).x
-        let rect = CGRect(x: x, y: 0, width: row.tableWidth, height: layoutFragmentFrame.height)
-        if row.isHeader {
-            context.setFillColor(row.fill.cgColor)
-            context.fill(rect)
-        }
-        context.setFillColor(row.rule.cgColor)
-        context.fill(CGRect(x: rect.minX, y: rect.maxY - 1, width: rect.width, height: 1))
+    /// The top-left corner of a table row's grid, in this fragment's coordinates.
+    private func tableRowOrigin(_ row: TableRowDecoration) -> CGPoint {
+        CGPoint(x: textColumnRect.minX + row.indent, y: row.top)
+    }
+
+    /// Where `point`, in this fragment's coordinates, falls in the source of the table row drawn here: offsets from
+    /// the start of the paragraph. Nil when no table row is drawn here.
+    func tableSource(at point: CGPoint) -> (caret: Int, character: Int?)? {
+        guard let row = block as? TableRowDecoration else { return nil }
+        let origin = tableRowOrigin(row)
+        return row.table.source(row: row.row, at: CGPoint(x: point.x - origin.x, y: point.y - origin.y))
     }
 
     private func drawImage(_ decoration: ImageDecoration, in context: CGContext) {

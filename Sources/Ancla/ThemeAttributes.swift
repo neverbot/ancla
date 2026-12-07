@@ -22,7 +22,7 @@ struct ThemeAttributes {
     let codeLabel: NSColor
 
     let bodyFont: NSFont
-    /// Code spans, code blocks, front matter and tables.
+    /// Code spans, code blocks, front matter and tables shown as their rows.
     let codeFont: NSFont
     /// Hidden markers: next to nothing wide or tall.
     let hiddenFont: NSFont
@@ -30,9 +30,7 @@ struct ThemeAttributes {
     /// the same width and their items line up.
     let taskBoxFont: NSFont
     let bodyParagraph: NSParagraphStyle
-    /// A table row: body lines that never wrap; what does not fit the column is cut off at its edge.
-    let tableParagraph: NSParagraphStyle
-    /// A line made only of hidden characters (a fence line, a table's delimiter row): it takes no height.
+    /// A line made only of hidden characters (a fence line, a table row drawn as a grid): it takes no height.
     let collapsedParagraph: NSParagraphStyle
     /// Body font, ink and body paragraph style: what every character starts with.
     let base: [NSAttributedString.Key: Any]
@@ -65,8 +63,6 @@ struct ThemeAttributes {
         taskBoxFont = FontRegistry.font(.mono, weight: .regular, italic: false, size: bodySize)
         let body = Self.lineStyle(font: bodyFont, lineHeight: bodySize * CGFloat(type.lineHeight))
         bodyParagraph = body.copy() as! NSParagraphStyle
-        body.lineBreakMode = .byClipping
-        tableParagraph = body
 
         let collapsed = NSMutableParagraphStyle()
         collapsed.minimumLineHeight = 0.01

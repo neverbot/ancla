@@ -61,7 +61,7 @@ enum SnapshotMode {
     }
 
     static var steps: [Step] {
-        start + editing + blocks + source + links + panels + quickOpen + watching + encodings + looks + git + gitAccount
+        start + editing + blocks + tables + source + links + panels + quickOpen + watching + encodings + looks + git + gitAccount
             + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (ProcessInfo.processInfo.environment["ANCLA_MEMORY"] == "1" ? [memory] : [])
@@ -334,46 +334,6 @@ enum SnapshotMode {
             await settle(controller.editor)
             print("snapshot: blocks-task-clicked: checked \(controller.editor.textView.string.contains("[x] Order"))")
         },
-        // Widening a column lines up the rows on the page at once, the rows scrolled into view as they come, and
-        // the others once typing pauses; each check compares the rows with a restyle of the whole note.
-        note("table-widened", "table.md") { controller in
-            await widenTableColumn(in: controller)
-            let atOnce = tableAttributes(in: controller.editor)
-            try? await Task.sleep(for: .milliseconds(1500))
-            let later = tableAttributes(in: controller.editor)
-            let full = await fullyRestyledTable(in: controller.editor)
-            print("snapshot: table-widened: every row lined up at once \(atOnce == full)")
-            check(later == full, "table-widened", "every row lined up once typing pauses")
-        },
-        // Rows above the page lined up after a pause leave the line at the top of the page where it was.
-        note("table-widened-top-line", "wide-table.md") { controller in
-            let editor = controller.editor
-            await show(controller, from: "| 150 |", caret: "| 160 |")
-            type("wide wide ", in: controller)
-            await settle(editor)
-            let top = editor.firstVisibleCharacter()
-            let scrolled = editor.textView.enclosingScrollView?.contentView.bounds.minY ?? 0
-            try? await Task.sleep(for: .milliseconds(2500))
-            let lined = editor.applier.tablesAreLinedUp
-            let after = editor.firstVisibleCharacter()
-            print("snapshot: table-widened-top-line: top character \(top ?? -1) then \(after ?? -1), scrolled \(scrolled)")
-            check(lined && top != nil && top == after, "table-widened-top-line",
-                  "the top line stays once the rows above are lined up")
-        },
-        note("table-widened-scrolled", "table.md") { controller in
-            await widenTableColumn(in: controller)
-            let editor = controller.editor
-            guard let scrollView = editor.textView.enclosingScrollView else { return }
-            let clip = scrollView.contentView
-            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + clip.bounds.height / 2))
-            scrollView.reflectScrolledClipView(clip)
-            await passEvent()
-            guard let visible = editor.visibleCharacters(), let storage = editor.textView.textStorage else { return }
-            let shown = storage.attributedSubstring(from: visible)
-            let full = await fullyRestyledTable(in: editor)
-            let restyled = editor.textView.textStorage?.attributedSubstring(from: visible)
-            check(shown == restyled && full != nil, "table-widened-scrolled", "rows scrolled into view lined up")
-        },
         note("image", "images.md") { _ in
             // The decode finishes after the first rendering; its lines are styled again when it does.
             try? await Task.sleep(for: .milliseconds(500))
@@ -384,6 +344,161 @@ enum SnapshotMode {
             await settle(controller.editor)
         },
     ] }
+
+    private static var tables: [Step] {
+        [Appearance.day, .night].flatMap { appearance in
+            let name = appearance.rawValue
+            return [
+                note("tables-\(name)", "tables.md") { controller in
+                    await look(appearance: appearance)
+                    checkGrids(controller.editor, "tables-\(name)", count: 3)
+                },
+                note("tables-200-\(name)", "tables.md") { controller in
+                    await look(appearance: appearance, scale: 2)
+                    checkGrids(controller.editor, "tables-200-\(name)", count: 3)
+                },
+                note("tables-narrow-\(name)", "tables.md") { controller in
+                    await look(appearance: appearance)
+                    guard let window = controller.window else { return }
+                    window.setContentSize(NSSize(width: 420, height: window.contentLayoutRect.height))
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    await passEvent()
+                    await settle(controller.editor)
+                    checkGrids(controller.editor, "tables-narrow-\(name)", count: 3)
+                },
+                note("tables-paper-\(name)", "tables.md") { controller in
+                    await look(theme: .paper, appearance: appearance)
+                    checkGrids(controller.editor, "tables-paper-\(name)", count: 3)
+                },
+                note("tables-nested-\(name)", "tables.md") { controller in
+                    await look(appearance: appearance)
+                    await show(controller, from: "After the table", caret: nil)
+                    checkGrids(controller.editor, "tables-nested-\(name)", count: 3)
+                },
+                note("tables-sans-\(name)", "tables.md") { controller in
+                    await look(theme: .sans, appearance: appearance)
+                    checkGrids(controller.editor, "tables-sans-\(name)", count: 3)
+                },
+                note("tables-caret-inside-\(name)", "tables.md") { controller in
+                    await look(appearance: appearance)
+                    caret(in: controller, after: "Tulips", offset: 2)
+                    await settle(controller.editor)
+                    checkSource(controller.editor, "tables-caret-inside-\(name)", table: "| Bed |")
+                    checkGrids(controller.editor, "tables-caret-inside-\(name)", count: 2)
+                },
+            ]
+        } + [
+            // A click in a drawn cell puts the caret in that cell's source and shows the table as its rows; the
+            // caret leaving draws the grid again.
+            note("tables-cell-clicked", "tables.md") { controller in
+                let editor = controller.editor
+                guard let point = tableCellPoint(editor, row: "| South", column: 1) else {
+                    return check(false, "tables-cell-clicked", "the cell is drawn")
+                }
+                clickPoint(editor.textView, at: point)
+                await settle(editor)
+                let text = editor.textView.string as NSString
+                let cell = text.range(of: "Tulips")
+                let caret = editor.textView.selectedRange().location
+                check(caret >= cell.location && caret <= NSMaxRange(cell), "tables-cell-clicked",
+                      "the caret lands in the cell's source")
+                checkSource(editor, "tables-cell-clicked", table: "| Bed |")
+            },
+            note("tables-caret-left", "tables.md", snaps: false) { controller in
+                caret(in: controller, after: "Tulips", offset: 2)
+                await settle(controller.editor)
+                caret(in: controller, after: "After the table", offset: 2)
+                await settle(controller.editor)
+                checkGrids(controller.editor, "tables-caret-left", count: 3)
+            },
+            note("tables-link-in-cell", "tables.md", snaps: false) { controller in
+                let editor = controller.editor
+                guard let point = tableCellPoint(editor, row: "| North", column: 3, fraction: 0.5) else {
+                    return check(false, "tables-link-in-cell", "the cell is drawn")
+                }
+                let hit = editor.link(at: point)
+                let text = editor.textView.string as NSString
+                let label = hit.map { text.substring(with: $0.textRange) }
+                print("snapshot: tables-link-in-cell: link under the point \(label ?? "none")")
+                check(label == "the setup guide" && hit?.follows(command: false) == true, "tables-link-in-cell",
+                      "a click on link text in a cell follows the link")
+            },
+        ]
+    }
+
+    /// Checks that `count` tables are drawn as grids, each inside the text column.
+    private static func checkGrids(_ editor: EditorViewController, _ step: String, count: Int) {
+        guard let storage = editor.textView.textStorage else { return }
+        var grids = 0
+        var widest: CGFloat = 0
+        storage.enumerateAttribute(.anclaBlock, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
+            guard let row = value as? TableRowDecoration else { return }
+            if row.row == 0 { grids += 1 }
+            widest = max(widest, row.indent + row.table.width)
+        }
+        let column = editor.applier.columnWidth
+        print("snapshot: \(step): \(grids) grids, widest reaches \(widest) of a \(column) point column")
+        check(grids == count, step, "\(count) tables drawn as grids")
+        check(widest <= column, step, "no grid drawn outside the column")
+    }
+
+    /// Checks that the table whose header starts with `header` shows as its rows: every character visible, in the
+    /// code font, with no grid.
+    private static func checkSource(_ editor: EditorViewController, _ step: String, table header: String) {
+        guard let storage = editor.textView.textStorage, let rendering = editor.applier.rendering else { return }
+        let text = storage.string as NSString
+        let start = text.range(of: header).location
+        guard let table = rendering.plan.tables.first(where: { $0.range.location == start }) else {
+            return check(false, step, "the table is found")
+        }
+        var source = true
+        storage.enumerateAttributes(in: table.range.nsRange) { attributes, _, stop in
+            let font = attributes[.font] as? NSFont
+            if attributes[.anclaBlock] != nil || font?.familyName != editor.applier.theme.codeFont.familyName
+                || (font?.pointSize ?? 0) < 1 || attributes[.foregroundColor] as? NSColor == .clear {
+                source = false
+                stop.pointee = true
+            }
+        }
+        check(source, step, "the table shows as its rows")
+    }
+
+    /// The middle of the text of cell `column` in the drawn row whose line starts with `row`, at `fraction` of the
+    /// cell's width, in the text view's coordinates.
+    private static func tableCellPoint(
+        _ editor: EditorViewController, row: String, column: Int, fraction: CGFloat = 0.5
+    ) -> NSPoint? {
+        let textView = editor.textView
+        let text = textView.string as NSString
+        let line = text.range(of: row).location
+        guard line != NSNotFound, let layout = textView.textLayoutManager, let content = layout.textContentManager,
+              let location = content.location(content.documentRange.location, offsetBy: line),
+              let fragment = layout.textLayoutFragment(for: location),
+              let decoration = textView.textStorage?.attribute(.anclaBlock, at: line, effectiveRange: nil)
+                as? TableRowDecoration
+        else { return nil }
+        let geometry = decoration.table.geometry
+        guard column < geometry.columnWidths.count, decoration.row < geometry.rowHeights.count else { return nil }
+        let padding = textView.textContainer?.lineFragmentPadding ?? 0
+        let x = padding + decoration.indent + CGFloat(geometry.columnLeft(column))
+            + fraction * CGFloat(geometry.columnWidths[column])
+        let y = fragment.layoutFragmentFrame.minY + decoration.top + CGFloat(geometry.rule)
+            + CGFloat(geometry.rowHeights[decoration.row]) / 2
+        return NSPoint(x: x + textView.textContainerOrigin.x, y: y + textView.textContainerOrigin.y)
+    }
+
+    /// Clicks once at `point`, in the text view's coordinates.
+    private static func clickPoint(_ textView: NSTextView, at point: NSPoint) {
+        guard let window = textView.window else { return }
+        let inWindow = textView.convert(point, to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: inWindow, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            else { continue }
+            if type == .leftMouseDown { textView.mouseDown(with: event) } else { textView.mouseUp(with: event) }
+        }
+    }
 
     private static var links: [Step] { [
         note("link-hover-broken", "links.md", cleanup: { $0.editor.hideHoverLabel() }) { controller in
@@ -1433,14 +1548,14 @@ enum SnapshotMode {
     private static var perf: Step {
         note("perf", "long.md", snaps: false) { _ in
             guard let output, let workspace else { return }
-            // The table runs twice: typing that widens a column every key, and typing in a cell that stays narrower
-            // than its column.
+            // Tables are typed into twice: below the table, where its grid stays as it is, and inside it, where it
+            // shows as its rows.
             let runs: [(name: String, note: String, after: String?, erasing: Bool, source: Bool)] = [
-                ("long", "long", nil, false, false), ("table", "table", nil, false, false),
-                ("table-cell", "table", "| 10", true, false), ("code", "code", nil, false, false),
+                ("long", "long", nil, false, false), ("table-after", "table", "The en", false, false),
+                ("table-inside", "table", "| 10", true, false), ("code", "code", nil, false, false),
                 ("source-long", "long", nil, false, true), ("source-huge", "huge", nil, false, true),
-                ("table-3000", "table-3000", "| 1500", false, false),
-                ("table-3000-cell", "table-3000", "| 10", true, false),
+                ("table-3000-after", "table-3000", "The en", false, false),
+                ("table-3000-inside", "table-3000", "| 1500", true, false),
             ]
             for run in runs {
                 workspace.openNote(path: "\(run.note).md")
@@ -1455,21 +1570,64 @@ enum SnapshotMode {
                 await probe.run(on: editor, count: huge ? 30 : 200, interval: .milliseconds(huge ? 1500 : 80),
                                 output: output, name: run.name,
                                 after: run.after, erasing: run.erasing)
-                if run.note.hasPrefix("table") {
-                    // The rows left for later are lined up after a pause.
-                    try? await Task.sleep(for: .seconds(2))
-                    let report = "\(run.name): " + probe.report(["table catch-up pass"]) + "\n"
-                    print(report)
-                    try? Data(report.utf8).write(to: output.appendingPathComponent("perf-\(run.name)-catch-up.txt"))
-                }
                 PerfProbe.shared = nil
             }
+            await tableCaret(note: "table", output: output)
+            await tableCaret(note: "table-3000", output: output)
             await tableScrolling(output: output)
         }
     }
 
-    /// Widens a column of a table of 3000 rows, then scrolls through it a page at a time before the pause that lines
-    /// up the rest, then lets that run; writes the times to `perf-table-3000-scroll.txt`.
+    /// Moves the caret into the table of `note` and out of it, ten times each way: out of an unchanged table, its
+    /// laid-out grid is reused; out of a table just typed into, it is laid out again. Writes the times, each from the
+    /// selection change to the page drawn, to `perf-<note>-caret.txt`.
+    private static func tableCaret(note: String, output: URL) async {
+        guard let workspace else { return }
+        workspace.openNote(path: "\(note).md")
+        guard let controller = workspace.windows["\(note).md"] else { return }
+        let editor = controller.editor
+        let textView = editor.textView
+        await settle(editor)
+        let text = textView.string as NSString
+        let inside = text.range(of: "| 20 |").location + 2
+        let outside = text.range(of: "The end").location + 2
+        await show(controller, from: "| 10 |", caret: nil)
+        let clock = ContinuousClock()
+        var entering: [Duration] = []
+        var leaving: [Duration] = []
+        var leavingEdited: [Duration] = []
+        for round in 0..<20 {
+            textView.setSelectedRange(NSRange(location: outside, length: 0))
+            await settle(editor)
+            try? await Task.sleep(for: .milliseconds(50))
+            var start = clock.now
+            textView.setSelectedRange(NSRange(location: inside, length: 0))
+            textView.displayIfNeeded()
+            entering.append(clock.now - start)
+            let edits = round >= 10
+            if edits {
+                textView.insertText("a", replacementRange: textView.selectedRange())
+                await settle(editor)
+                textView.deleteBackward(nil)
+                await settle(editor)
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+            start = clock.now
+            textView.setSelectedRange(NSRange(location: outside, length: 0))
+            textView.displayIfNeeded()
+            if edits { leavingEdited.append(clock.now - start) } else { leaving.append(clock.now - start) }
+        }
+        let probe = PerfProbe()
+        let report = "\(note) caret:\n" + probe.report([], extra: [
+            ("caret into the table + display", entering), ("caret out of the table + display", leaving),
+            ("caret out after typing in it + display", leavingEdited),
+        ]) + "\n"
+        print(report)
+        try? Data(report.utf8).write(to: output.appendingPathComponent("perf-\(note)-caret.txt"))
+    }
+
+    /// Opens the note with a table of 3000 rows, styles it all, then scrolls through it a page at a time; writes
+    /// the times to `perf-table-3000-scroll.txt`.
     private static func tableScrolling(output: URL) async {
         guard let workspace else { return }
         workspace.openNote(path: "table-3000.md")
@@ -1477,29 +1635,25 @@ enum SnapshotMode {
         else { return }
         let editor = controller.editor
         await settle(editor)
-        let probe = PerfProbe()
-        PerfProbe.shared = probe
-        defer { PerfProbe.shared = nil }
-        await show(controller, from: "| 1000 |", caret: "| 1010 |")
-        type("wide wide ", in: controller)
-        await settle(editor)
         let clock = ContinuousClock()
+        let full = clock.now
+        editor.renderAll()
+        await settle(editor)
+        let restyle = clock.now - full
         let clip = scrollView.contentView
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: -scrollView.contentInsets.top))
+        scrollView.reflectScrolledClipView(clip)
         var pages: [Duration] = []
-        for _ in 0..<40 {
+        for _ in 0..<60 {
             let start = clock.now
             clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + clip.bounds.height))
             scrollView.reflectScrolledClipView(clip)
             editor.textView.displayIfNeeded()
             pages.append(clock.now - start)
         }
-        let staleAfterScrolling = !editor.applier.tablesAreLinedUp
-        let top = editor.firstVisibleCharacter()
-        try? await Task.sleep(for: .seconds(6))
-        let kept = top != nil && top == editor.firstVisibleCharacter()
-        let report = "table-3000 scroll: rows left for later after scrolling \(staleAfterScrolling), all lined up after the pause \(editor.applier.tablesAreLinedUp), top line kept \(kept)\n"
-            + probe.report(["table rows lined up on scroll", "table catch-up pass"],
-                           extra: [("page scroll + display", pages)]) + "\n"
+        let report = "table-3000 scroll:\n" + PerfProbe().report([], extra: [
+            ("render and style the whole note", [restyle]), ("page scroll + display", pages),
+        ]) + "\n"
         print(report)
         try? Data(report.utf8).write(to: output.appendingPathComponent("perf-table-3000-scroll.txt"))
     }
@@ -1526,31 +1680,6 @@ enum SnapshotMode {
     private static func type(_ text: String, in controller: NoteWindowController) {
         let textView = controller.editor.textView
         textView.insertText(text, replacementRange: textView.selectedRange())
-    }
-
-    /// Shows the middle of the long table and types into its first column, wider than any cell of it.
-    private static func widenTableColumn(in controller: NoteWindowController) async {
-        await show(controller, from: "| 140 |", caret: "| 150 | bed")
-        type("wide wide ", in: controller)
-        await settle(controller.editor)
-    }
-
-    /// The table of `table.md` with its attributes.
-    private static func tableAttributes(in editor: EditorViewController) -> NSAttributedString? {
-        guard let storage = editor.textView.textStorage else { return nil }
-        let text = storage.string as NSString
-        let start = text.range(of: "| Row |").location
-        let end = text.range(of: "The end.").location
-        guard start != NSNotFound, end != NSNotFound, end > start else { return nil }
-        return storage.attributedSubstring(from: NSRange(location: start, length: end - start))
-    }
-
-    /// The table after the whole note is styled again.
-    private static func fullyRestyledTable(in editor: EditorViewController) async -> NSAttributedString? {
-        editor.renderAll()
-        await passEvent()
-        await settle(editor)
-        return tableAttributes(in: editor)
     }
 
     /// Puts the caret `offset` characters into the first occurrence of `text`.
