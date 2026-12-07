@@ -36,7 +36,7 @@ struct ThemeAttributes {
     let collapsedParagraph: NSParagraphStyle
     /// Body font, ink and body paragraph style: what every character starts with.
     let base: [NSAttributedString.Key: Any]
-    /// Every character of the source view: monospaced at `sourceSize`, ink, lines spaced as the body's.
+    /// Every character of the source view: the code font, ink, lines spaced as the body's.
     let sourceFont: NSFont
     let source: [NSAttributedString.Key: Any]
 
@@ -90,8 +90,8 @@ struct ThemeAttributes {
         headingParagraphs = paragraphs
         base = [.font: bodyFont, .foregroundColor: ink, .paragraphStyle: bodyParagraph]
         // The source view's text size.
-        let sourceSize = bodySize
-        sourceFont = FontRegistry.font(.mono, weight: .regular, italic: false, size: sourceSize)
+        let sourceSize = codeFont.pointSize
+        sourceFont = codeFont
         let sourceParagraph = Self.lineStyle(font: sourceFont, lineHeight: sourceSize * CGFloat(type.lineHeight))
         source = [.font: sourceFont, .foregroundColor: ink, .paragraphStyle: sourceParagraph.copy() as! NSParagraphStyle]
     }
