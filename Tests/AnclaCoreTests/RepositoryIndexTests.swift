@@ -42,6 +42,18 @@ import Testing
         #expect(lines == [3, 3])
     }
 
+    @Test func htmlLinksAreResolvedAndReported() {
+        let snapshot = RepositorySnapshot(files: ["a.md", "b.md", "img/p.png"], directories: [])
+        let markdown = "<img src=\"img/p.png\"> <a href=\"b.md\">b</a> <img src=\"gone.png\"> <img src=\"https://example.com/r.png\">\n"
+        let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "a.md" ? markdown : "# B\n").utf8) }
+        let resolutions = index.links.map(\.resolution)
+        let problems = index.links.map(\.problem)
+        #expect(resolutions == [.file(path: "img/p.png"), .note(path: "b.md", fragment: nil), .missing(path: "gone.png")])
+        #expect(problems == [nil, nil, .missing])
+        let backlinks = index.backlinks(to: "b.md").map(\.source)
+        #expect(backlinks == ["a.md"])
+    }
+
     @Test func backlinks() {
         let sources = index().backlinks(to: "guides/setup.md").map(\.source)
         #expect(sources == ["guides/setup.md", "readme.md", "readme.md"])

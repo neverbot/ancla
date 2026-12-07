@@ -30,6 +30,39 @@ import Testing
             ["./a.md", "img/p.png", "https://example.com", "<./b c.md>", "<./b c.md>", "<./b c.md>", "Wiki Note"])
     }
 
+    @Test func localPathsOfHTMLImagesAndAnchorsAreLinks() {
+        let markdown = """
+        <p align="center">
+          <img src="./a b.png" width="10">
+          <a href=b.md>B</a>
+          <img src="https://example.com/x.png">
+        </p>
+
+        Text <IMG SRC='c.png'/> and <a title="x" href="d.md#Part">d</a>, <a href="mailto:x@example.com">m</a>.
+
+        <!-- <img src="no.png"> -->
+
+        `<img src="code.png">` <a name="top">t</a> <a href="">e</a>
+
+        ```
+        <img src="fenced.png">
+        ```
+
+        | <img src="cell.png"> |
+        |---|
+
+        <a href="e&amp;f.md">e</a> <img alt="src=x.png">
+        """
+        let document = MarkdownDocument(markdown)
+        let html = document.links.filter { $0.kind == .html }
+        let destinations = html.map(\.destination)
+        let lines = html.map { document.text.line(ofByte: $0.range.start) }
+        let starts = html.map { document.text.substring(ByteRange($0.range.start, $0.range.start + 4)) }
+        #expect(destinations == ["./a b.png", "b.md", "c.png", "d.md#Part", "cell.png", "e&amp;f.md"])
+        #expect(lines == [2, 3, 7, 7, 17, 20])
+        #expect(starts == ["<img", "<a h", "<IMG", "<a t", "<img", "<a h"])
+    }
+
     @Test func linksInsideHeadingsQuotesAndTablesAreFound() {
         let document = MarkdownDocument("# See [h](h.md)\n\n> [q](q.md)\n\n| [t](t.md) |\n|---|\n")
         #expect(document.links.map(\.destination) == ["h.md", "q.md", "t.md"])

@@ -33,14 +33,18 @@ public struct MathSpan: Sendable, Equatable {
     public let range: ByteRange
 }
 
-/// Not reported: bare URLs and `www.` autolinks, email autolinks, HTML anchors, and links whose text contains brackets.
+/// Not reported: bare URLs and `www.` autolinks, email autolinks, HTML that points outside the repository, and links
+/// whose text contains brackets.
 public struct Link: Sendable, Equatable {
     public enum Kind: String, Sendable, Codable {
         case inline, image, reference, autolink, wiki, wikiEmbed
+        /// `<img src>` or `<a href>` in raw HTML, with a local path.
+        case html
     }
 
     public let kind: Kind
-    /// The destination as written: for reference links, their definition's; for wiki links, the target.
+    /// The destination as written: for reference links, their definition's; for wiki links, the target; for HTML,
+    /// the attribute's value. A link of HTML spans its whole tag.
     public let destination: String
     public let range: ByteRange
 }
@@ -193,6 +197,14 @@ struct DocumentBuilder {
         case "uri_autolink":
             let destination = String(text.substring(node.range).dropFirst().dropLast())
             links.append(Link(kind: .autolink, destination: destination, range: node.range))
+        case "html_tag", "html_block":
+            for html in HTMLLinkScanner.scan(text.bytes, in: node.range) {
+                let reference = LinkReference(htmlAttribute: html.value)
+                if case .local = reference, reference != .local(path: "", fragment: nil) {
+                    links.append(Link(kind: .html, destination: html.value, range: html.range))
+                }
+            }
+            return node.kind != "html_block"
         case "latex_block":
             math.append(MathSpan(isDisplay: text.substring(node.range).hasPrefix("$$"), range: node.range))
         case "inline", "pipe_table_cell":

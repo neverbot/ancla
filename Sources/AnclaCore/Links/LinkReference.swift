@@ -16,7 +16,17 @@ public enum LinkReference: Equatable, Sendable {
         if value.count >= 2, value.hasPrefix("<"), value.hasSuffix(">") {
             value = String(value.dropFirst().dropLast())
         }
-        value = Self.unescaped(value)
+        self.init(unescaped: Self.unescaped(value))
+    }
+
+    /// Reads the value of an HTML `src` or `href` attribute as written: character references decoded, surrounding
+    /// whitespace trimmed, then `?query` dropped, `#fragment` split off and percent-encoding removed as for a
+    /// markdown destination. Backslashes stay as written.
+    public init(htmlAttribute raw: String) {
+        self.init(unescaped: Self.decodingCharacterReferences(raw).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private init(unescaped value: String) {
         if value.hasPrefix("//") || value.range(of: #"^[A-Za-z][A-Za-z0-9+.\-]*:"#, options: .regularExpression) != nil {
             self = .external(value)
             return
@@ -34,6 +44,42 @@ public enum LinkReference: Equatable, Sendable {
         let pathString = String(String.UnicodeScalarView(path))
         self = .local(path: pathString.removingPercentEncoding ?? pathString,
                       fragment: fragment.map { $0.removingPercentEncoding ?? $0 })
+    }
+
+    /// `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;` and numeric references (`&#35;`, `&#x23;`) decoded; any other
+    /// `&` stays as written.
+    static func decodingCharacterReferences(_ value: String) -> String {
+        guard value.contains("&") else { return value }
+        let named: [String: String] = ["amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'"]
+        var result = ""
+        var rest = value[...]
+        while let ampersand = rest.firstIndex(of: "&") {
+            result += rest[..<ampersand]
+            let after = rest[rest.index(after: ampersand)...]
+            guard let semicolon = after.prefix(10).firstIndex(of: ";") else {
+                result += "&"
+                rest = after
+                continue
+            }
+            let name = after[..<semicolon]
+            var decoded: String?
+            if let replacement = named[String(name)] {
+                decoded = replacement
+            } else if name.hasPrefix("#") {
+                let digits = name.dropFirst()
+                let isHex = digits.hasPrefix("x") || digits.hasPrefix("X")
+                let number = isHex ? UInt32(digits.dropFirst(), radix: 16) : UInt32(digits, radix: 10)
+                if let number, number != 0, let scalar = Unicode.Scalar(number) { decoded = String(scalar) }
+            }
+            if let decoded {
+                result += decoded
+                rest = after[after.index(after: semicolon)...]
+            } else {
+                result += "&"
+                rest = after
+            }
+        }
+        return result + rest
     }
 
     /// Removes the backslash before escaped ASCII punctuation, as CommonMark does.

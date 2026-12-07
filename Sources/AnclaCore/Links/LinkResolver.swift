@@ -54,6 +54,8 @@ public struct LinkResolver: Sendable {
             return resolveWiki(link.destination, from: notePath, isEmbed: link.kind == .wikiEmbed)
         case .inline, .image, .reference, .autolink:
             return resolve(LinkReference(destination: link.destination), from: notePath)
+        case .html:
+            return resolve(LinkReference(htmlAttribute: link.destination), from: notePath)
         }
     }
 

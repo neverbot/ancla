@@ -23,4 +23,18 @@ import Testing
     func destinations(raw: String, expected: LinkReference) {
         #expect(LinkReference(destination: raw) == expected)
     }
+
+    @Test(arguments: [
+        (" a&amp;b.md ", LinkReference.local(path: "a&b.md", fragment: nil)),
+        ("a\\(1\\).md", .local(path: "a\\(1\\).md", fragment: nil)),
+        ("&#35;top", .local(path: "", fragment: "top")),
+        ("x&#x2E;md&quot;", .local(path: "x.md\"", fragment: nil)),
+        ("a%20b.png", .local(path: "a b.png", fragment: nil)),
+        ("&lt;a.md&gt;", .local(path: "<a.md>", fragment: nil)),
+        ("&unknown;.md", .local(path: "&unknown;.md", fragment: nil)),
+        ("HTTPS://example.com", .external("HTTPS://example.com")),
+    ])
+    func htmlAttributes(raw: String, expected: LinkReference) {
+        #expect(LinkReference(htmlAttribute: raw) == expected)
+    }
 }
