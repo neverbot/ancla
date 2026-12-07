@@ -40,14 +40,17 @@ public final class MarkdownParser {
     private let literalSymbols: Set<TSSymbol>
     /// Inline nodes that are always links.
     private let linkSymbols: Set<TSSymbol>
-    /// Inline nodes that are links when their label has a definition, or an image with a destination.
+    /// Inline nodes that are links when their label has a definition.
     private let referenceSymbols: Set<TSSymbol>
+    /// Images: a link with a `link_destination` child, otherwise a reference whose label may have a definition.
     private let imageSymbols: Set<TSSymbol>
+    /// The child of a link or image holding its destination.
     private let destinationSymbols: Set<TSSymbol>
     /// The children holding a reference's label: `link_label`, else `link_text` or `image_description`.
     private let labelSymbols: Set<TSSymbol>
     private let textLabelSymbols: Set<TSSymbol>
-    /// Inline nodes whose text is not prose, so `[[…]]` inside them is not a wiki link.
+    /// Inline nodes whose text is not prose, so `[[…]]` inside them is not a wiki link. Math is left out: this
+    /// list applies to the region's tree without math.
     private let notProseSymbols: Set<TSSymbol>
     private let definitionSymbols: Set<TSSymbol>
     private let definitionLabelSymbols: Set<TSSymbol>
@@ -72,8 +75,7 @@ public final class MarkdownParser {
         destinationSymbols = Self.symbols(["link_destination"], in: inline)
         labelSymbols = Self.symbols(["link_label"], in: inline)
         textLabelSymbols = Self.symbols(["link_text", "image_description"], in: inline)
-        notProseSymbols = Self.symbols(["code_span", "uri_autolink", "email_autolink", "html_tag", "inline_link"],
-                                       in: inline)
+        notProseSymbols = Self.symbols(DocumentBuilder.notProse.subtracting(["latex_block"]), in: inline)
         let block = tree_sitter_markdown()
         definitionSymbols = Self.symbols(["link_reference_definition"], in: block)
         definitionLabelSymbols = Self.symbols(["link_label"], in: block)
@@ -234,9 +236,10 @@ public final class MarkdownParser {
         }
         let plainRoot = ts_tree_root_node(plain)
         let runs = dollarRuns(dollars, plainRoot: plainRoot)
-        let boundaries = linkBoundaries(plainRoot, region: Self.byteRange(node), source: source)
+        let links = linkSpans(plainRoot, region: Self.byteRange(node), source: source)
         ts_tree_delete(plain)
-        let pairs = Self.dollarMathPairs(runs, length: Int(source.length), linkBoundaries: boundaries) {
+        let pairs = Self.dollarMathPairs(runs, length: Int(source.length), linkBoundaries: links.boundaries,
+                                         wikiLinks: links.wikis) {
             source.byte($0)
         }
         for pair in pairs {
@@ -344,9 +347,11 @@ public final class MarkdownParser {
         return labels
     }
 
-    /// The sorted start and end offsets of the links in the region's tree without math: inline links, images,
-    /// autolinks, reference links whose label has a definition, and wiki links in `region`.
-    private func linkBoundaries(_ plainRoot: TSNode, region: Range<Int>, source: Source) -> [Int] {
+    /// The links in the region's tree without math: the sorted start and end offsets of inline links, images,
+    /// autolinks, reference links whose label has a definition and wiki links, and the ranges of the wiki links in
+    /// `region`.
+    private func linkSpans(_ plainRoot: TSNode, region: Range<Int>, source: Source)
+        -> (boundaries: [Int], wikis: [ByteRange]) {
         var boundaries: [Int] = []
         var notProse: [ByteRange] = []
         var stack = [plainRoot]
@@ -365,17 +370,19 @@ public final class MarkdownParser {
                 stack.append(ts_node_named_child(node, index))
             }
         }
+        var wikis: [ByteRange] = []
         let open = UInt8(ascii: "[")
         if source.original[region].contains(open) {
-            let wikis = WikiLinkScanner.scan(source.original, in: ByteRange(region.lowerBound, region.upperBound),
+            let found = WikiLinkScanner.scan(source.original, in: ByteRange(region.lowerBound, region.upperBound),
                                              excluding: notProse)
-            for wiki in wikis {
+            for wiki in found {
                 boundaries.append(wiki.range.start)
                 boundaries.append(wiki.range.end)
+                wikis.append(wiki.range)
             }
         }
         boundaries.sort()
-        return boundaries
+        return (boundaries, wikis)
     }
 
     /// Whether `node` is a reference link or image without destination whose label has a definition.
@@ -433,10 +440,12 @@ public final class MarkdownParser {
     /// Pairs `$` runs (sorted, non-overlapping) in document order. A run of one or two `$` opens, and pairs with the
     /// next run of its length when the two follow the dollar rules; otherwise it is skipped and the next run opens.
     /// Runs between a pair's delimiters are part of its content. A pair never holds a link's start or end, given in
-    /// `linkBoundaries` (sorted): math lies wholly inside or outside every link.
+    /// `linkBoundaries` (sorted): math lies wholly inside or outside every link. A pair never overlaps one of
+    /// `wikiLinks` either, since the text of a wiki link is its target.
     static func dollarMathPairs(_ runs: [Range<Int>], length: Int, linkBoundaries: [Int] = [],
-                                byte: (Int) -> UInt8) -> [DollarPair] {
+                                wikiLinks: [ByteRange] = [], byte: (Int) -> UInt8) -> [DollarPair] {
         let runs = runs.filter { !$0.isEmpty }
+        let wikis = ByteRangeSet(wikiLinks)
         var nextOfSameLength = [Int?](repeating: nil, count: runs.count)
         var latest: [Int: Int] = [:]
         for index in runs.indices.reversed() {
@@ -448,7 +457,8 @@ public final class MarkdownParser {
         while index < runs.count {
             if runs[index].count <= 2, let partner = nextOfSameLength[index],
                isMath(opening: runs[index], closing: runs[partner], length: length, byte: byte),
-               !holdsBoundary(linkBoundaries, after: runs[index].lowerBound, before: runs[partner].upperBound) {
+               !holdsBoundary(linkBoundaries, after: runs[index].lowerBound, before: runs[partner].upperBound),
+               !wikis.overlaps(ByteRange(runs[index].lowerBound, runs[partner].upperBound)) {
                 pairs.append(DollarPair(opening: runs[index], closing: runs[partner]))
                 index = partner + 1
             } else {

@@ -126,7 +126,7 @@ struct DocumentBuilder {
     private var slugger = HeadingSlugger()
 
     /// Inline nodes whose text is not prose, so `[[…]]` inside them is not a wiki link.
-    private static let notProse: Set<String> = [
+    static let notProse: Set<String> = [
         "code_span", "latex_block", "uri_autolink", "email_autolink", "html_tag", "inline_link",
     ]
 

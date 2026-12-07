@@ -173,13 +173,15 @@ import Testing
 
     @Test func mathOnBothSidesOfALinkIsKept() {
         let document = MarkdownDocument("$x$ and [l](u) and $y$")
-        #expect(document.math.map(\.range) == [ByteRange(0, 3), ByteRange(19, 22)])
+        let math = document.math.map(\.range)
+        #expect(math == [ByteRange(0, 3), ByteRange(19, 22)])
         #expect(document.links == [Link(kind: .inline, destination: "u", range: ByteRange(8, 14))])
     }
 
     @Test func mathInsideLinkTextIsKept() {
         let document = MarkdownDocument("[a $x$ b](u)")
-        #expect(document.math.map(\.range) == [ByteRange(3, 6)])
+        let math = document.math.map(\.range)
+        #expect(math == [ByteRange(3, 6)])
         #expect(document.links == [Link(kind: .inline, destination: "u", range: ByteRange(0, 12))])
     }
 
@@ -226,15 +228,70 @@ import Testing
         #expect(mathRanges("$$$$x$$$$").isEmpty)
     }
 
-    @Test func manyDollarsAroundLinksParseInBoundedTime() {
-        let markdown = String(repeating: "$a [l](u) b$ [c $d](u) e$ $[[w]]$ $x$ ", count: 2_000)
+    @Test func dollarsInsideAWikiLinkAreNotMath() {
+        let document = MarkdownDocument("[[a $x$ b]]")
+        #expect(document.math.isEmpty)
+        #expect(document.links == [Link(kind: .wiki, destination: "a $x$ b", range: ByteRange(0, 11))])
+    }
+
+    @Test func aRejectedSpanDoesNotLendItsClosingDollarToTheNextPair() {
+        // The run `$$` between the link and `y` is one delimiter of length two, with no partner of that length.
+        let document = MarkdownDocument("$[x](u)$$y$")
+        #expect(document.math.isEmpty)
+        #expect(document.links == [Link(kind: .inline, destination: "u", range: ByteRange(1, 7))])
+    }
+
+    @Test func anUndefinedLabelNextToADefinedOneKeepsOnlyTheLink() {
+        let around = MarkdownDocument("$[u] [r]$\n\n[r]: r.md\n")
+        let beside = MarkdownDocument("$[u]$ [r]\n\n[r]: r.md\n")
+        let aroundLinks = around.links.map { around.text.substring($0.range) }
+        let besideLinks = beside.links.map { beside.text.substring($0.range) }
+        let besideMath = beside.math.map(\.range)
+        #expect(around.math.isEmpty)
+        #expect(aroundLinks == ["[r]"])
+        #expect(besideMath == [ByteRange(0, 5)])
+        #expect(besideLinks == ["[r]"])
+    }
+
+    @Test func aLinkInATableCellBetweenDollarsIsKept() {
+        let document = MarkdownDocument("| a |\n|---|\n| $x [l](u) y$ |\n")
+        #expect(document.math.isEmpty)
+        #expect(document.links.map(\.destination) == ["u"])
+    }
+
+    @Test func aPairOverTwoLinesWithALinkIsNotMath() {
+        let document = MarkdownDocument("$a [l](u)\nb$\n")
+        #expect(document.math.isEmpty)
+        #expect(document.links == [Link(kind: .inline, destination: "u", range: ByteRange(3, 9))])
+    }
+
+    @Test func aLinkWithATitleOrADollarInItsDestinationIsKept() {
+        let titled = MarkdownDocument("$[l](u \"t\")$")
+        let dollar = MarkdownDocument("$a [l](p$q.md) b$ and $x$")
+        let dollarMath = dollar.math.map(\.range)
+        #expect(titled.math.isEmpty)
+        #expect(titled.links == [Link(kind: .inline, destination: "u", range: ByteRange(1, 11))])
+        #expect(dollarMath == [ByteRange(22, 25)])
+        #expect(dollar.links == [Link(kind: .inline, destination: "p$q.md", range: ByteRange(3, 14))])
+    }
+
+    func parseTime(repeating count: Int) -> (elapsed: Duration, math: Int, links: Int) {
+        let markdown = String(repeating: "$a [l](u) b$ [c $d](u) e$ $[[w]]$ $x$ ", count: count)
         let clock = ContinuousClock()
         var document: MarkdownDocument?
         let elapsed = clock.measure { document = MarkdownDocument(markdown) }
-        let math = document?.math.count ?? 0
-        let links = document?.links.count ?? 0
-        #expect(math == 2_000)
-        #expect(links == 6_000)
-        #expect(elapsed < .seconds(8))
+        return (elapsed, document?.math.count ?? 0, document?.links.count ?? 0)
+    }
+
+    @Test func manyDollarsAroundLinksParseInLinearTime() {
+        _ = parseTime(repeating: 100)
+        let small = parseTime(repeating: 1_000)
+        let large = parseTime(repeating: 2_000)
+        let ratio = large.elapsed / small.elapsed
+        #expect(small.math == 1_000)
+        #expect(large.math == 2_000)
+        #expect(large.links == 6_000)
+        #expect(ratio < 3.5)
+        #expect(large.elapsed < .seconds(8))
     }
 }
