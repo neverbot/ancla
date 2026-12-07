@@ -1,8 +1,8 @@
 /// Finds the tables of one rendering in the rendering before it, across one edit of the text.
 public enum TableMatching {
-    /// For each table of `new`, its index in `old`, or nil when the edit changed it or made it. Tables before the edit
-    /// keep their range; tables after it keep their length and move by `lengthChange`, the change in the text's
-    /// length.
+    /// For each table of `new`, its index in `old`, or nil when the edit made it. Tables before the edit keep their
+    /// range; tables after it keep their length and move by `lengthChange`, the change in the text's length; a table
+    /// the edit changed keeps its start.
     public static func previousIndices(old: [UTF16Range], new: [UTF16Range], lengthChange: Int) -> [Int?] {
         var matched = [Int?](repeating: nil, count: new.count)
         var before = 0
@@ -18,6 +18,9 @@ public enum TableMatching {
             matched[new.count - 1 - after] = old.count - 1 - after
             after += 1
         }
+        var edited: [Int: Int] = [:]
+        for index in before..<(old.count - after) { edited[old[index].location] = index }
+        for index in before..<(new.count - after) { matched[index] = edited[new[index].location] }
         return matched
     }
 }

@@ -68,6 +68,7 @@ final class StyleApplier {
         _ rendering: EditorRendering, revealed: RevealedLines, ranges: [UTF16Range], to storage: NSTextStorage
     ) {
         carryTables(from: self.rendering, to: rendering)
+        defer { settleReshapedTables() }
         self.rendering = rendering
         appliedRevealed = revealed
         let text = storage.string as NSString
@@ -400,6 +401,9 @@ final class StyleApplier {
     /// Tables of the applied rendering whose rows may carry an earlier layout and that have not been laid out since:
     /// an edit in more than one place lost track of them.
     private var unknownTables: Set<Int> = []
+    /// Tables carried over from the previous rendering whose length the edit changed: their rows sit at other
+    /// offsets until the pass lays them out again.
+    private var reshapedTables: Set<Int> = []
 
     /// Whether every table row is lined up for its table's current layout.
     var tablesAreLinedUp: Bool { unknownTables.isEmpty && !tableLines.values.contains { !$0.stale.isEmpty } }
@@ -407,6 +411,15 @@ final class StyleApplier {
     private func forgetTables() {
         tableLines = [:]
         unknownTables = []
+        reshapedTables = []
+    }
+
+    /// A reshaped table that the pass did not lay out keeps no layout; with rows left stale it is checked again.
+    private func settleReshapedTables() {
+        for index in reshapedTables {
+            if let lines = tableLines.removeValue(forKey: index), !lines.stale.isEmpty { unknownTables.insert(index) }
+        }
+        reshapedTables = []
     }
 
     /// Keeps what is known of the tables that `new` shares with `old`, under their index in `new`.
@@ -427,6 +440,8 @@ final class StyleApplier {
             guard let lines = tableLines[previous] else { continue }
             lines.start = newTables[index].range.location
             carried[index] = lines
+            // An edited table keeps its layout so that its widths are compared, and is laid out again by the pass.
+            if newTables[index].range.length != old.plan.tables[previous].range.length { reshapedTables.insert(index) }
         }
         let lost = unknownTables.subtracting(kept).count
             + tableLines.filter { !kept.contains($0.key) && !$0.value.stale.isEmpty }.count
@@ -477,11 +492,11 @@ final class StyleApplier {
         }
         guard let (lines, rows) = batch else { return (false, nil) }
         var written: NSRange?
-        for row in rows {
-            writeRow(row, of: lines, restyled: false, storage: storage)
+        for row in rows where writeRow(row, of: lines, restyled: false, storage: storage) {
             written = written.map { NSUnionRange($0, lines.line(row)) } ?? lines.line(row)
         }
-        return (!tablesAreLinedUp, written)
+        // Nothing written: an empty range at the end, below any line.
+        return (!tablesAreLinedUp, written ?? NSRange(location: text.length, length: 0))
     }
 
     /// Lines up the stale rows that share a character with `range`.
@@ -600,6 +615,7 @@ final class StyleApplier {
                                stale: everyRow ? IndexSet() : previous?.stale ?? IndexSet())
         tableLines[index] = lines
         unknownTables.remove(index)
+        reshapedTables.remove(index)
         for (rowIndex, row) in rows.enumerated() {
             let restyled = Self.contains(range, row.line)
             if restyled {
@@ -621,11 +637,14 @@ final class StyleApplier {
 
     /// Gives row `index` of `lines` its kerning and decoration. A restyled row has neither yet; on any other row only
     /// what differs is written, since any write lays the row out again.
-    private func writeRow(_ index: Int, of lines: TableLines, restyled: Bool, storage: NSTextStorage) {
+    /// Says whether it wrote anything.
+    @discardableResult
+    private func writeRow(_ index: Int, of lines: TableLines, restyled: Bool, storage: NSTextStorage) -> Bool {
         lines.stale.remove(index)
         let row = lines.rows[index]
         let line = lines.line(index)
-        guard NSMaxRange(line) <= storage.length else { return }
+        guard NSMaxRange(line) <= storage.length else { return false }
+        var wrote = restyled
         if restyled {
             for (offset, kern) in row.kerning {
                 storage.addAttribute(.kern, value: kern, range: NSRange(location: line.location + offset, length: 1))
@@ -639,20 +658,25 @@ final class StyleApplier {
                     if let kern = wanted.removeValue(forKey: location) {
                         if current != kern {
                             storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
+                            wrote = true
                         }
                     } else if current != nil {
                         storage.removeAttribute(.kern, range: NSRange(location: location, length: 1))
+                        wrote = true
                     }
                 }
             }
             for (location, kern) in wanted {
                 storage.addAttribute(.kern, value: kern, range: NSRange(location: location, length: 1))
+                wrote = true
             }
         }
-        guard let decoration = row.decoration else { return }
+        guard let decoration = row.decoration else { return wrote }
         if restyled || !decoration.isEqual(storage.attribute(.anclaBlock, at: line.location, effectiveRange: nil)) {
             storage.addAttribute(.anclaBlock, value: decoration, range: line)
+            wrote = true
         }
+        return wrote
     }
 
     private static func contains(_ range: NSRange, _ line: NSRange) -> Bool {

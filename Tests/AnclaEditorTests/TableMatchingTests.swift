@@ -24,9 +24,16 @@ import Testing
         #expect(matched == [0, 2])
     }
 
-    @Test func anEditedTableHasNoPreviousIndex() {
+    @Test func anEditedTableKeepsItsIndex() {
         let old = [range(0, 10), range(20, 10), range(40, 10)]
         let new = [range(0, 10), range(20, 11), range(41, 10)]
+        let matched = TableMatching.previousIndices(old: old, new: new, lengthChange: 1)
+        #expect(matched == [0, 1, 2])
+    }
+
+    @Test func aTableThatNowStartsElsewhereHasNoPreviousIndex() {
+        let old = [range(0, 10), range(20, 10), range(40, 10)]
+        let new = [range(0, 10), range(18, 13), range(41, 10)]
         let matched = TableMatching.previousIndices(old: old, new: new, lengthChange: 1)
         #expect(matched == [0, nil, 2])
     }

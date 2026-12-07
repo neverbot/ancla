@@ -1440,6 +1440,7 @@ enum SnapshotMode {
                 ("table-cell", "table", "| 10", true, false), ("code", "code", nil, false, false),
                 ("source-long", "long", nil, false, true), ("source-huge", "huge", nil, false, true),
                 ("table-3000", "table-3000", "| 1500", false, false),
+                ("table-3000-cell", "table-3000", "| 10", true, false),
             ]
             for run in runs {
                 workspace.openNote(path: "\(run.note).md")
@@ -1454,6 +1455,13 @@ enum SnapshotMode {
                 await probe.run(on: editor, count: huge ? 30 : 200, interval: .milliseconds(huge ? 1500 : 80),
                                 output: output, name: run.name,
                                 after: run.after, erasing: run.erasing)
+                if run.note.hasPrefix("table") {
+                    // The rows left for later are lined up after a pause.
+                    try? await Task.sleep(for: .seconds(2))
+                    let report = "\(run.name): " + probe.report(["table catch-up pass"]) + "\n"
+                    print(report)
+                    try? Data(report.utf8).write(to: output.appendingPathComponent("perf-\(run.name)-catch-up.txt"))
+                }
                 PerfProbe.shared = nil
             }
             await tableScrolling(output: output)
