@@ -64,22 +64,29 @@ public struct LinkResolver: Sendable {
         }
     }
 
-    /// Turns the lookup of a normalised path into a resolution. A folder opens its readme when it has one.
+    /// Turns the lookup of a normalised path into a resolution. A folder opens its readme when it has one, also when
+    /// its name matches only ignoring case.
     private func locate(_ target: String, _ lookup: RepositorySnapshot.Lookup, fragment: String?) -> LinkResolution {
         switch lookup {
         case .missing:
             return .missing(path: target)
-        case .caseMismatch(let actual, _):
-            return .caseMismatch(written: target, actual: actual)
+        case .caseMismatch(let actual, let entry):
+            return .caseMismatch(written: target, actual: entry.isDirectory ? readme(of: actual) ?? actual : actual)
         case .exact(let actual, let entry):
             guard entry.isDirectory else {
                 return Self.isMarkdown(actual) ? .note(path: actual, fragment: fragment) : .file(path: actual)
             }
-            let files = (snapshot.entries[actual] ?? []).filter { !$0.isDirectory }
-            let readme = files.first { $0.name == "readme.md" } ?? files.first { $0.name.lowercased() == "readme.md" }
-            guard let readme else { return .directory(path: actual) }
-            return .note(path: actual.isEmpty ? readme.name : actual + "/" + readme.name, fragment: fragment)
+            guard let readme = readme(of: actual) else { return .directory(path: actual) }
+            return .note(path: readme, fragment: fragment)
         }
+    }
+
+    /// The path of the readme of the folder at `folder`, preferring `readme.md` to other spellings of the name.
+    private func readme(of folder: String) -> String? {
+        let files = (snapshot.entries[folder] ?? []).filter { !$0.isDirectory }
+        let readme = files.first { $0.name == "readme.md" } ?? files.first { $0.name.lowercased() == "readme.md" }
+        guard let readme else { return nil }
+        return folder.isEmpty ? readme.name : folder + "/" + readme.name
     }
 
     /// `[[target]]`: a path relative to the note, then to the root, with or without `.md`. A target without `/`

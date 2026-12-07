@@ -32,6 +32,13 @@ import Testing
         #expect(resolve("../") == .note(path: "readme.md", fragment: nil))
     }
 
+    @Test func aFolderMatchingOnlyIgnoringCaseOpensItsReadme() {
+        #expect(resolve("../GUIDES/") == .caseMismatch(written: "GUIDES/", actual: "guides/README.md"))
+        #expect(resolve("../Guides") == .caseMismatch(written: "Guides", actual: "guides/README.md"))
+        #expect(resolve("../BARE") == .caseMismatch(written: "BARE", actual: "bare"))
+        #expect(resolve("Guides", from: "readme.md", kind: .wiki) == .caseMismatch(written: "Guides", actual: "guides/README.md"))
+    }
+
     @Test func trailingSlashAfterAFileIsMissing() {
         #expect(resolve("../readme.md/") == .missing(path: "readme.md/"))
     }
