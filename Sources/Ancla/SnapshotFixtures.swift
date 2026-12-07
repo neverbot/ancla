@@ -5,7 +5,9 @@ import AppKit
 enum SnapshotFixtures {
     /// Writes a small notes folder at `<directory>/fixture`, replacing any earlier one, and returns it.
     static func makeFolder(in directory: URL) throws -> URL {
-        _ = try make(at: directory.appendingPathComponent("fixture", isDirectory: true), notes: [
+        // The performance run also types into a note of a megabyte.
+        let huge = PerfProbe.isRequested ? ["huge.md": longNote(kilobytes: 1024)] : [:]
+        _ = try make(at: directory.appendingPathComponent("fixture", isDirectory: true), notes: huge.merging([
             "readme.md": """
                 ---
                 title: Garden diary
@@ -159,7 +161,7 @@ enum SnapshotFixtures {
                 <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>
 
                 """,
-        ])
+        ]) { kept, _ in kept })
         let folder = directory.appendingPathComponent("fixture", isDirectory: true)
         try shapesPNG().write(to: folder.appendingPathComponent("img/shapes.png"))
         try latinNote().write(to: folder.appendingPathComponent("latin.md"))

@@ -4,7 +4,7 @@ import AppKit
 /// long code block, and writes how long each part of a keystroke takes to `<snapshot dir>/perf-<note>.txt`.
 @MainActor
 final class PerfProbe {
-    static var isRequested: Bool { ProcessInfo.processInfo.environment["ANCLA_PERF"] == "1" }
+    nonisolated static var isRequested: Bool { ProcessInfo.processInfo.environment["ANCLA_PERF"] == "1" }
 
     /// Set while the probe runs.
     static var shared: PerfProbe?

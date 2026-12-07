@@ -227,19 +227,28 @@ enum SnapshotMode {
     ] }
 
     /// True when every character of the editor's text has the source font and paragraph style, no styled-page
-    /// attribute, and Ink or Muted as its colour.
+    /// attribute, Muted on the markers of the applied rendering and Ink everywhere else.
     private static func onlySourceStyle(_ editor: EditorViewController) -> Bool {
-        guard let storage = editor.textView.textStorage else { return false }
+        guard let storage = editor.textView.textStorage, let rendering = editor.applier.rendering,
+              rendering.version == editor.version, rendering.utf16Length == storage.length
+        else { return false }
         let theme = editor.applier.theme
         let paragraph = theme.source[.paragraphStyle] as? NSParagraphStyle
+        var muted = [Bool](repeating: false, count: storage.length)
+        for mark in SourceMarkers.ranges(in: rendering.plan, text: storage.mutableString) {
+            for index in mark.location..<min(mark.end, storage.length) { muted[index] = true }
+        }
         var plain = true
-        storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) { attributes, _, stop in
+        storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) { attributes, range, stop in
             let colour = attributes[.foregroundColor] as? NSColor
             let styled = attributes[.anclaBlock] != nil || attributes[.anclaTaskBox] != nil
                 || attributes[.anclaLink] != nil || attributes[.anclaCodeSpan] != nil || attributes[.kern] != nil
                 || attributes[.underlineStyle] != nil || attributes[.strikethroughStyle] != nil
+            let wrongColour = (range.location..<NSMaxRange(range)).contains { index in
+                colour != (muted[index] ? theme.muted : theme.ink)
+            }
             if attributes[.font] as? NSFont != theme.sourceFont || attributes[.paragraphStyle] as? NSParagraphStyle != paragraph
-                || styled || (colour != theme.ink && colour != theme.muted) {
+                || styled || wrongColour {
                 plain = false
                 stop.pointee = true
             }
@@ -1342,7 +1351,7 @@ enum SnapshotMode {
             let runs: [(name: String, note: String, after: String?, erasing: Bool, source: Bool)] = [
                 ("long", "long", nil, false, false), ("table", "table", nil, false, false),
                 ("table-cell", "table", "| 10", true, false), ("code", "code", nil, false, false),
-                ("source-long", "long", nil, false, true),
+                ("source-long", "long", nil, false, true), ("source-huge", "huge", nil, false, true),
             ]
             for run in runs {
                 workspace.openNote(path: "\(run.note).md")
@@ -1351,7 +1360,11 @@ enum SnapshotMode {
                 await settle(editor)
                 let probe = PerfProbe()
                 PerfProbe.shared = probe
-                await probe.run(on: editor, count: 200, interval: .milliseconds(80), output: output, name: run.name,
+                // The megabyte note takes longer to parse than a keystroke interval: keys come slower, so each
+                // rendering is applied and measured.
+                let huge = run.note == "huge"
+                await probe.run(on: editor, count: huge ? 30 : 200, interval: .milliseconds(huge ? 1500 : 80),
+                                output: output, name: run.name,
                                 after: run.after, erasing: run.erasing)
                 PerfProbe.shared = nil
             }
