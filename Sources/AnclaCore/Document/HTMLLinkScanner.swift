@@ -110,11 +110,15 @@ enum HTMLLinkScanner {
     ) -> Int? {
         let needle = Array(needle.utf8)
         var index = from
-        while index + needle.count <= range.end {
-            let candidate = bytes[index..<(index + needle.count)]
-            let matches = ignoringCase
-                ? candidate.map(lower).elementsEqual(needle.map(lower)) : candidate.elementsEqual(needle)
-            if matches { return index }
+        let wanted = ignoringCase ? needle.map(lower) : needle
+        while index + wanted.count <= range.end {
+            var offset = 0
+            while offset < wanted.count {
+                let byte = bytes[index + offset]
+                guard (ignoringCase ? lower(byte) : byte) == wanted[offset] else { break }
+                offset += 1
+            }
+            if offset == wanted.count { return index }
             index += 1
         }
         return nil
