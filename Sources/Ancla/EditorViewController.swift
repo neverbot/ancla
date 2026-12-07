@@ -604,7 +604,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     /// changes height.
     private func colourMarks(_ rendering: EditorRendering, in storage: NSTextStorage) {
         let text = storage.mutableString
-        let marks = SourceMarkers.ranges(in: rendering.plan, text: text)
+        // Listed by the background render while the source view shows; listed here once when it opens.
+        let marks = rendering.sourceMarks ?? SourceMarkers.ranges(in: rendering.plan, text: text)
         var ranges: [UTF16Range] = []
         if marksNeedFullApply {
             ranges = [UTF16Range(location: 0, length: storage.length)]
@@ -649,7 +650,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         guard session.notice?.hidesText != true, let storage = textView.textStorage else { return }
         let request = RenderRequest(
             version: version, text: storage.string, notePath: session.path, index: index,
-            hidesHeadingMarkers: applier.theme.theme.typography.hidesHeadingMarkers)
+            hidesHeadingMarkers: applier.theme.theme.typography.hidesHeadingMarkers,
+            listsSourceMarks: mode == .source)
         renderer.announce(version)
         let renderer = renderer
         Task { [weak self] in

@@ -20,6 +20,27 @@ import Testing
         #expect(rendering?.utf16Length == 20)
     }
 
+    @Test func listsSourceMarksWhenAsked() async {
+        let renderer = BackgroundRenderer()
+        let text = "# Title *a* $x$\n"
+        let request = RenderRequest(version: 1, text: text, notePath: "a.md", index: nil, hidesHeadingMarkers: true,
+                                    listsSourceMarks: true)
+        let rendering = await renderer.render(request)
+        let marks = rendering?.sourceMarks
+        let expected = rendering.map { SourceMarkers.ranges(in: $0.plan, text: text as NSString) }
+        let count = marks?.count
+        #expect(marks == expected)
+        #expect(count == 5)
+    }
+
+    @Test func listsNoSourceMarksByDefault() async {
+        let renderer = BackgroundRenderer()
+        let request = RenderRequest(version: 1, text: "# Title\n", notePath: "a.md", index: nil, hidesHeadingMarkers: true)
+        let rendering = await renderer.render(request)
+        let listed = rendering?.sourceMarks != nil
+        #expect(!listed)
+    }
+
     @Test func checksAnchorsOfTheNoteAgainstItsCurrentText() async {
         let renderer = BackgroundRenderer()
         let text = "# Typed just now\n\n[here](#typed-just-now) [there](#elsewhere)\n"

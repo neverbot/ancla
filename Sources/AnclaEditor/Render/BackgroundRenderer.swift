@@ -29,8 +29,9 @@ public actor BackgroundRenderer {
         let imagePaths = plan.images.map { image in
             request.index.flatMap { ImageSource.loadablePath($0.check(image.link, from: request.notePath).resolution) }
         }
+        let marks = request.listsSourceMarks ? SourceMarkers.ranges(in: plan, text: request.text as NSString) : nil
         return EditorRendering(
             version: request.version, utf16Length: request.text.utf16.count, plan: plan, linkChecks: checks,
-            imagePaths: imagePaths, duration: clock.now - start)
+            imagePaths: imagePaths, sourceMarks: marks, duration: clock.now - start)
     }
 }

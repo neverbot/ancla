@@ -11,13 +11,19 @@ public struct RenderRequest: Sendable {
     /// Links are checked against it; nil while the folder has no index.
     public let index: RepositoryIndex?
     public let hidesHeadingMarkers: Bool
+    /// The rendering lists the ranges the source view shows muted.
+    public let listsSourceMarks: Bool
 
-    public init(version: Int, text: String, notePath: String, index: RepositoryIndex?, hidesHeadingMarkers: Bool) {
+    public init(
+        version: Int, text: String, notePath: String, index: RepositoryIndex?, hidesHeadingMarkers: Bool,
+        listsSourceMarks: Bool = false
+    ) {
         self.version = version
         self.text = text
         self.notePath = notePath
         self.index = index
         self.hidesHeadingMarkers = hidesHeadingMarkers
+        self.listsSourceMarks = listsSourceMarks
     }
 }
 
@@ -31,12 +37,15 @@ public struct EditorRendering: Sendable {
     /// Parallel to `plan.images`: the path to read for each image that may be drawn (`ImageSource.loadablePath`),
     /// nil for the others and while no index is available.
     public let imagePaths: [String?]
+    /// `SourceMarkers.ranges` of the plan, when the request asked for them.
+    public let sourceMarks: [UTF16Range]?
     public let duration: Duration
 
     public init(
         version: Int, utf16Length: Int, plan: StylePlan, linkChecks: [RepositoryIndex.LinkCheck?],
-        imagePaths: [String?] = [], duration: Duration
+        imagePaths: [String?] = [], sourceMarks: [UTF16Range]? = nil, duration: Duration
     ) {
+        self.sourceMarks = sourceMarks
         self.version = version
         self.utf16Length = utf16Length
         self.plan = plan
