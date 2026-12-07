@@ -17,7 +17,9 @@ enum WikiLinkScanner {
     /// Scans the half-open `range` of `bytes`. Callers pass `excluded` ranges for code, math
     /// and real links; any link overlapping one of them is skipped. Backslash-escaped
     /// openings are not links. Nothing before `range.start` is read.
-    static func scan(_ bytes: [UInt8], in range: ByteRange, excluding excluded: [ByteRange]) -> [WikiLink] {
+    static func scan<Bytes: RandomAccessCollection>(
+        _ bytes: Bytes, in range: ByteRange, excluding excluded: [ByteRange]
+    ) -> [WikiLink] where Bytes.Element == UInt8, Bytes.Index == Int {
         precondition(range.start >= 0 && range.end <= bytes.count)
         let excluded = ByteRangeSet(excluded)
         let open = UInt8(ascii: "["), close = UInt8(ascii: "]")

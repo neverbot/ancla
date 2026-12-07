@@ -54,6 +54,18 @@ import Testing
         #expect(backlinks == ["a.md"])
     }
 
+    @Test func linksBetweenDollarsAreIndexed() {
+        let snapshot = RepositorySnapshot(files: ["a.md", "b.md", "c.md"], directories: [])
+        let markdown = "# A\n\nUse $HOME, $[b](b.md)$ and [c $x](c.md) y$, then $z$.\n"
+        let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "a.md" ? markdown : "# N\n").utf8) }
+        let toB = index.backlinks(to: "b.md").map(\.source)
+        let toC = index.backlinks(to: "c.md").map(\.source)
+        let math = index.notes["a.md"]?.summary.math.count
+        #expect(toB == ["a.md"])
+        #expect(toC == ["a.md"])
+        #expect(math == 1)
+    }
+
     @Test func linksWithUnescapedSpacesAreReported() {
         let snapshot = RepositorySnapshot(files: ["a.md", "other note.md"], directories: [])
         let markdown = "# A\n\nSee [Other note](./other note.md) and [b](b.md).\n"

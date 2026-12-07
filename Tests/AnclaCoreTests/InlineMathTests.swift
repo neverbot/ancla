@@ -152,4 +152,89 @@ import Testing
         let math = MarkdownDocument("$$\nx^2\n$$\n").math
         #expect(math == [MathSpan(isDisplay: true, range: ByteRange(0, 9))])
     }
+
+    @Test func aSpanAroundALinkWithValidDelimitersIsNotMath() {
+        let document = MarkdownDocument("$[x](u)$")
+        #expect(document.math.isEmpty)
+        #expect(document.links == [Link(kind: .inline, destination: "u", range: ByteRange(1, 7))])
+    }
+
+    @Test func dollarsAroundALinkInProseAreNotMath() {
+        let document = MarkdownDocument("use $HOME and then [this note](x.md) with $PATH")
+        #expect(document.math.isEmpty)
+        #expect(document.links == [Link(kind: .inline, destination: "x.md", range: ByteRange(19, 36))])
+    }
+
+    @Test func aDollarInLinkTextDoesNotPairWithOneOutside() {
+        let document = MarkdownDocument("[a $x](u) b$")
+        #expect(document.math.isEmpty)
+        #expect(document.links == [Link(kind: .inline, destination: "u", range: ByteRange(0, 9))])
+    }
+
+    @Test func mathOnBothSidesOfALinkIsKept() {
+        let document = MarkdownDocument("$x$ and [l](u) and $y$")
+        #expect(document.math.map(\.range) == [ByteRange(0, 3), ByteRange(19, 22)])
+        #expect(document.links == [Link(kind: .inline, destination: "u", range: ByteRange(8, 14))])
+    }
+
+    @Test func mathInsideLinkTextIsKept() {
+        let document = MarkdownDocument("[a $x$ b](u)")
+        #expect(document.math.map(\.range) == [ByteRange(3, 6)])
+        #expect(document.links == [Link(kind: .inline, destination: "u", range: ByteRange(0, 12))])
+    }
+
+    @Test func aSpanAroundAnImageAutolinkOrWikiLinkIsNotMath() {
+        let image = MarkdownDocument("$![i](p.png)$")
+        let autolink = MarkdownDocument("$<https://example.com>$")
+        let wiki = MarkdownDocument("$[[Guide]]$")
+        let display = MarkdownDocument("$$[x](u)$$")
+        #expect(image.math.isEmpty)
+        #expect(autolink.math.isEmpty)
+        #expect(wiki.math.isEmpty)
+        #expect(display.math.isEmpty)
+        #expect(image.links == [Link(kind: .image, destination: "p.png", range: ByteRange(1, 12))])
+        #expect(autolink.links == [Link(kind: .autolink, destination: "https://example.com", range: ByteRange(1, 22))])
+        #expect(wiki.links == [Link(kind: .wiki, destination: "Guide", range: ByteRange(1, 10))])
+        #expect(display.links == [Link(kind: .inline, destination: "u", range: ByteRange(2, 8))])
+    }
+
+    @Test func aSpanAroundADefinedReferenceIsNotMath() {
+        let document = MarkdownDocument("$a [r] b$ and $[s][r]$\n\n[r]: r.md\n")
+        #expect(document.math.isEmpty)
+        let links = document.links.map { document.text.substring($0.range) }
+        #expect(links == ["[r]", "[s][r]"])
+    }
+
+    @Test func bracketsWithoutADefinitionStayInMath() {
+        #expect(mathRanges("$a [r] b$") == [ByteRange(0, 9)])
+        #expect(mathRanges("$f[x]$") == [ByteRange(0, 6)])
+    }
+
+    @Test func aCodeSpanWinsOverAnEarlierDollar() {
+        let parser = MarkdownParser()
+        let text = SourceText("$a `b$ c` $d$")
+        let root = parser.parse(text).root
+        let math = root.descendants(ofKind: "latex_block").map { text.substring($0.range) }
+        let code = root.descendants(ofKind: "code_span").map { text.substring($0.range) }
+        #expect(math == ["$d$"])
+        #expect(code == ["`b$ c`"])
+    }
+
+    @Test func runsOfThreeOrMoreDollarsNeverOpen() {
+        #expect(mathRanges("$$$x$$$").isEmpty)
+        #expect(mathRanges("$$$x$").isEmpty)
+        #expect(mathRanges("$$$$x$$$$").isEmpty)
+    }
+
+    @Test func manyDollarsAroundLinksParseInBoundedTime() {
+        let markdown = String(repeating: "$a [l](u) b$ [c $d](u) e$ $[[w]]$ $x$ ", count: 2_000)
+        let clock = ContinuousClock()
+        var document: MarkdownDocument?
+        let elapsed = clock.measure { document = MarkdownDocument(markdown) }
+        let math = document?.math.count ?? 0
+        let links = document?.links.count ?? 0
+        #expect(math == 2_000)
+        #expect(links == 6_000)
+        #expect(elapsed < .seconds(8))
+    }
 }

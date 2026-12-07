@@ -295,6 +295,14 @@ import Testing
         #expect(mathText == ["$x$"])
     }
 
+    @Test func dollarsAroundALinkStyleTheLink() {
+        let (plan, text) = plan("$[x](u.md)$ and $y$\n")
+        let links = strings(plan.links.map(\.textRange), in: text)
+        let math = strings(plan.runs.filter { $0.role == .math }.map(\.range), in: text)
+        #expect(links == ["x"])
+        #expect(math == ["$y$"])
+    }
+
     @Test func escapesInsideDestinationsAndTitlesAreHidden() {
         let (plan, text) = plan("[a](x\\_y.md \"t\\\"\") ![b](p\\_q.png)\n")
         let escapes = plan.markers.filter { $0.kind == .escape }.count

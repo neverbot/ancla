@@ -14,7 +14,8 @@ import CTreeSitterMarkdownInline
 ///
 /// 1. With every `$` replaced by a byte the grammar gives no meaning to, which shows the `$` that are literal: in
 ///    code spans, autolinks, raw HTML, link destinations and titles, or backslash-escaped.
-/// 2. With the `$` of the pairs that follow the dollar rules (see `dollarMathPairs`) put back.
+/// 2. With the `$` of the pairs that follow the dollar rules (see `dollarMathPairs`) and hold no part of a link of
+///    the first parse put back.
 /// 3. Only when the grammar pairs those `$` differently, with the pairs it disagrees on replaced as well.
 ///
 /// The replacement keeps byte offsets, so node ranges are the text's.
@@ -37,6 +38,21 @@ public final class MarkdownParser {
     private let escapeSymbols: Set<TSSymbol>
     /// Inline nodes in which a `$` is literal text.
     private let literalSymbols: Set<TSSymbol>
+    /// Inline nodes that are always links.
+    private let linkSymbols: Set<TSSymbol>
+    /// Inline nodes that are links when their label has a definition, or an image with a destination.
+    private let referenceSymbols: Set<TSSymbol>
+    private let imageSymbols: Set<TSSymbol>
+    private let destinationSymbols: Set<TSSymbol>
+    /// The children holding a reference's label: `link_label`, else `link_text` or `image_description`.
+    private let labelSymbols: Set<TSSymbol>
+    private let textLabelSymbols: Set<TSSymbol>
+    /// Inline nodes whose text is not prose, so `[[…]]` inside them is not a wiki link.
+    private let notProseSymbols: Set<TSSymbol>
+    private let definitionSymbols: Set<TSSymbol>
+    private let definitionLabelSymbols: Set<TSSymbol>
+    /// Normalised labels of the link reference definitions of the text being parsed, when it holds a `$`.
+    private var definedLabels: Set<String> = []
 
     /// The most times one inline region was parsed during the last `parse`.
     private(set) var mostInlineParses = 0
@@ -50,6 +66,17 @@ public final class MarkdownParser {
         escapeSymbols = Self.symbols(["backslash_escape"], in: inline)
         literalSymbols = Self.symbols(["code_span", "uri_autolink", "email_autolink", "html_tag", "link_destination",
                                        "link_title"], in: inline)
+        linkSymbols = Self.symbols(["inline_link", "uri_autolink", "email_autolink"], in: inline)
+        referenceSymbols = Self.symbols(["full_reference_link", "collapsed_reference_link", "shortcut_link"], in: inline)
+        imageSymbols = Self.symbols(["image"], in: inline)
+        destinationSymbols = Self.symbols(["link_destination"], in: inline)
+        labelSymbols = Self.symbols(["link_label"], in: inline)
+        textLabelSymbols = Self.symbols(["link_text", "image_description"], in: inline)
+        notProseSymbols = Self.symbols(["code_span", "uri_autolink", "email_autolink", "html_tag", "inline_link"],
+                                       in: inline)
+        let block = tree_sitter_markdown()
+        definitionSymbols = Self.symbols(["link_reference_definition"], in: block)
+        definitionLabelSymbols = Self.symbols(["link_label"], in: block)
     }
 
     /// Every named symbol of `language` called by one of `names`, aliases included.
@@ -78,16 +105,19 @@ public final class MarkdownParser {
         guard text.bytes.contains(UInt8(ascii: "$")) else {
             return text.bytes.withUnsafeBufferPointer { buffer in
                 buffer.withMemoryRebound(to: CChar.self) { characters in
-                    parse(Source(text: characters.baseAddress, writable: nil, length: UInt32(characters.count)))
+                    parse(Source(text: characters.baseAddress, writable: nil, original: buffer,
+                                 length: UInt32(characters.count)))
                 }
             }
         }
         var working = text.bytes
-        return working.withUnsafeMutableBufferPointer { buffer in
-            buffer.withMemoryRebound(to: CChar.self) { characters in
-                let base = characters.baseAddress
-                return parse(Source(text: base.map { UnsafePointer($0) }, writable: base,
-                                    length: UInt32(characters.count)))
+        return text.bytes.withUnsafeBufferPointer { original in
+            working.withUnsafeMutableBufferPointer { buffer in
+                buffer.withMemoryRebound(to: CChar.self) { characters in
+                    let base = characters.baseAddress
+                    return parse(Source(text: base.map { UnsafePointer($0) }, writable: base, original: original,
+                                        length: UInt32(characters.count)))
+                }
             }
         }
     }
@@ -102,17 +132,24 @@ public final class MarkdownParser {
         defer { ts_tree_delete(blockTree) }
         let blockRoot = ts_tree_root_node(blockTree)
         var flags = Flags(hasError: ts_node_has_error(blockRoot), isTruncated: false)
+        definedLabels = source.writable == nil ? [] : definedLabels(blockRoot, source: source)
+        defer { definedLabels = [] }
         ts_parser_set_language(parser, tree_sitter_markdown_inline())
         let root = convertBlock(blockRoot, depth: 0, source: source, flags: &flags)
         return SyntaxTree(root: root, hasError: flags.hasError, isTruncated: flags.isTruncated)
     }
 
     /// The text being parsed. `writable` is a private copy of the document, present when the text holds a `$`,
-    /// whose `$` the inline parse overwrites.
+    /// whose `$` the inline parse overwrites; `original` is the text as given.
     private struct Source {
         let text: UnsafePointer<CChar>?
         let writable: UnsafeMutablePointer<CChar>?
+        let original: UnsafeBufferPointer<UInt8>
         let length: UInt32
+
+        func string(_ range: Range<Int>) -> String {
+            String(decoding: UnsafeBufferPointer(rebasing: original[range]), as: UTF8.self)
+        }
 
         func byte(_ offset: Int) -> UInt8 {
             UInt8(bitPattern: text![offset])
@@ -195,9 +232,13 @@ public final class MarkdownParser {
             flags.hasError = true
             return []
         }
-        let runs = dollarRuns(dollars, plainRoot: ts_tree_root_node(plain))
+        let plainRoot = ts_tree_root_node(plain)
+        let runs = dollarRuns(dollars, plainRoot: plainRoot)
+        let boundaries = linkBoundaries(plainRoot, region: Self.byteRange(node), source: source)
         ts_tree_delete(plain)
-        let pairs = Self.dollarMathPairs(runs, length: Int(source.length)) { source.byte($0) }
+        let pairs = Self.dollarMathPairs(runs, length: Int(source.length), linkBoundaries: boundaries) {
+            source.byte($0)
+        }
         for pair in pairs {
             for offset in pair.opening { writable[offset] = Self.dollarByte }
             for offset in pair.closing { writable[offset] = Self.dollarByte }
@@ -280,6 +321,83 @@ public final class MarkdownParser {
         return runs
     }
 
+    /// The normalised labels of the link reference definitions under the block tree's `root`, footnotes left out.
+    private func definedLabels(_ root: TSNode, source: Source) -> Set<String> {
+        var labels: Set<String> = []
+        var stack = [root]
+        while let node = stack.popLast() {
+            let count = ts_node_named_child_count(node)
+            if definitionSymbols.contains(ts_node_symbol(node)) {
+                for index in 0..<count {
+                    let child = ts_node_named_child(node, index)
+                    guard definitionLabelSymbols.contains(ts_node_symbol(child)) else { continue }
+                    let raw = source.string(Self.byteRange(child))
+                    if !DocumentBuilder.isFootnote(raw) { labels.insert(DocumentBuilder.normalizedLabel(raw)) }
+                    break
+                }
+                continue
+            }
+            for index in 0..<count {
+                stack.append(ts_node_named_child(node, index))
+            }
+        }
+        return labels
+    }
+
+    /// The sorted start and end offsets of the links in the region's tree without math: inline links, images,
+    /// autolinks, reference links whose label has a definition, and wiki links in `region`.
+    private func linkBoundaries(_ plainRoot: TSNode, region: Range<Int>, source: Source) -> [Int] {
+        var boundaries: [Int] = []
+        var notProse: [ByteRange] = []
+        var stack = [plainRoot]
+        while let node = stack.popLast() {
+            let symbol = ts_node_symbol(node)
+            let range = Self.byteRange(node)
+            let hasDestination = imageSymbols.contains(symbol) && child(of: node, in: destinationSymbols) != nil
+            if notProseSymbols.contains(symbol) || hasDestination {
+                notProse.append(ByteRange(range.lowerBound, range.upperBound))
+            }
+            if linkSymbols.contains(symbol) || hasDestination || isDefinedReference(node, symbol: symbol, source: source) {
+                boundaries.append(range.lowerBound)
+                boundaries.append(range.upperBound)
+            }
+            for index in 0..<ts_node_named_child_count(node) {
+                stack.append(ts_node_named_child(node, index))
+            }
+        }
+        let open = UInt8(ascii: "[")
+        if source.original[region].contains(open) {
+            let wikis = WikiLinkScanner.scan(source.original, in: ByteRange(region.lowerBound, region.upperBound),
+                                             excluding: notProse)
+            for wiki in wikis {
+                boundaries.append(wiki.range.start)
+                boundaries.append(wiki.range.end)
+            }
+        }
+        boundaries.sort()
+        return boundaries
+    }
+
+    /// Whether `node` is a reference link or image without destination whose label has a definition.
+    private func isDefinedReference(_ node: TSNode, symbol: TSSymbol, source: Source) -> Bool {
+        guard referenceSymbols.contains(symbol) || imageSymbols.contains(symbol), !definedLabels.isEmpty else {
+            return false
+        }
+        guard let label = child(of: node, in: labelSymbols) ?? child(of: node, in: textLabelSymbols) else {
+            return false
+        }
+        let raw = source.string(Self.byteRange(label))
+        return !DocumentBuilder.isFootnote(raw) && definedLabels.contains(DocumentBuilder.normalizedLabel(raw))
+    }
+
+    private func child(of node: TSNode, in symbols: Set<TSSymbol>) -> TSNode? {
+        for index in 0..<ts_node_named_child_count(node) {
+            let child = ts_node_named_child(node, index)
+            if symbols.contains(ts_node_symbol(child)) { return child }
+        }
+        return nil
+    }
+
     /// The math the grammar found under `root`, as delimiter pairs. A missing closing delimiter is an empty range.
     private func mathPairs(_ root: TSNode) -> Set<DollarPair> {
         var pairs: Set<DollarPair> = []
@@ -314,8 +432,10 @@ public final class MarkdownParser {
 
     /// Pairs `$` runs (sorted, non-overlapping) in document order. A run of one or two `$` opens, and pairs with the
     /// next run of its length when the two follow the dollar rules; otherwise it is skipped and the next run opens.
-    /// Runs between a pair's delimiters are part of its content.
-    static func dollarMathPairs(_ runs: [Range<Int>], length: Int, byte: (Int) -> UInt8) -> [DollarPair] {
+    /// Runs between a pair's delimiters are part of its content. A pair never holds a link's start or end, given in
+    /// `linkBoundaries` (sorted): math lies wholly inside or outside every link.
+    static func dollarMathPairs(_ runs: [Range<Int>], length: Int, linkBoundaries: [Int] = [],
+                                byte: (Int) -> UInt8) -> [DollarPair] {
         let runs = runs.filter { !$0.isEmpty }
         var nextOfSameLength = [Int?](repeating: nil, count: runs.count)
         var latest: [Int: Int] = [:]
@@ -327,7 +447,8 @@ public final class MarkdownParser {
         var index = 0
         while index < runs.count {
             if runs[index].count <= 2, let partner = nextOfSameLength[index],
-               isMath(opening: runs[index], closing: runs[partner], length: length, byte: byte) {
+               isMath(opening: runs[index], closing: runs[partner], length: length, byte: byte),
+               !holdsBoundary(linkBoundaries, after: runs[index].lowerBound, before: runs[partner].upperBound) {
                 pairs.append(DollarPair(opening: runs[index], closing: runs[partner]))
                 index = partner + 1
             } else {
@@ -335,6 +456,16 @@ public final class MarkdownParser {
             }
         }
         return pairs
+    }
+
+    /// Whether some offset of `boundaries` (sorted) lies strictly between `start` and `end`.
+    private static func holdsBoundary(_ boundaries: [Int], after start: Int, before end: Int) -> Bool {
+        var low = 0, high = boundaries.count
+        while low < high {
+            let middle = (low + high) / 2
+            if boundaries[middle] > start { high = middle } else { low = middle + 1 }
+        }
+        return low < boundaries.count && boundaries[low] < end
     }
 
     /// The dollar rules for unescaped delimiters. They enclose some text. For single `$`, the opening one is
