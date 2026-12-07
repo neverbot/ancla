@@ -63,6 +63,36 @@ import Testing
         #expect(starts == ["<img", "<a h", "<IMG", "<a t", "<img", "<a h"])
     }
 
+    @Test func linksWithSpacesInTheirDestinationAreFound() {
+        let markdown = """
+        [Other note](./other note.md) and ![Shot 1](./Shot 1.png).
+        Fine: [t](a.md "title") [u](<a b.md>) [v](a.md 'x') [w](a.md (x)) `[c](d e)` [ok](ok.md) $[m](a b)$
+        \\[esc](a b) [x [y] z](q r) [more](a.md "t" more) [[wiki note]](a b) [tab](a\tb)
+
+            [indented](a b)
+
+        ```
+        [fenced](a b)
+        ```
+
+        | [cell](c d) | <a title="[h](a b)">h</a> |
+        |---|---|
+        """
+        let document = MarkdownDocument(markdown)
+        let found = document.summary.unescapedSpaces
+        let destinations = found.map(\.destination)
+        let kinds = found.map(\.kind)
+        let texts = found.map { document.text.substring($0.range) }
+        let lines = found.map { document.text.line(ofByte: $0.range.start) }
+        #expect(destinations == ["./other note.md", "./Shot 1.png", "q r", "a.md \"t\" more", "a\tb", "c d"])
+        #expect(kinds == [.inline, .image, .inline, .inline, .inline, .inline])
+        #expect(texts.first == "[Other note](./other note.md)")
+        #expect(texts.dropFirst().first == "![Shot 1](./Shot 1.png)")
+        #expect(lines == [1, 1, 3, 3, 3, 11])
+        let linkDestinations = document.links.map(\.destination)
+        #expect(!linkDestinations.contains("./other note.md"))
+    }
+
     @Test func linksInsideHeadingsQuotesAndTablesAreFound() {
         let document = MarkdownDocument("# See [h](h.md)\n\n> [q](q.md)\n\n| [t](t.md) |\n|---|\n")
         #expect(document.links.map(\.destination) == ["h.md", "q.md", "t.md"])

@@ -62,6 +62,9 @@ public struct DocumentSummary: Sendable {
     public let headings: [Heading]
     /// Every link in document order.
     public let links: [Link]
+    /// Text shaped like an inline link or image whose destination holds an unescaped space, which markdown reads as
+    /// plain text, in document order. The destination is the text between the parentheses, trimmed.
+    public let unescapedSpaces: [Link]
     public let tasks: [TaskItem]
     public let codeBlocks: [CodeBlock]
     public let math: [MathSpan]
@@ -100,7 +103,7 @@ public struct MarkdownDocument: Sendable {
         self.summary = DocumentSummary(
             byteCount: text.bytes.count, lines: text.lines, hasSyntaxErrors: tree.hasError,
             isTruncated: tree.isTruncated, frontMatter: builder.frontMatter, headings: builder.headings,
-            links: builder.finishLinks(), tasks: builder.tasks, codeBlocks: builder.codeBlocks, math: builder.math)
+            links: builder.finishLinks(), unescapedSpaces: builder.unescapedSpaces, tasks: builder.tasks, codeBlocks: builder.codeBlocks, math: builder.math)
     }
 
     public init(_ string: String) {
@@ -115,6 +118,7 @@ struct DocumentBuilder {
     var tasks: [TaskItem] = []
     var codeBlocks: [CodeBlock] = []
     var math: [MathSpan] = []
+    var unescapedSpaces: [Link] = []
     private var links: [Link] = []
     private var references: [(label: String, range: ByteRange, kind: Link.Kind)] = []
     private var wikiRanges: [ByteRange] = []
@@ -218,6 +222,8 @@ struct DocumentBuilder {
                 wikiRanges.append(wiki.range)
                 links.append(Link(kind: wiki.isEmbed ? .wikiEmbed : .wiki, destination: wiki.target, range: wiki.range))
             }
+            excluded += wikiRanges
+            unescapedSpaces += UnescapedSpaceScanner.scan(text.bytes, in: node.range, excluding: excluded)
         default:
             break
         }

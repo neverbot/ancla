@@ -12,6 +12,7 @@ enum Localized {
         case .outsideRepository: String(localized: "This link points outside the notes folder.")
         case .ambiguous: String(localized: "Several notes have this name.")
         case .missingAnchor: String(localized: "The note has no heading with this anchor.")
+        case .unescapedSpace: String(localized: "The path has a space, so this is not a link. Put the path inside < >.")
         }
     }
 

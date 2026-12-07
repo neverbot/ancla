@@ -77,6 +77,7 @@
 "This link points outside the notes folder." = "Este enlace apunta fuera de la carpeta de notas.";
 "Several notes have this name." = "Hay varias notas con este nombre.";
 "The note has no heading with this anchor." = "La nota no tiene ningún título que coincida con este enlace.";
+"The path has a space, so this is not a link. Put the path inside < >." = "La ruta tiene un espacio, así que no es un enlace. Pon la ruta entre < >.";
 "Links of this kind do not open." = "Los enlaces de este tipo no se abren.";
 "Shows the file in Finder." = "Muestra el archivo en el Finder.";
 

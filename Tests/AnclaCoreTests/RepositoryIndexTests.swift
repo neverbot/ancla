@@ -54,6 +54,29 @@ import Testing
         #expect(backlinks == ["a.md"])
     }
 
+    @Test func linksWithUnescapedSpacesAreReported() {
+        let snapshot = RepositorySnapshot(files: ["a.md", "other note.md"], directories: [])
+        let markdown = "# A\n\nSee [Other note](./other note.md) and [b](b.md).\n"
+        let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "a.md" ? markdown : "# O\n").utf8) }
+        let found = index.unescapedSpaces
+        let destinations = found.map(\.link.destination)
+        let problems = found.map(\.problem)
+        let lines = found.map(\.line)
+        let contexts = found.map(\.context)
+        let columns = found.map(\.column)
+        let resolutions = found.map(\.resolution)
+        #expect(destinations == ["./other note.md"])
+        #expect(problems == [.unescapedSpace])
+        #expect(lines == [3])
+        #expect(contexts == ["See [Other note](./other note.md) and [b](b.md)."])
+        #expect(columns == [4])
+        #expect(resolutions == [.note(path: "other note.md", fragment: nil)])
+        let linked = index.links.map(\.link.destination)
+        #expect(linked == ["b.md"])
+        let backlinks = index.backlinks(to: "other note.md").count
+        #expect(backlinks == 0)
+    }
+
     @Test func backlinks() {
         let sources = index().backlinks(to: "guides/setup.md").map(\.source)
         #expect(sources == ["guides/setup.md", "readme.md", "readme.md"])

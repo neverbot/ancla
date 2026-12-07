@@ -2,6 +2,8 @@ import Foundation
 
 public enum LinkProblem: String, Sendable, Codable {
     case missing, caseMismatch, outsideRepository, ambiguous, missingAnchor
+    /// Text shaped like a link whose destination holds an unescaped space: markdown reads it as plain text.
+    case unescapedSpace
 }
 
 /// Every note of a repository, parsed, and every link resolved. Notes keep what their text holds, not the text.
@@ -94,6 +96,10 @@ public struct RepositoryIndex: Sendable {
     public let unreadable: [UnreadableFile]
     /// Every link, by source path, then in document order.
     public let links: [ResolvedLink]
+    /// Text shaped like a link whose destination holds an unescaped space, by source path, then in document order.
+    /// Each has the problem `unescapedSpace` and the resolution its destination would have as a link. None is in
+    /// `links` or in backlinks.
+    public let unescapedSpaces: [ResolvedLink]
     /// Resolves links against `snapshot`.
     public let resolver: LinkResolver
     /// Note path → positions in `links` of the links that open it.
@@ -101,13 +107,14 @@ public struct RepositoryIndex: Sendable {
 
     private init(
         snapshot: RepositorySnapshot, notes: [String: Note], unreadable: [UnreadableFile], links: [ResolvedLink],
-        resolver: LinkResolver
+        unescapedSpaces: [ResolvedLink], resolver: LinkResolver
     ) {
         self.snapshot = snapshot
         self.resolver = resolver
         self.notes = notes
         self.unreadable = unreadable
         self.links = links
+        self.unescapedSpaces = unescapedSpaces
         var byTarget: [String: [Int]] = [:]
         for (position, link) in links.enumerated() {
             if case .note(let target, _) = link.resolution { byTarget[target, default: []].append(position) }
@@ -139,6 +146,7 @@ public struct RepositoryIndex: Sendable {
         let resolver = LinkResolver(snapshot: snapshot)
         var notes: [String: Note] = [:]
         var contexts: [String: [LinkContext]] = [:]
+        var spaceContexts: [String: [LinkContext]] = [:]
         var unreadable: [UnreadableFile] = []
         for path in snapshot.files where LinkResolver.isMarkdown(path) {
             let data: Data
@@ -162,9 +170,11 @@ public struct RepositoryIndex: Sendable {
             let start = clock.now
             let document = MarkdownDocument(text: SourceText(string), parser: parser)
             notes[path] = Note(path: path, summary: document.summary, parseTime: clock.now - start)
-            contexts[path] = contextLines(of: document)
+            contexts[path] = contextLines(of: document.links, in: document.text)
+            spaceContexts[path] = contextLines(of: document.summary.unescapedSpaces, in: document.text)
         }
         var links: [ResolvedLink] = []
+        var unescapedSpaces: [ResolvedLink] = []
         for path in notes.keys.sorted() {
             guard let summary = notes[path]?.summary else { continue }
             let noteContexts = contexts[path] ?? []
@@ -176,9 +186,19 @@ public struct RepositoryIndex: Sendable {
                     resolution: resolution, problem: problem(resolution, link: link, notes: notes),
                     context: context.line, column: context.column, excerpt: context.excerpt))
             }
+            let noteSpaceContexts = spaceContexts[path] ?? []
+            for (position, link) in summary.unescapedSpaces.enumerated() {
+                let context = noteSpaceContexts[position]
+                unescapedSpaces.append(ResolvedLink(
+                    source: path, link: link, line: summary.line(ofByte: link.range.start),
+                    resolution: resolver.resolve(link, from: path), problem: .unescapedSpace,
+                    context: context.line, column: context.column, excerpt: context.excerpt))
+            }
         }
         unreadable.sort { $0.path < $1.path }
-        return RepositoryIndex(snapshot: snapshot, notes: notes, unreadable: unreadable, links: links, resolver: resolver)
+        return RepositoryIndex(
+            snapshot: snapshot, notes: notes, unreadable: unreadable, links: links, unescapedSpaces: unescapedSpaces,
+            resolver: resolver)
     }
 
     /// Resolves a link of a note's current text, which may differ from the indexed one, against the indexed notes.
@@ -198,15 +218,15 @@ public struct RepositoryIndex: Sendable {
         let excerpt: LinkExcerpt
     }
 
-    /// The context of each link of `document`, in the order of its links: its line, its column and an excerpt
+    /// The context of each of `links`, found in `text`, in their order: its line, its column and an excerpt
     /// around it. Each line is read once, however many links start on it, and columns are counted forward from the
     /// previous link of the same line when it starts earlier.
-    static func contextLines(of document: MarkdownDocument) -> [LinkContext] {
-        let bytes = document.text.bytes
+    static func contextLines(of links: [Link], in text: SourceText) -> [LinkContext] {
+        let bytes = text.bytes
         var byLine: [Int: (start: Int, end: Int, context: String)] = [:]
         var lastColumn: [Int: (byte: Int, column: Int)] = [:]
-        return document.links.map { link in
-            let lineNumber = document.text.line(ofByte: link.range.start)
+        return links.map { link in
+            let lineNumber = text.line(ofByte: link.range.start)
             let line: (start: Int, end: Int, context: String)
             if let known = byLine[lineNumber] {
                 line = known

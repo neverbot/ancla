@@ -40,6 +40,37 @@ final class Capture: @unchecked Sendable {
         #expect(line == 3)
     }
 
+    @Test func scanReportsLinksWithUnescapedSpaces() throws {
+        let folder = try TemporaryFolder(files: [
+            "a.md": "# A\n\n[x](x.md) and ![Shot 1](./Shot 1.png)\n",
+            "Shot 1.png": "",
+        ])
+        defer { folder.remove() }
+        let capture = Capture()
+        let status = CLI.run(["scan", folder.url.path, "--json"], console: capture.console)
+        #expect(status == 0)
+        let json = try JSONSerialization.jsonObject(with: Data(capture.stdout.utf8)) as! [String: Any]
+        let counts = json["counts"] as! [String: Int]
+        #expect(counts["links"] == 1)
+        #expect(counts["brokenLinks"] == 2)
+        #expect(counts["unescapedSpaces"] == 1)
+        let broken = json["broken"] as! [[String: Any]]
+        let problems = broken.map { $0["problem"] as? String }
+        let destinations = broken.map { $0["destination"] as? String }
+        let contexts = broken.map { $0["context"] as? String }
+        let lines = broken.map { $0["line"] as? Int }
+        #expect(problems == ["missing", "unescapedSpace"])
+        #expect(destinations == ["x.md", "./Shot 1.png"])
+        #expect(contexts == ["[x](x.md) and ![Shot 1](./Shot 1.png)", "[x](x.md) and ![Shot 1](./Shot 1.png)"])
+        #expect(lines == [3, 3])
+
+        let text = Capture()
+        let textStatus = CLI.run(["scan", folder.url.path], console: text.console)
+        #expect(textStatus == 0)
+        let textLines = text.stdout.components(separatedBy: "\n")
+        #expect(textLines.contains("a.md:3  ./Shot 1.png  unescapedSpace"))
+    }
+
     @Test func scanListsUnreadableFilesWithTheirReason() throws {
         let folder = try TemporaryFolder(files: ["good.md": "# Good\n"])
         defer { folder.remove() }

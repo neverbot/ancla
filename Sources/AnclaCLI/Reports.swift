@@ -13,6 +13,9 @@ struct ScanReport: Encodable {
         var notes = 0, files = 0, unreadable = 0, syntaxErrors = 0
         var headings = 0, tasks = 0, codeBlocks = 0, math = 0, frontMatter = 0
         var links = 0, localLinks = 0, externalLinks = 0, wikiLinks = 0, brokenLinks = 0
+        /// Text shaped like a link that markdown reads as plain text because of an unescaped space; each is also
+        /// counted in `brokenLinks` and listed in `broken`, but not counted in `links`.
+        var unescapedSpaces = 0
     }
 
     struct Broken: Encodable {
@@ -22,8 +25,12 @@ struct ScanReport: Encodable {
         let problem: String
         /// For `caseMismatch`: the path as it is on disk; null otherwise.
         let actual: String?
+        /// The source line where the link starts, trimmed and cut as `RepositoryIndex.ResolvedLink.context` is.
+        let context: String
+        /// Where the link starts in its note, for ordering.
+        let offset: Int
 
-        enum CodingKeys: String, CodingKey { case source, line, destination, problem, actual }
+        enum CodingKeys: String, CodingKey { case source, line, destination, problem, actual, context }
 
         func encode(to encoder: Encoder) throws {
             var container = encoder.container(keyedBy: CodingKeys.self)
@@ -32,6 +39,7 @@ struct ScanReport: Encodable {
             try container.encode(destination, forKey: .destination)
             try container.encode(problem, forKey: .problem)
             try container.encode(actual, forKey: .actual)
+            try container.encode(context, forKey: .context)
         }
     }
 
@@ -97,9 +105,19 @@ struct ScanReport: Encodable {
                 var actual: String?
                 if case .caseMismatch(_, let real) = resolved.resolution { actual = real }
                 broken.append(Broken(source: resolved.source, line: resolved.line, destination: resolved.link.destination,
-                                     problem: problem.rawValue, actual: actual))
+                                     problem: problem.rawValue, actual: actual, context: resolved.context,
+                                     offset: resolved.link.range.start))
             }
         }
+        for lost in index.unescapedSpaces {
+            counts.unescapedSpaces += 1
+            counts.brokenLinks += 1
+            broken.append(Broken(source: lost.source, line: lost.line, destination: lost.link.destination,
+                                 problem: LinkProblem.unescapedSpace.rawValue, actual: nil, context: lost.context,
+                                 offset: lost.link.range.start))
+        }
+        // Both lists are by source, then in document order; sorting keeps that order for each.
+        broken.sort { ($0.source, $0.offset) < ($1.source, $1.offset) }
         let parse = index.notes.values.reduce(Duration.zero) { $0 + $1.parseTime }
         let slowest = Self.rank(index.notes.values.map {
             Slow(path: $0.path, bytes: $0.summary.byteCount, milliseconds: $0.parseTime.milliseconds)
