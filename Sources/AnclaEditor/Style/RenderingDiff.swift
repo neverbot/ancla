@@ -6,8 +6,10 @@ public protocol Shiftable: Equatable {
     func shifted(by delta: Int) -> Self
 }
 
-extension UTF16Range {
-    func shifted(by delta: Int) -> UTF16Range {
+extension UTF16Range: Shiftable {
+    public var span: UTF16Range { self }
+
+    public func shifted(by delta: Int) -> UTF16Range {
         UTF16Range(location: location + delta, length: length)
     }
 }

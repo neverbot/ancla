@@ -71,6 +71,27 @@ import Testing
         #expect(starts.offsets == [0, 2, 6])
     }
 
+    @Test func anEditAtTheStart() {
+        var starts = LineStarts("a\nb" as NSString)
+        let text = "\nxa\nb" as NSString
+        starts.apply(edit: UTF16Range(location: 0, length: 2), delta: 2, in: text)
+        #expect(starts.offsets == [0, 1, 4])
+    }
+
+    @Test func deletingEverything() {
+        var starts = LineStarts("a\r\nb\nc\r" as NSString)
+        let text = "" as NSString
+        starts.apply(edit: UTF16Range(location: 0, length: 0), delta: -7, in: text)
+        #expect(starts.offsets == [0])
+    }
+
+    @Test func theEndAfterATrailingCRLFIsTheLastLine() {
+        let starts = LineStarts("a\r\nb\r\n" as NSString)
+        let line = starts.line(containing: 6)
+        #expect(line == 3)
+        #expect(starts.isLineStart(6))
+    }
+
     @Test func incrementalEditsMatchACount() {
         let pieces = ["a", "\n", "\r", "\r\n", "bc", "", "\u{2029}", "é"]
         var generator = SeededGenerator(seed: 7)
