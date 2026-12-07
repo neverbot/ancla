@@ -8,15 +8,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The user's defaults; in snapshot mode a private domain emptied at each launch, so runs never depend on
     /// what the user saved.
     private static func makePreferences() -> Preferences {
+        #if ANCLA_DEVELOPMENT
         guard SnapshotMode.isActive else { return Preferences() }
         let name = "com.neverbot.ancla.snapshot"
         let defaults = UserDefaults(suiteName: name) ?? .standard
         defaults.removePersistentDomain(forName: name)
         return Preferences(defaults: defaults)
+        #else
+        return Preferences()
+        #endif
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        #if ANCLA_DEVELOPMENT
         if SnapshotMode.isActive { SnapshotMode.turnOffWindowAnimations() }
+        #endif
         FontRegistry.registerBundledFonts()
         NSApp.setActivationPolicy(.regular)
         // One note per window: no window tabs and no tab items in the menus.
@@ -32,7 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             workspace.restore()
         }
         NSApp.activate()
+        #if ANCLA_DEVELOPMENT
         SnapshotMode.runIfRequested()
+        #endif
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -54,7 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// With automatic saving on, the folder's changes are then committed and pushed: the app waits for that, never
     /// longer than `Workspace.quitLimit`.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        #if ANCLA_DEVELOPMENT
         if SnapshotMode.isActive, !SnapshotMode.quitsLikeTheApp { return .terminateNow }
+        #endif
         guard workspace.saveAllNotes() else { return .terminateCancel }
         let waits = workspace.saveBeforeQuit {
             NSApp.reply(toApplicationShouldTerminate: true)

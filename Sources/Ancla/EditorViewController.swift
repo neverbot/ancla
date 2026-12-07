@@ -674,10 +674,14 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             // The source view colours only the markers; the rendering is kept for headings to scroll to and for
             // the styles applied when the view closes.
             applier.adopt(rendering)
+            #if ANCLA_DEVELOPMENT
             let clock = ContinuousClock()
             let start = clock.now
+            #endif
             colourMarks(rendering, in: storage)
+            #if ANCLA_DEVELOPMENT
             PerfProbe.shared?.recordApply(clock.now - start)
+            #endif
             pendingEdits = nil
             if let target = pendingScroll {
                 pendingScroll = nil
@@ -703,13 +707,17 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             if !loaded.isEmpty { ranges += StyleApplier.imageRanges(in: rendering) { loaded.contains($0) } }
         }
         loadedImagePaths = []
+        #if ANCLA_DEVELOPMENT
         let clock = ContinuousClock()
         let start = clock.now
+        #endif
         applier.apply(rendering, revealed: revealed, ranges: ranges, to: storage)
         // Styles change line heights after the edit that laid the page out: a large edit (an undo that brings
         // back the whole note) would otherwise keep the page cut at the height of the unstyled text.
         if !ranges.isEmpty { relayOutViewport() }
+        #if ANCLA_DEVELOPMENT
         PerfProbe.shared?.recordApply(clock.now - start)
+        #endif
         needsFullApply = false
         pendingEdits = nil
         appliedRevealed = revealedRanges

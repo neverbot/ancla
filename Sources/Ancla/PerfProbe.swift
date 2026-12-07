@@ -1,7 +1,10 @@
+#if ANCLA_DEVELOPMENT
 import AppKit
 
 /// Development aid: with `ANCLA_PERF=1` in snapshot mode, types into the middle of a long note, a long table and a
-/// long code block, and writes how long each part of a keystroke takes to `<snapshot dir>/perf-<note>.txt`.
+/// long code block, and writes how long each part of a keystroke takes to `<snapshot dir>/perf-<note>.txt`. Timings
+/// come from an optimised build with the development aids compiled in:
+/// `scripts/build.sh -c release --product Ancla -Xswiftc -DANCLA_DEVELOPMENT`.
 @MainActor
 final class PerfProbe {
     nonisolated static var isRequested: Bool { ProcessInfo.processInfo.environment["ANCLA_PERF"] == "1" }
@@ -80,3 +83,4 @@ final class PerfProbe {
                       at(0.95), millis.last!)
     }
 }
+#endif

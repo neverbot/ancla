@@ -1,3 +1,4 @@
+#if ANCLA_DEVELOPMENT
 import AnclaEditor
 import AnclaGit
 import AppKit
@@ -10,6 +11,8 @@ import AppKit
 /// normal size with no pinned panels, and the step gets its own fresh copy of the fixture notes. `NN` is the
 /// step's place in the full list, so a file keeps its name when `ANCLA_SNAPSHOT_ONLY=<name>,<name>…` runs only the
 /// steps whose names contain one of the given words.
+///
+/// Compiled only into development builds: debug builds and `scripts/make-app.sh --development`.
 @MainActor
 enum SnapshotMode {
     /// What a step starts from.
@@ -1857,3 +1860,9 @@ enum SnapshotMode {
         }
     }
 }
+#else
+/// Release builds have no snapshot mode.
+enum SnapshotMode {
+    static let isActive = false
+}
+#endif

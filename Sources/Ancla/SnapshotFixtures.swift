@@ -1,3 +1,4 @@
+#if ANCLA_DEVELOPMENT
 import AnclaGit
 import AppKit
 
@@ -317,3 +318,4 @@ final class SnapshotGitHub: FormPoster, @unchecked Sendable {
         throw DeviceFlowError.network
     }
 }
+#endif

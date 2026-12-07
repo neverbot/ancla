@@ -122,12 +122,14 @@ final class TitlebarNavigation: NSTitlebarAccessoryViewController {
         setVisible(false)
     }
 
+    #if ANCLA_DEVELOPMENT
     /// Shows the arrows with no fade and no timer, for snapshots.
     func showForSnapshot() {
         hideTask?.cancel()
         hideTask = nil
         view.alphaValue = 1
     }
+    #endif
 
     private func setVisible(_ visible: Bool) {
         let target: CGFloat = visible ? 1 : 0

@@ -70,7 +70,12 @@ let package = Package(
         .executableTarget(name: "ancla-cli", dependencies: ["AnclaCLI"]),
         .target(name: "AnclaEditor", dependencies: ["AnclaCore"]),
         .target(name: "AnclaGit", dependencies: ["CLibgit2", "CLibgit2Options"]),
-        .executableTarget(name: "Ancla", dependencies: ["AnclaCore", "AnclaEditor", "AnclaGit"]),
+        // Snapshot mode and the performance probe exist in debug builds, and in release builds made with
+        // `-Xswiftc -DANCLA_DEVELOPMENT` (`scripts/make-app.sh --development`).
+        .executableTarget(
+            name: "Ancla", dependencies: ["AnclaCore", "AnclaEditor", "AnclaGit"],
+            swiftSettings: [.define("ANCLA_DEVELOPMENT", .when(configuration: .debug))]
+        ),
         .testTarget(name: "AnclaCoreTests", dependencies: ["AnclaCore", "AnclaCLI"]),
         .testTarget(name: "AnclaEditorTests", dependencies: ["AnclaEditor", "AnclaCore"]),
         .testTarget(name: "AnclaGitTests", dependencies: ["AnclaGit", "CLibgit2", "CLibgit2Options"]),

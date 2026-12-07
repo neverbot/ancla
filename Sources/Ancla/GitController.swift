@@ -733,6 +733,7 @@ final class GitController {
         return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1e18
     }
 
+    #if ANCLA_DEVELOPMENT
     // MARK: - Snapshots
 
     /// What the controller shows in a snapshot run.
@@ -767,6 +768,7 @@ final class GitController {
         canUndoMerge = state.canUndoMerge
         stillMarked = state.stillMarked
     }
+    #endif
 
     /// An error's message for the log. Library errors are redacted already.
     private nonisolated static func describe(_ error: any Error) -> String {

@@ -1,17 +1,26 @@
 #!/bin/bash
 # Builds Ancla.app with Command Line Tools only: release build, icon, bundle layout, fonts, translations, licence
 # notices, ad-hoc signature with the hardened runtime and the App Sandbox, verification.
-# usage: scripts/make-app.sh [--output <directory>]      # default: dist/
+# usage: scripts/make-app.sh [--output <directory>] [--development]      # default: dist/
+#
+# A release build has no snapshot mode and no performance probe. `--development` compiles them in (the
+# `ANCLA_DEVELOPMENT` condition), still optimised, for snapshots of the localised, sandboxed app and for timings:
+#   scripts/make-app.sh --development --output .build/run-app
+#   ANCLA_SNAPSHOT=<dir> .build/run-app/Ancla.app/Contents/MacOS/Ancla -AppleLanguages '(es)'
+# Switching between the two rebuilds the release tree.
 set -euo pipefail
 
+usage="usage: scripts/make-app.sh [--output <directory>] [--development]"
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out="$repo/dist"
+development=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --output)
-      [ $# -ge 2 ] || { echo "usage: scripts/make-app.sh [--output <directory>]" >&2; exit 2; }
+      [ $# -ge 2 ] || { echo "$usage" >&2; exit 2; }
       mkdir -p "$2"; out=$(cd "$2" && pwd); shift ;;
-    *) echo "usage: scripts/make-app.sh [--output <directory>]" >&2; exit 2 ;;
+    --development) development=1 ;;
+    *) echo "$usage" >&2; exit 2 ;;
   esac
   shift
 done
@@ -24,6 +33,7 @@ entitlements="$repo/packaging/ancla.entitlements"
 flags=(-c release --build-system native
   -Xswiftc -file-prefix-map -Xswiftc "$repo/Sources=Sources"
   -Xcc -ffile-prefix-map="$repo/Sources=Sources")
+[ "$development" = 0 ] || flags+=(-Xswiftc -DANCLA_DEVELOPMENT)
 (cd "$repo" && swift build "${flags[@]}" --product Ancla)
 bin_dir=$(cd "$repo" && swift build "${flags[@]}" --show-bin-path)
 
@@ -68,9 +78,13 @@ install_name_tool -add_rpath "@executable_path/../Frameworks" "$exe"
 outside=$({ otool -L "$exe" | tail -n +2 | awk '{print $1}' | grep -v -E '^(/System/Library/|/usr/lib/)' || true; })
 [ -z "$outside" ] || { echo "the executable links libraries outside the system: $outside" >&2; exit 1; }
 
-# 6. No absolute paths from this machine in the executable.
+# 6. No absolute paths from this machine in the executable, and in a release build no development aids.
 leaks=$(strings -a "$exe" | grep -c "$HOME" || true)
 [ "$leaks" = 0 ] || { echo "the executable contains $leaks strings with the home directory path" >&2; exit 1; }
+if [ "$development" = 0 ]; then
+  aids=$(strings -a "$exe" | grep -c -E 'ANCLA_(SNAPSHOT|PERF|MEMORY)' || true)
+  [ "$aids" = 0 ] || { echo "the release executable contains snapshot or probe code" >&2; exit 1; }
+fi
 
 # 7. Sign. The bundle holds no other code, so signing inside-out is signing the bundle (never --deep).
 codesign --force --options runtime --timestamp=none --entitlements "$entitlements" --sign - "$app"
