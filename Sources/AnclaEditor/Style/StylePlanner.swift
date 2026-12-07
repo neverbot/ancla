@@ -49,18 +49,32 @@ private struct PlanBuilder {
 
     /// Visits the tree in document order with an explicit stack, so nesting depth never grows the call stack.
     mutating func walk(_ root: SyntaxNode) {
-        var stack: [(node: SyntaxNode, parent: String, quoteDepth: Int)] = [(root, "", 0)]
-        while let (node, parent, quoteDepth) = stack.popLast() {
-            guard process(node, parent: parent, quoteDepth: quoteDepth) else { continue }
+        var stack: [(node: SyntaxNode, parent: String, quoteDepth: Int, containers: [Container])] = [(root, "", 0, [])]
+        while let (node, parent, quoteDepth, containers) = stack.popLast() {
+            guard process(node, parent: parent, quoteDepth: quoteDepth, containers: containers) else { continue }
             let depth = node.kind == "block_quote" ? quoteDepth + 1 : quoteDepth
+            var inner = containers
+            switch node.kind {
+            case "block_quote": inner.append(.quote)
+            case "list_item": inner.append(.listItem(width: listItemWidth(node, outer: containers)))
+            default: break
+            }
             for child in node.children.reversed() {
-                stack.append((child, node.kind, depth))
+                stack.append((child, node.kind, depth, inner))
             }
         }
     }
 
+    /// A block that other blocks sit in, as it shows at the start of each of its lines.
+    enum Container: Equatable {
+        /// A `>` with the blank after it.
+        case quote
+        /// The columns of blanks that continue a list item.
+        case listItem(width: Int)
+    }
+
     /// Plans one node; false when its children are not to be visited.
-    private mutating func process(_ node: SyntaxNode, parent: String, quoteDepth: Int) -> Bool {
+    private mutating func process(_ node: SyntaxNode, parent: String, quoteDepth: Int, containers: [Container]) -> Bool {
         switch node.kind {
         case "minus_metadata", "plus_metadata":
             frontMatter(node)
@@ -86,7 +100,7 @@ private struct PlanBuilder {
             fencedCode(node)
             return false
         case "indented_code_block":
-            indentedCode(node)
+            indentedCode(node, containers: containers)
             return false
         case "block_quote":
             blockQuote(node, depth: quoteDepth + 1)
@@ -226,50 +240,59 @@ private struct PlanBuilder {
 
     /// The node takes in the blank lines that follow the code; they belong to the page. The indentation that makes
     /// each line code hides, so the code starts where a fenced block's does.
-    private mutating func indentedCode(_ node: SyntaxNode) {
+    private mutating func indentedCode(_ node: SyntaxNode, containers: [Container]) {
         let code = withoutTrailingBlankLines(node.range)
         run(.codeBlock(language: nil), code)
-        // The node starts after the container's prefix (a quote's `>`, a list item's indentation), where the
-        // indentation of its first line begins; every line of the block has a prefix as wide.
-        let firstLine = lineStart(of: code.start)
-        let prefix = columns(from: firstLine, to: code.start)
-        var line = firstLine
+        var line = lineStart(of: code.start)
         while line < code.end {
-            if let indent = codeIndent(inLineAt: line, after: prefix) {
-                marker(.codeIndent, indent, owner: code, .hidden)
+            var cursor = LineCursor(index: line, end: contentEnd(ofLineAt: line))
+            if !containers.allSatisfy({ cursor.consume($0, bytes) }) {
+                // The block's first line may also hold a container's marker (`-     code`): the node starts where its
+                // indentation does.
+                guard line <= code.start else {
+                    line = lineEnd(after: line)
+                    continue
+                }
+                cursor = LineCursor(index: code.start, end: cursor.end, column: columns(from: line, to: code.start))
+            }
+            let start = cursor.index
+            if cursor.consumeBlanks(4, bytes) {
+                // A tab that reaches past the fourth column hides whole.
+                let end = cursor.isInsideTab ? cursor.index + 1 : cursor.index
+                if end > start { marker(.codeIndent, ByteRange(start, end), owner: code, .hidden) }
             }
             line = lineEnd(after: line)
         }
     }
 
-    /// The blanks worth four columns that follow the first `prefix` columns of the line starting at `start`; nil
-    /// when the line has no such blanks there. A tab reaches the next multiple of four columns.
-    private func codeIndent(inLineAt start: Int, after prefix: Int) -> ByteRange? {
-        let end = contentEnd(ofLineAt: start)
-        var index = start
-        var column = 0
-        while index < end, column < prefix {
-            column = advance(column, over: bytes[index])
-            index += 1
+    /// How many columns of blanks continue `item` on its later lines: the columns from where the item starts, after
+    /// the prefixes of `outer`, to its content. A marker followed by five blanks or more, or by nothing, is followed
+    /// by one column of them.
+    private func listItemWidth(_ item: SyntaxNode, outer: [Container]) -> Int {
+        guard let listMarker = item.children.first(where: { $0.kind.hasPrefix("list_marker_") }) else { return 2 }
+        let line = lineStart(of: listMarker.range.start)
+        let end = contentEnd(ofLineAt: line)
+        var cursor = LineCursor(index: line, end: end)
+        guard outer.allSatisfy({ cursor.consume($0, bytes) }) else { return 2 }
+        let itemStart = cursor.column
+        _ = cursor.skipBlanks(upTo: 3, bytes)
+        while cursor.index < end, !isBlank(bytes[cursor.index]) {
+            cursor.index += 1
+            cursor.column += 1
         }
-        guard column == prefix else { return nil }
-        let indentStart = index
-        while index < end, column < prefix + 4, isBlank(bytes[index]) {
-            column = advance(column, over: bytes[index])
-            index += 1
-        }
-        return column >= prefix + 4 ? ByteRange(indentStart, index) : nil
+        let markerEnd = cursor.column
+        let blanks = cursor.skipBlanks(upTo: Int.max, bytes)
+        if cursor.index >= end || blanks >= 5 { return markerEnd - itemStart + 1 }
+        return markerEnd + blanks - itemStart
     }
 
-    /// The columns between two offsets of one line.
+    /// The columns between two offsets of one line, with tab stops every four columns.
     private func columns(from start: Int, to end: Int) -> Int {
         var column = 0
-        for index in start..<end { column = advance(column, over: bytes[index]) }
+        for index in start..<end {
+            column = bytes[index] == UInt8(ascii: "\t") ? (column / 4 + 1) * 4 : column + 1
+        }
         return column
-    }
-
-    private func advance(_ column: Int, over byte: UInt8) -> Int {
-        byte == UInt8(ascii: "\t") ? (column / 4 + 1) * 4 : column + 1
     }
 
     /// Where a fence line's hidden part starts: the indentation before the delimiter hides with it, so the line takes
@@ -544,5 +567,77 @@ private struct PlanBuilder {
         while start < end, isBlank(bytes[start]) { start += 1 }
         while end > start, isBlank(bytes[end - 1]) { end -= 1 }
         return ByteRange(start, end)
+    }
+}
+
+/// A position in one line counted both in bytes and in columns, with tab stops every four columns. A tab can be
+/// partly consumed: the position is then inside it, on its byte.
+private struct LineCursor {
+    var index: Int
+    let end: Int
+    var column = 0
+    /// The position is inside the tab at `index`, past its first column.
+    private(set) var isInsideTab = false
+
+    init(index: Int, end: Int, column: Int = 0) {
+        self.index = index
+        self.end = end
+        self.column = column
+    }
+
+    private static let space = UInt8(ascii: " ")
+    private static let tab = UInt8(ascii: "\t")
+
+    /// Consumes `count` columns of blanks; false, consuming what there was, when the line has fewer.
+    mutating func consumeBlanks(_ count: Int, _ bytes: [UInt8]) -> Bool {
+        let target = column + count
+        while column < target {
+            guard index < end else { return false }
+            switch bytes[index] {
+            case Self.space:
+                column += 1
+                index += 1
+            case Self.tab:
+                let tabEnd = (column / 4 + 1) * 4
+                if tabEnd <= target {
+                    column = tabEnd
+                    index += 1
+                    isInsideTab = false
+                } else {
+                    column = target
+                    isInsideTab = true
+                }
+            default:
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Consumes up to `limit` columns of blanks and returns how many it consumed.
+    mutating func skipBlanks(upTo limit: Int, _ bytes: [UInt8]) -> Int {
+        let start = column
+        while index < end, bytes[index] == Self.space || bytes[index] == Self.tab {
+            let step = bytes[index] == Self.tab ? (column / 4 + 1) * 4 - column : 1
+            if column - start + step > limit { break }
+            _ = consumeBlanks(step, bytes)
+        }
+        return column - start
+    }
+
+    /// Consumes the prefix of `container` on this line; false when the line does not continue it.
+    mutating func consume(_ container: PlanBuilder.Container, _ bytes: [UInt8]) -> Bool {
+        switch container {
+        case .listItem(let width):
+            return consumeBlanks(width, bytes)
+        case .quote:
+            guard !isInsideTab else { return false }
+            _ = skipBlanks(upTo: 3, bytes)
+            guard !isInsideTab, index < end, bytes[index] == UInt8(ascii: ">") else { return false }
+            index += 1
+            column += 1
+            if index < end, bytes[index] == Self.space || bytes[index] == Self.tab { _ = consumeBlanks(1, bytes) }
+            return true
+        }
     }
 }

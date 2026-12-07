@@ -217,6 +217,41 @@ import Testing
         #expect(covered == ["    a\n    b\n"])
     }
 
+    func codeIndents(_ markdown: String) -> (locations: [Int], marks: [String]) {
+        let (plan, text) = plan(markdown)
+        let indents = plan.markers.filter { $0.kind == .codeIndent }
+        return (indents.map(\.range.location), strings(indents.map(\.range), in: text))
+    }
+
+    @Test func tabThatFillsAListIndentHides() {
+        let (locations, marks) = codeIndents("- item\n\n\t  code\n\t  more\n")
+        #expect(locations == [8, 16])
+        #expect(marks == ["\t  ", "\t  "])
+    }
+
+    @Test func tabsInsideAQuoteHide() {
+        let (locations, marks) = codeIndents("> q\n>\n>\t\tcode\n")
+        #expect(locations == [7])
+        #expect(marks == ["\t\t"])
+    }
+
+    @Test func mixedSpacesAndTabsHideFourColumns() {
+        let (_, marks) = codeIndents("  \tlet a\n \t  let b\n")
+        #expect(marks == ["  \t", " \t"])
+    }
+
+    @Test func nestedQuotesTakeTheirPrefixPerLine() {
+        let (locations, marks) = codeIndents(">>     code\n> >     more\n")
+        #expect(locations == [3, 16])
+        #expect(marks == ["    ", "    "])
+    }
+
+    @Test func codeInAQuoteInAnOrderedItem() {
+        let (locations, marks) = codeIndents("1. x\n\n   >     deep\n   >     deeper\n")
+        #expect(locations == [11, 25])
+        #expect(marks == ["    ", "    "])
+    }
+
     @Test func quoteMarkersHide() {
         let (plan, text) = plan("> a\n> b\n")
         let quotes = plan.markers.filter { $0.kind == .quote }
