@@ -95,8 +95,9 @@ public struct RepositorySnapshot: Sendable, Equatable {
     }
 
     /// Lists a folder on disk. Only regular files and folders are kept: names whose first scalar is `.` (`.git`,
-    /// `.DS_Store`…, and `.` followed by a combining mark), symbolic links and special files are left out, so nothing outside the folder is ever reached
-    /// through a link. Only the root listing can throw; an entry that cannot be read is skipped.
+    /// `.DS_Store`…, and `.` followed by a combining mark), symbolic links and special files are left out, so
+    /// nothing outside the folder is ever reached through a link. Only the root listing can throw; an entry that
+    /// cannot be read is skipped.
     public static func scan(_ root: URL) throws -> RepositorySnapshot {
         var files: [String] = []
         var directories: [String] = []
