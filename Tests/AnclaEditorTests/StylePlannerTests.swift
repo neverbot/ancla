@@ -330,8 +330,7 @@ import Testing
         #expect(rows == [0, 1])
     }
 
-    /// The editor measures a table row by its line and the markers starting on it, so every pipe and the
-    /// delimiter row must be markers of their own line.
+    /// Every pipe and the delimiter row are markers of their own row's line.
     @Test func tableMarkersLieOnTheirRowLines() {
         let (plan, text) = plan("| a | b |\n|---|:-:|\n| 1 | 22 |\n")
         let tableMarkers = plan.markers.filter { $0.kind == .tablePipe || $0.kind == .tableDelimiter }
