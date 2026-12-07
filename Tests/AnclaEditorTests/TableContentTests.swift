@@ -1,0 +1,110 @@
+import AnclaCore
+import Foundation
+import Testing
+@testable import AnclaEditor
+
+@Suite struct TableContentTests {
+    func content(_ markdown: String, broken: Set<Int> = []) -> (TableContent, NSString) {
+        let source = SourceText(markdown)
+        let tree = MarkdownParser().parse(source)
+        let document = MarkdownDocument(text: source, tree: tree)
+        let plan = StylePlanner(hidesHeadingMarkers: true).plan(document, tree: tree)
+        let text = markdown as NSString
+        return (TableContent(plan.tables[0], plan: plan, text: text, isBroken: { broken.contains($0) }), text)
+    }
+
+    func texts(_ content: TableContent) -> [[String]] {
+        content.rows.map { $0.map(\.text) }
+    }
+
+    @Test func cellsShowTheirTextWithoutBlanksAround() {
+        let (table, _) = content("| a | b |\n|---|:-:|\n|  one  | two words |\n")
+        #expect(texts(table) == [["a", "b"], ["one", "two words"]])
+        #expect(table.alignments == [.left, .center])
+    }
+
+    @Test func alignmentsFollowTheDelimiterRow() {
+        let (table, _) = content("| a | b | c |\n|:--|:-:|--:|\n| 1 | 2 | 3 |\n")
+        #expect(table.alignments == [.left, .center, .right])
+    }
+
+    @Test func escapedPipesShowAsPipes() {
+        let (table, _) = content("| a | b |\n|---|---|\n| x \\| y | z |\n")
+        #expect(texts(table) == [["a", "b"], ["x | y", "z"]])
+    }
+
+    @Test func shortRowsGetEmptyCellsAndLongRowsLoseTheExtraOnes() {
+        let (table, _) = content("| a | b |\n|---|---|\n| 1 |\n| 2 | 3 | 4 |\n")
+        #expect(texts(table) == [["a", "b"], ["1", ""], ["2", "3"]])
+    }
+
+    @Test func hiddenLinkMarkupLeavesTheLinkText() {
+        let (table, _) = content("| a |\n|---|\n| see [the guide](guide.md) now |\n", broken: [])
+        let cell = table.rows[1][0]
+        #expect(cell.text == "see the guide now")
+        let links = cell.spans.filter { $0.style == .link(broken: false) }.map(\.range)
+        #expect(links == [UTF16Range(location: 4, length: 9)])
+    }
+
+    @Test func brokenLinksAreMarked() {
+        let (table, _) = content("| a |\n|---|\n| [gone](gone.md) |\n", broken: [0])
+        let styles = table.rows[1][0].spans.map(\.style)
+        #expect(styles == [.link(broken: true)])
+    }
+
+    @Test func emphasisStrongStrikethroughAndCodeAreSpans() {
+        let (table, _) = content("| a |\n|---|\n| *it* **bold** ~~old~~ `x` |\n")
+        let cell = table.rows[1][0]
+        // Dimmed markup stays and is muted, as in the rest of the page.
+        #expect(cell.text == "*it* **bold** ~~old~~ `x`")
+        let text = cell.text as NSString
+        func spans(_ style: TableCell.Style) -> [String] {
+            cell.spans.filter { $0.style == style }.map { text.substring(with: $0.range.nsRange) }
+        }
+        #expect(spans(.emphasis) == ["*it*"])
+        #expect(spans(.strong) == ["**bold**"])
+        #expect(spans(.strikethrough) == ["old"])
+        #expect(spans(.code) == ["`x`"])
+        #expect(spans(.muted) == ["*", "*", "**", "**", "~~", "~~", "`", "`"])
+    }
+
+    @Test func eachCharacterKnowsItsPlaceInTheRowLine() {
+        let markdown = "| a |\n|---|\n|  [ab](x.md) \\| c |\n"
+        let (table, text) = content(markdown)
+        let cell = table.rows[1][0]
+        #expect(cell.text == "ab | c")
+        let rowLine = text.range(of: "|  [ab]").location
+        let offsets = cell.sourceOffsets.map { $0 + rowLine }
+        let characters = offsets.dropLast().map { text.substring(with: NSRange(location: $0, length: 1)) }
+        #expect(characters == ["a", "b", " ", "|", " ", "c"])
+        // The end maps past the last character shown.
+        let end = offsets.last ?? 0
+        let expectedEnd = text.range(of: " c |").location + 2
+        #expect(end == expectedEnd)
+    }
+
+    @Test func rowsInsideAQuoteCountFromTheirLineStart() {
+        let markdown = "> | a | b |\n> |---|---|\n> | 1 | 2 |\n"
+        let (table, text) = content(markdown)
+        #expect(texts(table) == [["a", "b"], ["1", "2"]])
+        let secondRow = text.range(of: "> | 1").location
+        let one = table.rows[1][0].sourceOffsets[0] + secondRow
+        #expect(text.substring(with: NSRange(location: one, length: 1)) == "1")
+    }
+
+    @Test func rowsKnowTheirLines() {
+        let markdown = "intro\n\n| a |\n|---|\n| 1 |\n| 2 |\n"
+        let (table, text) = content(markdown)
+        let lines = table.rowLines.map { text.substring(with: NSRange(location: $0, length: 1)) }
+        #expect(lines == ["|", "|", "|"])
+        let header = text.range(of: "| a |").location
+        let first = table.rowLines.first ?? -1
+        #expect(first == header)
+    }
+
+    @Test func contentWithTheSameCellsCompareEqualWhereverTheTableSits() {
+        let (first, _) = content("| a |\n|---|\n| 1 |\n")
+        let (second, _) = content("text before\n\n| a |\n|---|\n| 1 |\n")
+        #expect(first.layoutKey == second.layoutKey)
+    }
+}

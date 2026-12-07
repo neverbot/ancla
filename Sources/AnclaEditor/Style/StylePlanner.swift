@@ -364,6 +364,7 @@ private struct PlanBuilder {
         let index = tables.count
         let owner = withoutLineBreak(node.range)
         var alignments: [ColumnAlignment] = []
+        var rows: [UTF16Range] = []
         var cells: [[UTF16Range]] = []
         var pipes: [[UTF16Range]] = []
         for child in node.children {
@@ -380,6 +381,7 @@ private struct PlanBuilder {
                 let rowCells = child.children.filter { $0.kind == "pipe_table_cell" }.map(\.range)
                 let rowPipes = separators(in: child.range, outside: rowCells)
                 run(.tableRow(table: index, row: cells.count), child.range)
+                rows.append(utf16(child.range))
                 for pipe in rowPipes { marker(.tablePipe, pipe, owner: owner, .dimmed) }
                 cells.append(rowCells.map(utf16))
                 pipes.append(rowPipes.map(utf16))
@@ -387,7 +389,7 @@ private struct PlanBuilder {
                 break
             }
         }
-        tables.append(PlannedTable(range: utf16(node.range), alignments: alignments, cells: cells, pipes: pipes))
+        tables.append(PlannedTable(range: utf16(node.range), rows: rows, alignments: alignments, cells: cells, pipes: pipes))
     }
 
     /// Unescaped `|` bytes of `row` that lie outside every cell.

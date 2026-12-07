@@ -82,6 +82,8 @@ public struct PlannedImage: Equatable, Sendable {
 
 public struct PlannedTable: Equatable, Sendable {
     public let range: UTF16Range
+    /// The header and body rows; the delimiter row is not a row.
+    public let rows: [UTF16Range]
     public let alignments: [ColumnAlignment]
     /// Cell ranges per row, header first; the delimiter row is not a row.
     public let cells: [[UTF16Range]]
