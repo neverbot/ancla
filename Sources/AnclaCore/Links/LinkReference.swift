@@ -21,16 +21,18 @@ public enum LinkReference: Equatable, Sendable {
             self = .external(value)
             return
         }
-        var path = value
+        // Split on scalars: a `#` or `?` followed by a combining mark is a single `Character`.
+        var path = value.unicodeScalars[...]
         var fragment: String?
         if let hash = path.firstIndex(of: "#") {
-            fragment = String(path[path.index(after: hash)...])
-            path = String(path[..<hash])
+            fragment = String(String.UnicodeScalarView(path[path.index(after: hash)...]))
+            path = path[..<hash]
         }
         if let question = path.firstIndex(of: "?") {
-            path = String(path[..<question])
+            path = path[..<question]
         }
-        self = .local(path: path.removingPercentEncoding ?? path,
+        let pathString = String(String.UnicodeScalarView(path))
+        self = .local(path: pathString.removingPercentEncoding ?? pathString,
                       fragment: fragment.map { $0.removingPercentEncoding ?? $0 })
     }
 

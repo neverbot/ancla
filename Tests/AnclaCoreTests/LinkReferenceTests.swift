@@ -17,6 +17,8 @@ import Testing
         ("", .local(path: "", fragment: nil)),
         ("<>", .local(path: "", fragment: nil)),
         ("a&amp;b.md", .local(path: "a&amp;b.md", fragment: nil)),
+        ("a.md#\u{301}x", .local(path: "a.md", fragment: "\u{301}x")),
+        ("a.md?\u{301}q", .local(path: "a.md", fragment: nil)),
     ])
     func destinations(raw: String, expected: LinkReference) {
         #expect(LinkReference(destination: raw) == expected)
