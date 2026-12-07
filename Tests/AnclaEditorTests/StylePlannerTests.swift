@@ -238,12 +238,12 @@ import Testing
     @Test func aTabTheQuoteMarkerHoldsIsNotPartOfTheCodeIndent() {
         let (plan, _) = plan("> q\n>\n>\t\tcode\n")
         let ranges = plan.markers.filter { $0.kind == .quote || $0.kind == .codeIndent }.map(\.range)
-        let overlaps = ranges.indices.contains { first in
+        let markersAreDisjoint = !ranges.indices.contains { first in
             ranges.indices.contains { second in
                 second > first && ranges[first].intersects(ranges[second])
             }
         }
-        #expect(!overlaps)
+        #expect(markersAreDisjoint)
     }
 
     @Test func mixedSpacesAndTabsHideFourColumns() {
