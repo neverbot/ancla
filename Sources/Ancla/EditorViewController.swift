@@ -84,6 +84,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.textStorage?.delegate = self
         textView.taskBoxAt = { [weak self] index in self?.taskBox(at: index) }
         textView.onMarkedTextEnded = { [weak self] in self?.markedTextEnded() }
+        applier.visibleCharacters = { [weak self] in self?.visibleCharacters() }
+        applier.onStaleTables = { [weak self] in self?.scheduleTableRefresh() }
         session.onNoticeBarChange = { [weak self] in self?.showNoticeBar() }
         textView.linkAt = { [weak self] point in self?.link(at: point) }
         textView.followLink = { [weak self] hit, command in self?.follow(hit, newWindow: command) }
@@ -914,6 +916,58 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     @objc private func clipViewDidScroll(_ notification: Notification) {
         if !hoverLabel.isHidden || hoverTask != nil { hideHoverLabel() }
+        if !applier.tablesAreLinedUp { refreshVisibleTableRows() }
+    }
+
+    // MARK: - Tables
+
+    private var tableRefresh: Task<Void, Never>?
+
+    /// Table rows lined up in one pass of the quiet-time refresh.
+    private static let tableRowsPerPass = 60
+
+    /// Lines up the rows of tables left for later once the page is quiet, a few rows per pass.
+    private func scheduleTableRefresh() {
+        tableRefresh?.cancel()
+        tableRefresh = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            while !Task.isCancelled {
+                guard let self, self.canRefreshTables, let storage = self.textView.textStorage,
+                      self.applier.refreshStaleTables(limit: Self.tableRowsPerPass, in: storage)
+                else { return }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+    }
+
+    /// Whether the applied rendering describes the styled text on the page.
+    private var canRefreshTables: Bool {
+        guard mode == .styled, !showsSource, !textView.hasMarkedText(), let storage = textView.textStorage,
+              let rendering = applier.rendering
+        else { return false }
+        return rendering.version == version && rendering.utf16Length == storage.length
+    }
+
+    /// Lines up the table rows that scrolled into view.
+    private func refreshVisibleTableRows() {
+        guard canRefreshTables, let storage = textView.textStorage, let visible = visibleCharacters() else { return }
+        applier.refreshStaleTables(in: visible, storage: storage)
+    }
+
+    /// The characters of the lines between the top and the bottom of the page.
+    func visibleCharacters() -> NSRange? {
+        guard let layout = textView.textLayoutManager, let content = layout.textContentManager,
+              let length = textView.textStorage?.length
+        else { return nil }
+        let clip = scrollView.contentView.bounds
+        let origin = textView.textContainerOrigin
+        let start = content.documentRange.location
+        let top = layout.textLayoutFragment(for: CGPoint(x: 0, y: max(0, clip.minY - origin.y)))
+        let bottom = layout.textLayoutFragment(for: CGPoint(x: 0, y: max(0, clip.maxY - origin.y)))
+        let first = top.map { content.offset(from: start, to: $0.rangeInElement.location) } ?? 0
+        let last = bottom.map { content.offset(from: start, to: $0.rangeInElement.endLocation) } ?? length
+        guard last > first else { return nil }
+        return NSRange(location: first, length: last - first)
     }
 
     // MARK: - Places

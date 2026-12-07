@@ -287,6 +287,31 @@ enum SnapshotMode {
             await settle(controller.editor)
             print("snapshot: blocks-task-clicked: checked \(controller.editor.textView.string.contains("[x] Order"))")
         },
+        // Widening a column lines up the rows on the page at once, the rows scrolled into view as they come, and
+        // the others once typing pauses; each check compares the rows with a restyle of the whole note.
+        note("table-widened", "table.md") { controller in
+            await widenTableColumn(in: controller)
+            let atOnce = tableAttributes(in: controller.editor)
+            try? await Task.sleep(for: .milliseconds(1500))
+            let later = tableAttributes(in: controller.editor)
+            let full = await fullyRestyledTable(in: controller.editor)
+            print("snapshot: table-widened: every row lined up at once \(atOnce == full)")
+            check(later == full, "table-widened", "every row lined up once typing pauses")
+        },
+        note("table-widened-scrolled", "table.md") { controller in
+            await widenTableColumn(in: controller)
+            let editor = controller.editor
+            guard let scrollView = editor.textView.enclosingScrollView else { return }
+            let clip = scrollView.contentView
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + clip.bounds.height / 2))
+            scrollView.reflectScrolledClipView(clip)
+            await passEvent()
+            guard let visible = editor.visibleCharacters(), let storage = editor.textView.textStorage else { return }
+            let shown = storage.attributedSubstring(from: visible)
+            let full = await fullyRestyledTable(in: editor)
+            let restyled = editor.textView.textStorage?.attributedSubstring(from: visible)
+            check(shown == restyled && full != nil, "table-widened-scrolled", "rows scrolled into view lined up")
+        },
         note("image", "images.md") { _ in
             // The decode finishes after the first rendering; its lines are styled again when it does.
             try? await Task.sleep(for: .milliseconds(500))
@@ -1393,6 +1418,31 @@ enum SnapshotMode {
     private static func type(_ text: String, in controller: NoteWindowController) {
         let textView = controller.editor.textView
         textView.insertText(text, replacementRange: textView.selectedRange())
+    }
+
+    /// Shows the middle of the long table and types into its first column, wider than any cell of it.
+    private static func widenTableColumn(in controller: NoteWindowController) async {
+        await show(controller, from: "| 140 |", caret: "| 150 | bed")
+        type("wide wide ", in: controller)
+        await settle(controller.editor)
+    }
+
+    /// The table of `table.md` with its attributes.
+    private static func tableAttributes(in editor: EditorViewController) -> NSAttributedString? {
+        guard let storage = editor.textView.textStorage else { return nil }
+        let text = storage.string as NSString
+        let start = text.range(of: "| Row |").location
+        let end = text.range(of: "The end.").location
+        guard start != NSNotFound, end != NSNotFound, end > start else { return nil }
+        return storage.attributedSubstring(from: NSRange(location: start, length: end - start))
+    }
+
+    /// The table after the whole note is styled again.
+    private static func fullyRestyledTable(in editor: EditorViewController) async -> NSAttributedString? {
+        editor.renderAll()
+        await passEvent()
+        await settle(editor)
+        return tableAttributes(in: editor)
     }
 
     /// Puts the caret `offset` characters into the first occurrence of `text`.
