@@ -204,3 +204,24 @@ import Testing
         #expect(valid == ByteRange(1, 3))
     }
 }
+
+@Suite struct ByteRangeSetTests {
+    @Test func overlapsAsTheRangesItWasBuiltFrom() {
+        var all: [ByteRange] = []
+        for start in 0..<6 {
+            for end in start..<6 { all.append(ByteRange(start, end)) }
+        }
+        var mismatches = 0
+        for first in all.indices {
+            for second in first..<all.count {
+                let ranges = [all[second], all[first], ByteRange(3, 3)]
+                let set = ByteRangeSet(ranges)
+                for query in all where query.count > 0 {
+                    let expected = ranges.contains { $0.overlaps(query) }
+                    if set.overlaps(query) != expected { mismatches += 1 }
+                }
+            }
+        }
+        #expect(mismatches == 0)
+    }
+}

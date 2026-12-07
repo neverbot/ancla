@@ -90,7 +90,39 @@ import Testing
         #expect(texts.dropFirst().first == "![Shot 1](./Shot 1.png)")
         #expect(lines == [1, 1, 3, 3, 3, 11])
         let linkDestinations = document.links.map(\.destination)
-        #expect(!linkDestinations.contains("./other note.md"))
+        let linksTheLostOne = linkDestinations.contains("./other note.md")
+        #expect(linksTheLostOne == false)
+    }
+
+    @Test func aDefinedShortcutWithASpacedDestinationIsLinkedAndReported() {
+        let document = MarkdownDocument("[ref](a b)\n\n[ref]: real.md\n")
+        let links = document.links.map { [$0.kind.rawValue, $0.destination, document.text.substring($0.range)] }
+        let lost = document.summary.unescapedSpaces.map { [$0.kind.rawValue, $0.destination, document.text.substring($0.range)] }
+        #expect(links == [["reference", "real.md", "[ref]"]])
+        #expect(lost == [["inline", "a b", "[ref](a b)"]])
+    }
+
+    @Test func manyOpeningBracketsScanInLinearTime() {
+        let clock = ContinuousClock()
+        let brackets = [UInt8](repeating: UInt8(ascii: "["), count: 100_000)
+        let parentheses = Array(String(repeating: "[a](", count: 25_000).utf8)
+        var found = 0
+        let elapsed = clock.measure {
+            found += UnescapedSpaceScanner.scan(brackets, in: ByteRange(0, brackets.count), excluding: []).count
+            found += UnescapedSpaceScanner.scan(parentheses, in: ByteRange(0, parentheses.count), excluding: []).count
+        }
+        #expect(found == 0)
+        #expect(elapsed < .seconds(2))
+    }
+
+    @Test func manyWikiLinksAndReferencesBuildInLinearTime() {
+        let markdown = (0..<20_000).map { "[[n\($0)]] [r]\n" }.joined(separator: "\n") + "\n[r]: r.md\n"
+        let clock = ContinuousClock()
+        var document: MarkdownDocument?
+        let elapsed = clock.measure { document = MarkdownDocument(markdown) }
+        let count = document?.links.count ?? 0
+        #expect(count == 40_000)
+        #expect(elapsed < .seconds(8))
     }
 
     @Test func linksInsideHeadingsQuotesAndTablesAreFound() {

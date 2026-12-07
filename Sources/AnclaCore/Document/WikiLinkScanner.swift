@@ -19,6 +19,7 @@ enum WikiLinkScanner {
     /// openings are not links. Nothing before `range.start` is read.
     static func scan(_ bytes: [UInt8], in range: ByteRange, excluding excluded: [ByteRange]) -> [WikiLink] {
         precondition(range.start >= 0 && range.end <= bytes.count)
+        let excluded = ByteRangeSet(excluded)
         let open = UInt8(ascii: "["), close = UInt8(ascii: "]")
         let newline = UInt8(ascii: "\n"), carriageReturn = UInt8(ascii: "\r")
         let backslash = UInt8(ascii: "\\"), bang = UInt8(ascii: "!"), pipe = UInt8(ascii: "|")
@@ -55,7 +56,7 @@ enum WikiLinkScanner {
                 continue
             }
             let linkRange = ByteRange(linkStart, closing + 2)
-            if !excluded.contains(where: { $0.overlaps(linkRange) }) {
+            if !excluded.overlaps(linkRange) {
                 let inner = bytes[(index + 2)..<closing]
                 var targetBytes = inner
                 var alias: String?

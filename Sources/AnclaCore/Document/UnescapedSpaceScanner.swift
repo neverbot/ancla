@@ -6,22 +6,22 @@ enum UnescapedSpaceScanner {
     /// destinations followed by a well-formed title (`(a.md "title")`), which the parser already reads.
     static func scan(_ bytes: [UInt8], in range: ByteRange, excluding excluded: [ByteRange]) -> [Link] {
         precondition(range.start >= 0 && range.end <= bytes.count)
+        let pairs = Pairs(bytes, in: range)
+        let excluded = ByteRangeSet(excluded)
         var found: [Link] = []
         var index = range.start
         while index < range.end {
-            guard bytes[index] == UInt8(ascii: "["), !isEscaped(bytes, index, from: range.start),
-                  let close = matchingBracket(bytes, from: index, end: range.end),
+            guard bytes[index] == UInt8(ascii: "["), let close = pairs.partner(of: index),
                   close + 1 < range.end, bytes[close + 1] == UInt8(ascii: "("),
-                  let end = closingParenthesis(bytes, from: close + 2, end: range.end)
+                  let end = pairs.partner(of: close + 1)
             else {
                 index += 1
                 continue
             }
-            let isImage = index > range.start && bytes[index - 1] == UInt8(ascii: "!")
-                && !isEscaped(bytes, index - 1, from: range.start)
+            let isImage = index > range.start && bytes[index - 1] == UInt8(ascii: "!") && !pairs.isEscaped(index - 1)
             let linkRange = ByteRange(isImage ? index - 1 : index, end + 1)
             let destination = trimmed(bytes[(close + 2)..<end])
-            guard isLost(destination), !excluded.contains(where: { $0.overlaps(linkRange) }) else {
+            guard isLost(destination), !excluded.overlaps(linkRange) else {
                 index += 1
                 continue
             }
@@ -31,6 +31,62 @@ enum UnescapedSpaceScanner {
             index = end + 1
         }
         return found
+    }
+
+    /// Brackets and parentheses of a range paired in one pass, skipping characters escaped by a backslash.
+    /// Brackets pair across lines; parentheses pair within a line.
+    private struct Pairs {
+        let start: Int
+        /// Offset from `start` → the offset of its partner, or -1.
+        private var partners: [Int]
+        private var escaped: [Bool]
+
+        init(_ bytes: [UInt8], in range: ByteRange) {
+            start = range.start
+            partners = [Int](repeating: -1, count: range.count)
+            escaped = [Bool](repeating: false, count: range.count)
+            var brackets: [Int] = []
+            var parentheses: [Int] = []
+            var index = range.start
+            while index < range.end {
+                switch bytes[index] {
+                case UInt8(ascii: "\\"):
+                    let next = index + 1 < range.end ? bytes[index + 1] : nil
+                    if let next, next != UInt8(ascii: "\n"), next != UInt8(ascii: "\r") {
+                        escaped[index + 1 - start] = true
+                        index += 1
+                    }
+                case UInt8(ascii: "\n"), UInt8(ascii: "\r"):
+                    parentheses.removeAll()
+                case UInt8(ascii: "["):
+                    brackets.append(index)
+                case UInt8(ascii: "]"):
+                    if let open = brackets.popLast() { pair(open, index) }
+                case UInt8(ascii: "("):
+                    parentheses.append(index)
+                case UInt8(ascii: ")"):
+                    if let open = parentheses.popLast() { pair(open, index) }
+                default:
+                    break
+                }
+                index += 1
+            }
+        }
+
+        private mutating func pair(_ open: Int, _ close: Int) {
+            partners[open - start] = close
+            partners[close - start] = open
+        }
+
+        /// The `]` or `)` closing the unescaped `[` or `(` at `index`.
+        func partner(of index: Int) -> Int? {
+            let partner = partners[index - start]
+            return partner > index ? partner : nil
+        }
+
+        func isEscaped(_ index: Int) -> Bool {
+            escaped[index - start]
+        }
     }
 
     /// True when the text between the parentheses holds a space or a tab and is neither `<…>` nor a destination
@@ -46,50 +102,6 @@ enum UnescapedSpaceScanner {
         case UInt8(ascii: "("): return last != UInt8(ascii: ")")
         default: return true
         }
-    }
-
-    /// The `]` closing the `[` at `start`, counting nested brackets and skipping escaped characters.
-    private static func matchingBracket(_ bytes: [UInt8], from start: Int, end: Int) -> Int? {
-        var depth = 0
-        var index = start
-        while index < end {
-            switch bytes[index] {
-            case UInt8(ascii: "\\"): index += 1
-            case UInt8(ascii: "["): depth += 1
-            case UInt8(ascii: "]"):
-                depth -= 1
-                if depth == 0 { return index }
-            default: break
-            }
-            index += 1
-        }
-        return nil
-    }
-
-    /// The `)` closing a destination that starts at `start`, counting nested parentheses and skipping escaped
-    /// characters. Nil when the line ends first.
-    private static func closingParenthesis(_ bytes: [UInt8], from start: Int, end: Int) -> Int? {
-        var depth = 0
-        var index = start
-        while index < end {
-            switch bytes[index] {
-            case UInt8(ascii: "\n"), UInt8(ascii: "\r"): return nil
-            case UInt8(ascii: "\\"): index += 1
-            case UInt8(ascii: "("): depth += 1
-            case UInt8(ascii: ")"):
-                if depth == 0 { return index }
-                depth -= 1
-            default: break
-            }
-            index += 1
-        }
-        return nil
-    }
-
-    private static func isEscaped(_ bytes: [UInt8], _ index: Int, from start: Int) -> Bool {
-        var backslashes = 0
-        while index - backslashes > start, bytes[index - backslashes - 1] == UInt8(ascii: "\\") { backslashes += 1 }
-        return backslashes % 2 == 1
     }
 
     private static func trimmed(_ bytes: ArraySlice<UInt8>) -> ArraySlice<UInt8> {

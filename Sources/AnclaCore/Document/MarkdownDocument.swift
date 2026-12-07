@@ -220,9 +220,9 @@ struct DocumentBuilder {
             }
             for wiki in WikiLinkScanner.scan(text.bytes, in: node.range, excluding: excluded) {
                 wikiRanges.append(wiki.range)
+                excluded.append(wiki.range)
                 links.append(Link(kind: wiki.isEmbed ? .wikiEmbed : .wiki, destination: wiki.target, range: wiki.range))
             }
-            excluded += wikiRanges
             unescapedSpaces += UnescapedSpaceScanner.scan(text.bytes, in: node.range, excluding: excluded)
         default:
             break
@@ -234,8 +234,16 @@ struct DocumentBuilder {
     /// definition is plain text.
     func finishLinks() -> [Link] {
         var all = links
+        // Wiki links never overlap one another, so sorted by start their ends are sorted too: the only one that can
+        // contain a reference is the last one starting at or before it.
+        let wikis = wikiRanges.sorted { $0.start < $1.start }
         for reference in references where !Self.isFootnote(reference.label) {
-            let insideWiki = wikiRanges.contains { $0.start <= reference.range.start && reference.range.end <= $0.end }
+            var low = 0, high = wikis.count
+            while low < high {
+                let middle = (low + high) / 2
+                if wikis[middle].start <= reference.range.start { low = middle + 1 } else { high = middle }
+            }
+            let insideWiki = low > 0 && reference.range.end <= wikis[low - 1].end
             if !insideWiki, let destination = definitions[Self.normalizedLabel(reference.label)] {
                 all.append(Link(kind: reference.kind, destination: destination, range: reference.range))
             }
