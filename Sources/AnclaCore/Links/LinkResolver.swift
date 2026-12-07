@@ -15,6 +15,21 @@ public enum LinkResolution: Equatable, Sendable {
     case outsideRepository
 }
 
+extension LinkResolution {
+    /// For a case mismatch on a folder name, the folder's readme, which the link opens on a case-insensitive disk;
+    /// nil otherwise.
+    public var caseMismatchedReadme: String? {
+        guard case .caseMismatch(let written, let actual) = self else { return nil }
+        let writtenParts = RepositoryPath.components(written)
+        let actualParts = RepositoryPath.components(actual)
+        guard actualParts.count == writtenParts.count + 1, let name = actualParts.last,
+              name.lowercased() == "readme.md",
+              zip(writtenParts, actualParts).allSatisfy({ RepositoryPath.fold($0) == RepositoryPath.fold($1) })
+        else { return nil }
+        return actual
+    }
+}
+
 /// Resolves links of one repository against its snapshot, with no file access. Every path in a resolution is
 /// repository-relative, never starts with `/` and has no `.` or `..` component. Paths found in the snapshot are
 /// spelled as stored on disk; a path that is not found is the link's path joined onto the note's folder, or, for a

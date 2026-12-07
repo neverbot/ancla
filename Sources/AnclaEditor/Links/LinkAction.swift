@@ -22,7 +22,10 @@ public enum LinkAction: Equatable, Sendable {
     /// The only schemes of external links that open.
     public static let openableSchemes: Set<String> = ["http", "https", "mailto"]
 
+    /// A folder whose name matches only ignoring case opens its readme, as the disk does, while its problem stays
+    /// reported where problems are shown.
     public static func `for`(_ check: RepositoryIndex.LinkCheck) -> LinkAction {
+        if let readme = check.resolution.caseMismatchedReadme { return .openNote(path: readme, fragment: nil) }
         if let problem = check.problem { return .refuse(.broken(problem)) }
         switch check.resolution {
         case .note(let path, let fragment): return .openNote(path: path, fragment: fragment)

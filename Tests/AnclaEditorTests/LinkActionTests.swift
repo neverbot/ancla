@@ -37,4 +37,22 @@ import Testing
         #expect(anchor == .refuse(.broken(.missingAnchor)))
         #expect(outside == .refuse(.broken(.outsideRepository)))
     }
+
+    @Test func aFolderMatchingOnlyIgnoringCaseOpensItsReadme() {
+        let folder = LinkAction.for(RepositoryIndex.LinkCheck(
+            resolution: .caseMismatch(written: "GUIDES/", actual: "guides/README.md"), problem: .caseMismatch))
+        let wiki = LinkAction.for(RepositoryIndex.LinkCheck(
+            resolution: .caseMismatch(written: "Guides", actual: "guides/readme.md"), problem: .caseMismatch))
+        let file = LinkAction.for(RepositoryIndex.LinkCheck(
+            resolution: .caseMismatch(written: "Notes/Ideas.md", actual: "notes/ideas.md"), problem: .caseMismatch))
+        let bare = LinkAction.for(RepositoryIndex.LinkCheck(
+            resolution: .caseMismatch(written: "BARE", actual: "bare"), problem: .caseMismatch))
+        let readmeFile = LinkAction.for(RepositoryIndex.LinkCheck(
+            resolution: .caseMismatch(written: "Guides/README.MD", actual: "guides/README.md"), problem: .caseMismatch))
+        #expect(folder == .openNote(path: "guides/README.md", fragment: nil))
+        #expect(wiki == .openNote(path: "guides/readme.md", fragment: nil))
+        #expect(file == .refuse(.broken(.caseMismatch)))
+        #expect(bare == .refuse(.broken(.caseMismatch)))
+        #expect(readmeFile == .refuse(.broken(.caseMismatch)))
+    }
 }
