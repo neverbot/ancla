@@ -58,7 +58,7 @@ enum SnapshotMode {
     }
 
     static var steps: [Step] {
-        start + editing + blocks + links + panels + quickOpen + watching + encodings + looks + git + gitAccount
+        start + editing + blocks + source + links + panels + quickOpen + watching + encodings + looks + git + gitAccount
             + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (ProcessInfo.processInfo.environment["ANCLA_MEMORY"] == "1" ? [memory] : [])
@@ -112,6 +112,72 @@ enum SnapshotMode {
             await settle(controller.editor)
             let after = controller.editor.textView.string.components(separatedBy: "\r\n").count
             print("snapshot: note-crlf: a typed newline is CRLF \(after == before + 1)")
+        },
+    ] }
+
+    private static var source: [Step] { [
+        note("source-day") { controller in
+            controller.toggleSourceMode()
+            await settle(controller.editor)
+        },
+        note("source-night") { controller in
+            await look(appearance: .night)
+            controller.toggleSourceMode()
+            await settle(controller.editor)
+        },
+        note("source-crlf", "journal/2026/day.md") { controller in
+            controller.toggleSourceMode()
+            await settle(controller.editor)
+        },
+        note("source-typed") { controller in
+            controller.toggleSourceMode()
+            caretAtEnd(controller.editor)
+            type("Typed.", in: controller)
+            controller.editor.textView.insertNewline(nil)
+            type("*Not* styled.", in: controller)
+            await settle(controller.editor)
+            controller.editor.textView.scrollToEndOfDocument(nil)
+            try? await Task.sleep(for: .milliseconds(300))
+            let lines = controller.editor.gutter.lineStarts
+            let counted = LineStarts(controller.editor.textView.string as NSString)
+            print("snapshot: source-typed: edited \(controller.session.isEdited), line numbers follow the text \(lines == counted)")
+        },
+        note("source-styled-again") { controller in
+            let textView = controller.editor.textView
+            let saved = textView.string
+            caret(in: controller, after: "the setup guide", offset: 4)
+            type("x", in: controller)
+            await settle(controller.editor)
+            let selection = textView.selectedRange()
+            controller.toggleSourceMode()
+            await settle(controller.editor)
+            let editedInSource = controller.session.isEdited
+            controller.toggleSourceMode()
+            await settle(controller.editor)
+            let sameSelection = textView.selectedRange() == selection
+            textView.undoManager?.undo()
+            await settle(controller.editor)
+            let sameText = textView.string == saved
+            print("snapshot: source-styled-again: selection kept \(sameSelection), still edited in source \(editedInSource), undo across the toggle gives the saved text \(sameText), edited \(controller.session.isEdited)")
+        },
+        note("source-keeps-top-line", "long.md") { controller in
+            let string = controller.editor.textView.string as NSString
+            let middle = string.paragraphRange(for: NSRange(location: string.length / 2, length: 0))
+            controller.editor.scroll(to: .location(NoteLocation(
+                path: controller.session.path, selection: middle.location, scrollOffset: middle.location)))
+            await settle(controller.editor)
+            try? await Task.sleep(for: .milliseconds(300))
+            let before = controller.editor.currentLocation()
+            controller.toggleSourceMode()
+            await settle(controller.editor)
+            let inSource = controller.editor.currentLocation()
+            controller.toggleSourceMode()
+            await settle(controller.editor)
+            let after = controller.editor.currentLocation()
+            controller.toggleSourceMode()
+            await settle(controller.editor)
+            try? await Task.sleep(for: .milliseconds(300))
+            print("snapshot: source-keeps-top-line: top \(before.scrollOffset), in source \(inSource.scrollOffset), styled again \(after.scrollOffset); caret \(before.selection) \(inSource.selection) \(after.selection)")
         },
     ] }
 
@@ -1198,13 +1264,15 @@ enum SnapshotMode {
             guard let output, let workspace else { return }
             // The table runs twice: typing that widens a column every key, and typing in a cell that stays narrower
             // than its column.
-            let runs: [(name: String, note: String, after: String?, erasing: Bool)] = [
-                ("long", "long", nil, false), ("table", "table", nil, false),
-                ("table-cell", "table", "| 10", true), ("code", "code", nil, false),
+            let runs: [(name: String, note: String, after: String?, erasing: Bool, source: Bool)] = [
+                ("long", "long", nil, false, false), ("table", "table", nil, false, false),
+                ("table-cell", "table", "| 10", true, false), ("code", "code", nil, false, false),
+                ("source-long", "long", nil, false, true),
             ]
             for run in runs {
                 workspace.openNote(path: "\(run.note).md")
                 guard let editor = workspace.windows["\(run.note).md"]?.editor else { continue }
+                editor.setMode(run.source ? .source : .styled)
                 await settle(editor)
                 let probe = PerfProbe()
                 PerfProbe.shared = probe

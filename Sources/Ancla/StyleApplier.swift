@@ -36,6 +36,11 @@ final class StyleApplier {
         tableLayouts = [:]
     }
 
+    /// Keeps `rendering` as the applied one without styling anything: the source view shows no styles.
+    func adopt(_ rendering: EditorRendering) {
+        self.rendering = rendering
+    }
+
     /// Styles the paragraphs touched by `ranges` from `rendering`, in one editing pass, and keeps `rendering` as the
     /// applied one. `rendering` must describe the storage's current text.
     func apply(

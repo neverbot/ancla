@@ -92,6 +92,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func toggleBacklinks(_ sender: Any?) {
         keyNoteWindow?.togglePanel(.right)
     }
+    @objc func toggleSourceMode(_ sender: Any?) {
+        keyNoteWindow?.toggleSourceMode()
+    }
     @objc func actualSize(_ sender: Any?) {
         workspace.preferences.textScale = TextScale.standard
     }
@@ -121,6 +124,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return keyNoteWindow != nil
         case #selector(toggleBacklinks(_:)):
             item.state = keyNoteWindow?.panels.model.rightVisible == true ? .on : .off
+            return keyNoteWindow != nil
+        case #selector(toggleSourceMode(_:)):
+            item.state = keyNoteWindow?.editor.mode == .source ? .on : .off
             return keyNoteWindow != nil
         case #selector(quickOpen(_:)):
             return keyNoteWindow?.canLeaveNote ?? false

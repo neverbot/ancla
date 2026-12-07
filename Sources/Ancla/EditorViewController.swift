@@ -5,7 +5,7 @@ import AppKit
 
 /// The page of a note window: the text in a centred column that scrolls under the transparent title bar, the save
 /// indicator, and the notice shown in place of the text when the note cannot be edited. Styles the text live from a
-/// background parse.
+/// background parse. The source view shows the same text, unstyled, with line numbers.
 @MainActor
 final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTextViewDelegate {
     static let columnCharacters: CGFloat = 72
@@ -50,13 +50,26 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     /// Images decoded while a rendering was pending: the next rendering restyles their lines.
     private var loadedImagePaths: Set<String> = []
 
+    // MARK: Source view
+
+    /// Styled or source; every page opens styled.
+    private(set) var mode = PageMode.initial
+    /// The line numbers, shown in the source view.
+    let gutter: LineNumberGutter
+    /// The first character at the top of the page when the source view closed before its text had a rendering:
+    /// put back there once the styles are applied.
+    private var pendingTopLine: Int?
+
     init(session: NoteSession, theme: ThemeAttributes, index: RepositoryIndex?, images: ImageCache?) {
         self.session = session
         self.index = index
         applier = StyleApplier(theme: theme)
         applier.images = images
         textView = TextKitSetup.makeTextView(columnWidth: 600, theme: theme)
+        gutter = LineNumberGutter(textView: textView)
         super.init(nibName: nil, bundle: nil)
+        gutter.isHidden = true
+        textView.addSubview(gutter)
         textView.delegate = self
         textView.textStorage?.delegate = self
         textView.taskBoxAt = { [weak self] index in self?.taskBox(at: index) }
@@ -77,7 +90,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     /// Styles again the lines of the images read from the path just decoded.
     @objc private func imageDidLoad(_ notification: Notification) {
-        guard let path = notification.userInfo?[ImageCache.pathKey] as? String else { return }
+        guard mode == .styled, let path = notification.userInfo?[ImageCache.pathKey] as? String else { return }
         guard let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
               rendering.utf16Length == storage.length, !textView.hasMarkedText()
         else {
@@ -133,7 +146,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     /// Styles every image line again, after the column width or the screen's resolution changed.
     private func restyleImages() {
-        guard let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
+        guard mode == .styled, let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
               rendering.utf16Length == storage.length, !textView.hasMarkedText()
         else { return }
         let ranges = StyleApplier.imageRanges(in: rendering)
@@ -153,7 +166,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     /// The task box whose characters hold or border `index`, while it is drawn as a box in the applied rendering.
     func taskBox(at index: Int) -> NSRange? {
-        guard let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
+        guard mode == .styled, let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
               rendering.utf16Length == storage.length
         else { return nil }
         let revealed = RevealedLines(currentRevealedLines())
@@ -240,7 +253,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         appliedRevealed = []
         textView.string = session.text
         if let storage = textView.textStorage, storage.length > 0 {
-            storage.setAttributes(applier.theme.base, range: NSRange(location: 0, length: storage.length))
+            storage.setAttributes(pageAttributes, range: NSRange(location: 0, length: storage.length))
         }
         textView.isEditable = !session.isReadOnly
         textView.isSelectable = session.notice?.hidesText != true
@@ -317,7 +330,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         // Edited in the storage directly: no Undo entry, and the note stays unedited.
         storage.replaceCharacters(
             in: NSRange(location: 0, length: storage.length),
-            with: NSAttributedString(string: session.text, attributes: applier.theme.base))
+            with: NSAttributedString(string: session.text, attributes: pageAttributes))
         textView.undoManager?.removeAllActions()
         restore(selection: selection, origin: origin)
         renderAll()
@@ -340,7 +353,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let all = NSRange(location: 0, length: storage.length)
         textView.breakUndoCoalescing()
         guard textView.shouldChangeText(in: all, replacementString: text) else { return }
-        storage.replaceCharacters(in: all, with: NSAttributedString(string: text, attributes: applier.theme.base))
+        storage.replaceCharacters(in: all, with: NSAttributedString(string: text, attributes: pageAttributes))
         textView.didChangeText()
         textView.breakUndoCoalescing()
         textView.undoManager?.setActionName(actionName)
@@ -368,7 +381,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         appliedColumn = nil
         view.needsLayout = true
         needsFullApply = true
-        if !reparses, let rendering = applier.rendering, rendering.version == version {
+        if mode == .source {
+            applySourceAttributes()
+            if reparses { requestRendering() }
+        } else if !reparses, let rendering = applier.rendering, rendering.version == version {
             apply(rendering)
         } else {
             requestRendering()
@@ -382,7 +398,11 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         scrollView.backgroundColor = theme.paper
         textView.backgroundColor = theme.paper
         textView.insertionPointColor = theme.ink
-        textView.typingAttributes = theme.base
+        textView.typingAttributes = pageAttributes
+        gutter.font = theme.sourceFont
+        gutter.color = theme.muted
+        gutter.gap = theme.em
+        gutter.refresh()
         noticeLabel.textColor = theme.muted
         noticeBar.setColors(text: theme.ink, background: theme.code, rule: theme.rule)
         indicator.color = theme.muted
@@ -412,7 +432,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             scrollView.contentInsets = NSEdgeInsets(top: top, left: 0, bottom: Self.bottomSpace, right: 0)
         }
         let width = scrollView.contentSize.width
-        let digit = ("0" as NSString).size(withAttributes: [.font: applier.theme.bodyFont]).width
+        let font = mode == .source ? applier.theme.sourceFont : applier.theme.bodyFont
+        let digit = ("0" as NSString).size(withAttributes: [.font: font]).width
         let column = max(80, min((Self.columnCharacters * digit).rounded(), width - 2 * Self.minimumMargin))
         let inset = max(0, ((width - column) / 2).rounded(.down))
         let scale = view.window?.backingScaleFactor ?? 2
@@ -422,6 +443,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         }
         let lift = noticeBar.isHidden ? max(0, view.safeAreaInsets.top - Self.compactTitlebarHeight) : 0
         let textTop = max(0, Self.topInset - lift)
+        let gutterFrame = NSRect(x: 0, y: 0, width: inset, height: textView.bounds.height)
+        if gutter.frame != gutterFrame { gutter.frame = gutterFrame }
         if let appliedColumn, appliedColumn.width == column, appliedColumn.inset == inset, appliedColumn.top == textTop {
             return
         }
@@ -458,6 +481,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         } else {
             relayOutViewport()
         }
+        gutter.refresh()
     }
 
     /// The first character at least partly visible under the title bar; nil when the page is at its top.
@@ -471,6 +495,62 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     @objc private func windowDidEndLiveResize(_ notification: Notification) {
         guard notification.object as? NSWindow === view.window else { return }
         finishColumnChange()
+    }
+
+    // MARK: - Source view
+
+    /// What the characters of the page start with: the body style, or the source style.
+    private var pageAttributes: [NSAttributedString.Key: Any] {
+        mode == .source ? applier.theme.source : applier.theme.base
+    }
+
+    /// Shows the note styled or as source, on the same text storage: the characters, the selection, Undo and the
+    /// edited state stay as they are, and the character at the top of the page stays there.
+    func setMode(_ newMode: PageMode) {
+        guard newMode != mode, let storage = textView.textStorage else { return }
+        if textView.hasMarkedText() { textView.unmarkText() }
+        hideHoverLabel()
+        let anchor = firstVisibleCharacter()
+        mode = newMode
+        gutter.isHidden = !mode.showsLineNumbers
+        if mode == .source {
+            gutter.lineStarts = LineStarts(storage.string as NSString)
+            pendingTopLine = nil
+            applySourceAttributes()
+        } else {
+            let current = applier.rendering
+            applier.reset()
+            needsFullApply = true
+            pendingEdits = nil
+            appliedRevealed = []
+            if let current, current.version == version {
+                apply(current)
+            } else {
+                pendingTopLine = anchor
+                requestRendering()
+            }
+        }
+        textView.typingAttributes = mode == .source
+            ? applier.theme.source
+            : applier.typingAttributes(at: textView.selectedRange().location, in: storage, version: version)
+        // The column is measured in the page's font, and the top line is put back once it is laid out.
+        columnAnchor = anchor
+        appliedColumn = nil
+        guard isViewLoaded else { return }
+        layoutColumn()
+        // The first scroll after the change of fonts and column places the lines above from estimated heights; the
+        // second lands where they are laid out.
+        if let anchor { scrollLine(at: anchor, below: 0) }
+    }
+
+    /// Sets the source style on every character, in one editing pass that changes no character.
+    private func applySourceAttributes() {
+        guard let storage = textView.textStorage, storage.length > 0 else { return }
+        storage.beginEditing()
+        storage.setAttributes(applier.theme.source, range: NSRange(location: 0, length: storage.length))
+        storage.endEditing()
+        relayOutViewport()
+        gutter.refresh()
     }
 
     // MARK: - Rendering
@@ -500,6 +580,18 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         guard rendering.version == version, let storage = textView.textStorage,
               storage.length == rendering.utf16Length
         else { return }
+        if mode == .source {
+            // The source view shows no styles; the rendering is kept for headings to scroll to and for the styles
+            // applied when the view closes.
+            applier.adopt(rendering)
+            pendingEdits = nil
+            if let target = pendingScroll {
+                pendingScroll = nil
+                scroll(to: target, in: rendering)
+            }
+            onApply?(rendering.version)
+            return
+        }
         guard !textView.hasMarkedText() else {
             renderingWaitsForMarkedText = true
             return
@@ -528,6 +620,12 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         pendingEdits = nil
         appliedRevealed = revealedRanges
         textView.typingAttributes = applier.typingAttributes(at: textView.selectedRange().location, in: storage, version: version)
+        if let line = pendingTopLine {
+            pendingTopLine = nil
+            // Twice, as when the mode changes: the first pass places the lines above from estimated heights.
+            scrollLine(at: min(line, storage.length), below: 0)
+            scrollLine(at: min(line, storage.length), below: 0)
+        }
         if let target = pendingScroll {
             pendingScroll = nil
             scroll(to: target, in: rendering)
@@ -586,7 +684,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     /// The link whose visible text is under `point`, in text view coordinates, in the applied rendering.
     func link(at point: NSPoint) -> LinkHit? {
-        guard let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
+        guard mode == .styled, let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
               rendering.utf16Length == storage.length, storage.length > 0
         else { return nil }
         let insertion = textView.characterIndexForInsertion(at: point)
@@ -830,6 +928,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let moved = pendingEdits?.adjusted(forEdit: edited, delta: delta)
         pendingEdits = moved?.union(edited) ?? edited
         appliedRevealed = appliedRevealed.map { $0.adjusted(forEdit: edited, delta: delta) }
+        if mode == .source, let storage = textView.textStorage {
+            gutter.lineStarts.apply(edit: edited, delta: delta, in: storage.string as NSString)
+            gutter.refresh()
+        }
         requestRendering()
     }
 
@@ -841,6 +943,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     /// markup never takes the hidden style.
     func textViewDidChangeSelection(_ notification: Notification) {
         guard let storage = textView.textStorage, !textView.hasMarkedText() else { return }
+        guard mode == .styled else {
+            textView.typingAttributes = applier.theme.source
+            return
+        }
         defer {
             textView.typingAttributes = applier.typingAttributes(at: textView.selectedRange().location, in: storage, version: version)
         }

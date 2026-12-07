@@ -77,6 +77,8 @@ enum MainMenu {
         item(view, String(localized: "Note List"), #selector(AppDelegate.toggleNoteList(_:)), "1", target)
         item(view, String(localized: "Backlinks"), #selector(AppDelegate.toggleBacklinks(_:)), "2", target)
         view.addItem(.separator())
+        item(view, String(localized: "Source Mode"), #selector(AppDelegate.toggleSourceMode(_:)), "'", target)
+        view.addItem(.separator())
         item(view, String(localized: "Actual Size"), #selector(AppDelegate.actualSize(_:)), "0", target)
         item(view, String(localized: "Bigger"), #selector(AppDelegate.makeTextBigger(_:)), "+", target)
         // ⌘= reaches the same action without Shift on layouts where + needs it.

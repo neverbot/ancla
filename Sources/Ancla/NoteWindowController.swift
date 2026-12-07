@@ -452,6 +452,11 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: - Panels
 
+    /// Shows the note as source, or styled again. Each window keeps its own choice while it is open.
+    func toggleSourceMode() {
+        editor.setMode(editor.mode.toggled)
+    }
+
     /// Opens or closes the note list or the backlinks.
     func togglePanel(_ side: PanelSide) {
         panels.toggle(side)
