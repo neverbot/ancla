@@ -86,8 +86,7 @@ private struct PlanBuilder {
             fencedCode(node)
             return false
         case "indented_code_block":
-            // The node takes in the blank lines that follow the code; they belong to the page.
-            run(.codeBlock(language: nil), withoutTrailingBlankLines(node.range))
+            indentedCode(node)
             return false
         case "block_quote":
             blockQuote(node, depth: quoteDepth + 1)
@@ -223,6 +222,54 @@ private struct PlanBuilder {
         }
         let owner = ByteRange(min(openStart, node.range.start), ownerEnd)
         for line in lines { marker(.fence, line, owner: owner, .hidden) }
+    }
+
+    /// The node takes in the blank lines that follow the code; they belong to the page. The indentation that makes
+    /// each line code hides, so the code starts where a fenced block's does.
+    private mutating func indentedCode(_ node: SyntaxNode) {
+        let code = withoutTrailingBlankLines(node.range)
+        run(.codeBlock(language: nil), code)
+        // The node starts after the container's prefix (a quote's `>`, a list item's indentation), where the
+        // indentation of its first line begins; every line of the block has a prefix as wide.
+        let firstLine = lineStart(of: code.start)
+        let prefix = columns(from: firstLine, to: code.start)
+        var line = firstLine
+        while line < code.end {
+            if let indent = codeIndent(inLineAt: line, after: prefix) {
+                marker(.codeIndent, indent, owner: code, .hidden)
+            }
+            line = lineEnd(after: line)
+        }
+    }
+
+    /// The blanks worth four columns that follow the first `prefix` columns of the line starting at `start`; nil
+    /// when the line has no such blanks there. A tab reaches the next multiple of four columns.
+    private func codeIndent(inLineAt start: Int, after prefix: Int) -> ByteRange? {
+        let end = contentEnd(ofLineAt: start)
+        var index = start
+        var column = 0
+        while index < end, column < prefix {
+            column = advance(column, over: bytes[index])
+            index += 1
+        }
+        guard column == prefix else { return nil }
+        let indentStart = index
+        while index < end, column < prefix + 4, isBlank(bytes[index]) {
+            column = advance(column, over: bytes[index])
+            index += 1
+        }
+        return column >= prefix + 4 ? ByteRange(indentStart, index) : nil
+    }
+
+    /// The columns between two offsets of one line.
+    private func columns(from start: Int, to end: Int) -> Int {
+        var column = 0
+        for index in start..<end { column = advance(column, over: bytes[index]) }
+        return column
+    }
+
+    private func advance(_ column: Int, over byte: UInt8) -> Int {
+        byte == UInt8(ascii: "\t") ? (column / 4 + 1) * 4 : column + 1
     }
 
     /// Where a fence line's hidden part starts: the indentation before the delimiter hides with it, so the line takes

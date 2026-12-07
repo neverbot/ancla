@@ -104,6 +104,9 @@ enum SnapshotMode {
         note("note-caret-in-code") { controller in
             await show(controller, from: "> A garden", caret: "water --bed")
         },
+        note("note-caret-in-indented-code") { controller in
+            await show(controller, from: "> A garden", caret: "rake --bed")
+        },
         note("note-end") { controller in
             controller.editor.textView.scrollToEndOfDocument(nil)
             try? await Task.sleep(for: .milliseconds(300))

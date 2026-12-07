@@ -15,6 +15,8 @@ public struct Marker: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         case heading, emphasis, code, link, image, autolink, wiki, quote, list, task, fence, tablePipe, tableDelimiter,
              thematicBreak, escape, frontMatter, definition
+        /// The four columns that indent a line of an indented code block.
+        case codeIndent
     }
 
     public let kind: Kind

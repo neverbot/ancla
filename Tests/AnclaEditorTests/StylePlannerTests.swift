@@ -180,7 +180,34 @@ import Testing
         let (plan, _) = plan("    let a = 1\n")
         let roles = plan.runs.map(\.role)
         #expect(roles == [.codeBlock(language: nil)])
-        #expect(plan.markers.isEmpty)
+        let kinds = plan.markers.map(\.kind)
+        #expect(kinds == [.codeIndent])
+    }
+
+    @Test func indentOfIndentedCodeHidesOnEachLine() {
+        let (plan, text) = plan("    let a = 1\n\n        nested\n\tlet c = 3\n")
+        let indents = plan.markers.filter { $0.kind == .codeIndent }
+        let marks = strings(indents.map(\.range), in: text)
+        #expect(marks == ["    ", "    ", "\t"])
+        let visibility = Set(indents.map(\.offCaret))
+        #expect(visibility == [.hidden])
+        let owners = Set(indents.map(\.owner))
+        let block = UTF16Range(location: 0, length: (text.length - 1))
+        #expect(owners == [block])
+    }
+
+    @Test func indentOfCodeInsideAListOrQuoteFollowsTheContainer() {
+        let (list, listText) = plan("- item\n\n      code\n        more\n")
+        let listMarks = strings(list.markers.filter { $0.kind == .codeIndent }.map(\.range), in: listText)
+        let listLocations = list.markers.filter { $0.kind == .codeIndent }.map(\.range.location)
+        #expect(listMarks == ["    ", "    "])
+        #expect(listLocations == [10, 21])
+        let (quote, quoteText) = plan("> q\n>\n>     code\n>     more\n")
+        let quoteIndents = quote.markers.filter { $0.kind == .codeIndent }
+        let quoteLocations = quoteIndents.map(\.range.location)
+        let quoteLengths = quoteIndents.map(\.range.length)
+        #expect(quoteLocations == [8, 19])
+        #expect(quoteLengths == [4, 4])
     }
 
     @Test func indentedCodeEndsBeforeTheBlankLinesAfterIt() {
