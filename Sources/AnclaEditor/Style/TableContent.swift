@@ -1,7 +1,7 @@
 import Foundation
 
-/// The text a table cell shows when the table is drawn as a grid: its source without the blanks around it, the
-/// markup that hides off the caret, and the backslash of an escaped pipe.
+/// The text a table cell shows when the table is drawn as a grid: its source without the blanks around it and
+/// without its markup (emphasis and code delimiters, link destinations, the backslash of an escape).
 public struct TableCell: Hashable, Sendable {
     public enum Style: Hashable, Sendable {
         case emphasis, strong, strikethrough, code
@@ -103,6 +103,15 @@ public struct TableContent: Sendable {
         return sorted[low..<end]
     }
 
+    /// Markup the grid hides although the page dims it: the delimiters of emphasis, strikethrough and code spans,
+    /// and the backslash of an escape. Cells then read as the formatted text alone, with their styles kept.
+    private static func hidesInGrid(_ marker: Marker) -> Bool {
+        switch marker.kind {
+        case .emphasis, .code, .escape: true
+        default: false
+        }
+    }
+
     private static func cell(
         _ range: UTF16Range, line: Int, text: NSString, markers: ArraySlice<Marker>,
         styled: [(range: UTF16Range, style: TableCell.Style)]
@@ -113,9 +122,7 @@ public struct TableContent: Sendable {
         var muted: [UTF16Range] = []
         let pipe = unichar(UInt8(ascii: "|"))
         for marker in inCell {
-            let isEscapedPipe = marker.kind == .escape && marker.range.end < end
-                && text.character(at: marker.range.end) == pipe
-            if marker.offCaret == .hidden || isEscapedPipe {
+            if marker.offCaret == .hidden || Self.hidesInGrid(marker) {
                 for location in marker.range.location..<min(marker.range.end, end) { shown[location - range.location] = false }
             } else if marker.offCaret == .dimmed {
                 muted.append(marker.range)

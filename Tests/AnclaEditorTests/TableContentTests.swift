@@ -55,17 +55,62 @@ import Testing
     @Test func emphasisStrongStrikethroughAndCodeAreSpans() {
         let (table, _) = content("| a |\n|---|\n| *it* **bold** ~~old~~ `x` |\n")
         let cell = table.rows[1][0]
-        // Dimmed markup stays and is muted, as in the rest of the page.
-        #expect(cell.text == "*it* **bold** ~~old~~ `x`")
+        // The delimiters hide; their styles stay on the text they marked up.
+        #expect(cell.text == "it bold old x")
         let text = cell.text as NSString
         func spans(_ style: TableCell.Style) -> [String] {
             cell.spans.filter { $0.style == style }.map { text.substring(with: $0.range.nsRange) }
         }
-        #expect(spans(.emphasis) == ["*it*"])
-        #expect(spans(.strong) == ["**bold**"])
+        #expect(spans(.emphasis) == ["it"])
+        #expect(spans(.strong) == ["bold"])
         #expect(spans(.strikethrough) == ["old"])
-        #expect(spans(.code) == ["`x`"])
-        #expect(spans(.muted) == ["*", "*", "**", "**", "~~", "~~", "`", "`"])
+        #expect(spans(.code) == ["x"])
+        #expect(spans(.muted).isEmpty)
+    }
+
+    @Test func underscoreEmphasisAndEscapesHideTheirMarkup() {
+        let (table, _) = content("| a |\n|---|\n| _soft_ \\* star |\n")
+        let cell = table.rows[1][0]
+        #expect(cell.text == "soft * star")
+        let text = cell.text as NSString
+        let emphasis = cell.spans.filter { $0.style == .emphasis }.map { text.substring(with: $0.range.nsRange) }
+        #expect(emphasis == ["soft"])
+    }
+
+    @Test func styledTextInsideALinkKeepsBothStyles() {
+        let (table, _) = content("| a |\n|---|\n| [**big** `run`](notes.md) |\n")
+        let cell = table.rows[1][0]
+        #expect(cell.text == "big run")
+        let text = cell.text as NSString
+        func spans(_ style: TableCell.Style) -> [String] {
+            cell.spans.filter { $0.style == style }.map { text.substring(with: $0.range.nsRange) }
+        }
+        #expect(spans(.link(broken: false)) == ["big run"])
+        #expect(spans(.strong) == ["big"])
+        #expect(spans(.code) == ["run"])
+    }
+
+    @Test func charactersAfterHiddenMarkupKeepTheirPlaceInTheSource() {
+        let markdown = "| a |\n|---|\n| **ab** `c` [d](e.md) |\n"
+        let (table, text) = content(markdown)
+        let cell = table.rows[1][0]
+        #expect(cell.text == "ab c d")
+        let rowLine = text.range(of: "| **ab**").location
+        let offsets = cell.sourceOffsets.map { $0 + rowLine }
+        let characters = offsets.dropLast().map { text.substring(with: NSRange(location: $0, length: 1)) }
+        #expect(characters == ["a", "b", " ", "c", " ", "d"])
+        let b = text.range(of: "b**").location
+        let c = text.range(of: "c`").location
+        let d = text.range(of: "d]").location
+        #expect(offsets[1] == b)
+        #expect(offsets[3] == c)
+        #expect(offsets[5] == d)
+    }
+
+    @Test func delimitersThatMarkNothingUpStay() {
+        let (table, _) = content("| a | b |\n|---|---|\n| ** | x |\n")
+        let first = table.rows[1][0].text
+        #expect(first == "**")
     }
 
     @Test func eachCharacterKnowsItsPlaceInTheRowLine() {
@@ -146,9 +191,9 @@ import Testing
     @Test func escapedPipesInCodeSpansShowAsPipes() {
         let (table, _) = content("| a |\n|---|\n| `x \\| y` |\n")
         let cell = table.rows[1][0]
-        #expect(cell.text == "`x | y`")
+        #expect(cell.text == "x | y")
         let text = cell.text as NSString
         let code = cell.spans.filter { $0.style == .code }.map { text.substring(with: $0.range.nsRange) }
-        #expect(code == ["`x | y`"])
+        #expect(code == ["x | y"])
     }
 }

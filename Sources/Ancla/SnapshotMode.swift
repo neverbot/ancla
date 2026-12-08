@@ -471,9 +471,11 @@ enum SnapshotMode {
             },
             note("tables-link-in-cell", "tables.md", snaps: false) { controller in
                 let editor = controller.editor
-                guard let point = tableCellPoint(editor, row: "| North", column: 3, fraction: 0.5) else {
+                let setup = index(editor, of: "the setup guide") + 1
+                guard let rect = editor.tableRect(of: setup) else {
                     return check(false, "tables-link-in-cell", "the cell is drawn")
                 }
+                let point = NSPoint(x: rect.midX, y: rect.midY)
                 let hit = editor.link(at: point)
                 let text = editor.textView.string as NSString
                 let label = hit.map { text.substring(with: $0.textRange) }
