@@ -166,6 +166,7 @@ enum SnapshotFixtures {
                 The end.
 
                 """,
+            "scrolling.md": scrollingNote(),
             "long.md": longNote(kilobytes: 50),
             "table.md": longTable(rows: 300),
             "wide-table.md": wideTable(rows: 300),
@@ -279,6 +280,31 @@ enum SnapshotFixtures {
             section += 1
         }
         return text
+    }
+
+    /// Paragraphs that fill more than a page, a table, a paragraph, a fenced code block and more paragraphs.
+    static func scrollingNote() -> String {
+        let filler = (1...24).map { "Paragraph \($0) of the beds, long enough to fill a line of the column." }
+        return "# Scrolling\n\n" + filler.joined(separator: "\n\n") + """
+
+
+            | Bed | Plants | Litres |
+            |:----|:------:|-------:|
+            | North | Roses and a long row of lavender by the wall, with thyme between them | 4 |
+            | South | Tulips | 12 |
+            | East | Beans and peas | 7 |
+
+            Between the table and the code.
+
+            ```sh
+            water --bed north --litres 4
+            water --bed south --litres 12
+            water --bed east --litres 7
+            ```
+
+            After the code.
+
+            """ + "\n" + filler.joined(separator: "\n\n") + "\n"
     }
 
     /// A note holding one table of `rows` body rows nearly as wide as the column.

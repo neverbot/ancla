@@ -61,7 +61,7 @@ enum SnapshotMode {
     }
 
     static var steps: [Step] {
-        start + editing + blocks + tables + source + links + panels + quickOpen + watching + encodings + looks + git + gitAccount
+        start + editing + blocks + tables + scrolling + source + links + panels + quickOpen + watching + encodings + looks + git + gitAccount
             + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (ProcessInfo.processInfo.environment["ANCLA_MEMORY"] == "1" ? [memory] : [])
@@ -484,6 +484,153 @@ enum SnapshotMode {
                 check(abs(anchor.midY - point.y) < 20, "tables-link-in-cell", "the link's label is placed by its cell")
             },
         ]
+    }
+
+    /// Blocks that change height when the caret enters or leaves them leave the caret's line in place on the page.
+    private static var scrolling: [Step] { [
+        // A click in a fenced block shows both fences at once, and the clicked line stays under the pointer.
+        note("scrolling-code-clicked", "scrolling.md") { controller in
+            let editor = controller.editor
+            await show(controller, from: "Paragraph 20", caret: nil)
+            let clicked = index(editor, of: "water --bed south")
+            guard let before = lineTop(editor, at: clicked), let point = textPoint(editor, at: clicked + 2) else {
+                return check(false, "scrolling-code-clicked", "the code is laid out")
+            }
+            clickPoint(editor.textView, at: point)
+            await settle(editor)
+            let after = lineTop(editor, at: clicked) ?? 0
+            print("snapshot: scrolling-code-clicked: clicked line at \(before), then \(after)")
+            check(abs(after - before) < 1, "scrolling-code-clicked", "the clicked line stays in place")
+            checkFences(editor, "scrolling-code-clicked", shown: true)
+        },
+        // A click in a fenced block below a table shown as its rows: the table goes back to its grid, and the
+        // clicked line stays under the pointer.
+        note("scrolling-code-after-table-rows", "scrolling.md") { controller in
+            let editor = controller.editor
+            await show(controller, from: "Paragraph 20", caret: "Tulips")
+            checkSource(editor, "scrolling-code-after-table-rows", table: "| Bed |")
+            let clicked = index(editor, of: "water --bed south")
+            guard let before = lineTop(editor, at: clicked), let point = textPoint(editor, at: clicked + 2) else {
+                return check(false, "scrolling-code-after-table-rows", "the code is laid out")
+            }
+            clickPoint(editor.textView, at: point)
+            await settle(editor)
+            let after = lineTop(editor, at: clicked) ?? 0
+            print("snapshot: scrolling-code-after-table-rows: clicked line at \(before), then \(after)")
+            check(abs(after - before) < 1, "scrolling-code-after-table-rows", "the clicked line stays in place")
+            checkFences(editor, "scrolling-code-after-table-rows", shown: true)
+        },
+        // The caret leaving a table shown as its rows with a key: the line it lands on stays in place.
+        note("scrolling-arrow-out-of-table", "scrolling.md", snaps: false) { controller in
+            let editor = controller.editor
+            await show(controller, from: "Paragraph 20", caret: "Beans")
+            let below = index(editor, of: "Between the table")
+            let before = lineTop(editor, at: below) ?? 0
+            editor.textView.moveDown(nil)
+            editor.textView.moveDown(nil)
+            editor.textView.moveToBeginningOfLine(nil)
+            await settle(editor)
+            let after = lineTop(editor, at: below) ?? 0
+            print("snapshot: scrolling-arrow-out-of-table: line below at \(before), then \(after)")
+            check(editor.textView.selectedRange().location == below, "scrolling-arrow-out-of-table", "the caret left")
+            check(abs(after - before) < 1, "scrolling-arrow-out-of-table", "the caret's line stays in place")
+            checkGrids(editor, "scrolling-arrow-out-of-table", count: 1)
+        },
+        // The caret entering a table drawn as a grid from below with a key: the row it lands on stays in place.
+        note("scrolling-arrow-into-table", "scrolling.md", snaps: false) { controller in
+            let editor = controller.editor
+            await show(controller, from: "Paragraph 20", caret: "Between the table")
+            editor.textView.moveToBeginningOfLine(nil)
+            let row = index(editor, of: "| East")
+            let before = lineTop(editor, at: row) ?? 0
+            editor.textView.moveUp(nil)
+            editor.textView.moveUp(nil)
+            await settle(editor)
+            let after = lineTop(editor, at: row) ?? 0
+            print("snapshot: scrolling-arrow-into-table: row at \(before), then \(after)")
+            check(abs(after - before) < 1, "scrolling-arrow-into-table", "the row stays in place")
+            checkSource(editor, "scrolling-arrow-into-table", table: "| Bed |")
+        },
+        // The caret entering a fenced block from below with a key: the code above it stays in place.
+        note("scrolling-arrow-into-code", "scrolling.md", snaps: false) { controller in
+            let editor = controller.editor
+            await show(controller, from: "Paragraph 20", caret: "After the code")
+            editor.textView.moveToBeginningOfLine(nil)
+            let code = index(editor, of: "water --bed east")
+            let before = lineTop(editor, at: code) ?? 0
+            editor.textView.moveUp(nil)
+            editor.textView.moveUp(nil)
+            await settle(editor)
+            let after = lineTop(editor, at: code) ?? 0
+            print("snapshot: scrolling-arrow-into-code: code line at \(before), then \(after)")
+            check(abs(after - before) < 1, "scrolling-arrow-into-code", "the code stays in place")
+            checkFences(editor, "scrolling-arrow-into-code", shown: true)
+        },
+        // A click in a table drawn as a grid, with the caret in the code below: the row clicked stays near the
+        // pointer.
+        note("scrolling-table-clicked", "scrolling.md") { controller in
+            let editor = controller.editor
+            await show(controller, from: "Paragraph 20", caret: "water --bed south")
+            guard let point = tableCellPoint(editor, row: "| South", column: 1) else {
+                return check(false, "scrolling-table-clicked", "the cell is drawn")
+            }
+            let pointer = editor.textView.convert(point, to: nil).y
+            clickPoint(editor.textView, at: point)
+            await settle(editor)
+            let row = lineTop(editor, at: index(editor, of: "| South")) ?? 0
+            let height = editor.applier.theme.codeFont.boundingRectForFont.height
+            print("snapshot: scrolling-table-clicked: pointer at \(pointer), row's line top at \(row)")
+            check(row >= pointer - 0.5 && row - height <= pointer + 0.5 + 2 * height, "scrolling-table-clicked",
+                  "the clicked row shows near the pointer")
+            checkSource(editor, "scrolling-table-clicked", table: "| Bed |")
+            checkFences(editor, "scrolling-table-clicked", shown: false)
+        },
+    ] }
+
+    /// The offset of the first occurrence of `text` in the editor's note.
+    private static func index(_ editor: EditorViewController, of text: String) -> Int {
+        (editor.textView.string as NSString).range(of: text).location
+    }
+
+    /// The top of the line holding the character at `index`, laid out now, in window coordinates (y up).
+    private static func lineTop(_ editor: EditorViewController, at index: Int) -> CGFloat? {
+        let textView = editor.textView
+        guard index != NSNotFound, let layout = textView.textLayoutManager, let content = layout.textContentManager,
+              let location = content.location(content.documentRange.location, offsetBy: index)
+        else { return nil }
+        layout.ensureLayout(for: NSTextRange(location: content.documentRange.location, end: location)
+            ?? layout.documentRange)
+        guard let fragment = layout.textLayoutFragment(for: location),
+              let start = fragment.textElement?.elementRange?.location
+        else { return nil }
+        let inParagraph = index - content.offset(from: content.documentRange.location, to: start)
+        let line = fragment.textLineFragments.first {
+            inParagraph >= $0.characterRange.location && inParagraph < NSMaxRange($0.characterRange)
+        } ?? fragment.textLineFragments.first
+        // A row drawn as a grid is measured from the top of its row of the grid.
+        let inFragment = (fragment as? BlockLayoutFragment)?.tableRowTop ?? line?.typographicBounds.minY ?? 0
+        let top = fragment.layoutFragmentFrame.minY + inFragment
+        return textView.convert(NSPoint(x: 0, y: top + textView.textContainerOrigin.y), to: nil).y
+    }
+
+    /// Checks that both fence lines of the note's fenced block are shown, each on a line of its own, or hidden.
+    private static func checkFences(_ editor: EditorViewController, _ step: String, shown: Bool) {
+        let text = editor.textView.string as NSString
+        let opening = text.range(of: "```sh").location
+        let closing = text.range(of: "```", range: NSRange(location: opening + 3, length: text.length - opening - 3))
+            .location
+        guard opening != NSNotFound, closing != NSNotFound,
+              let layout = editor.textView.textLayoutManager, let content = layout.textContentManager
+        else { return check(false, step, "the fences are found") }
+        for (name, at) in [("opening", opening), ("closing", closing)] {
+            guard let location = content.location(content.documentRange.location, offsetBy: at),
+                  let fragment = layout.textLayoutFragment(for: location)
+            else { return check(false, step, "the \(name) fence is laid out") }
+            let height = fragment.textLineFragments.first?.typographicBounds.height ?? 0
+            let colour = editor.textView.textStorage?.attribute(.foregroundColor, at: at, effectiveRange: nil) as? NSColor
+            let visible = height > 1 && colour != .clear
+            check(visible == shown, step, "the \(name) fence is \(shown ? "shown" : "hidden")")
+        }
     }
 
     /// Checks that `count` tables are drawn as grids, each inside the text column.
