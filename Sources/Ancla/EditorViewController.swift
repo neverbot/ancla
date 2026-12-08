@@ -1189,6 +1189,12 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     private func charactersDidChange(in edited: UTF16Range, delta: Int) {
         version += 1
+        // Text changed while the mouse is down (a drop): the held tables' offsets are stale, so the hold ends and the
+        // next rendering styles the whole note.
+        if applier.heldTables != nil {
+            applier.heldTables = nil
+            needsFullApply = true
+        }
         // Undo and Redo change the storage without passing through `didChangeText`.
         if let undo = textView.undoManager, undo.isUndoing || undo.isRedoing {
             session.textChanged(to: textView.string, byUndo: true)
