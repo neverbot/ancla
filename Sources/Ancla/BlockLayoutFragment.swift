@@ -45,7 +45,7 @@ final class TableRowDecoration: NSObject {
     /// Held weakly: layout fragments that the text layout manager keeps after their paragraph changed hold their old
     /// decorations, and must not keep old tables alive. The style applier keeps every table the text shows.
     private(set) weak var table: RenderedTable?
-    private let tableID: ObjectIdentifier
+    private let tableSerial: Int
     let row: Int
     /// Space above the row inside that room: the margin above the table, on its first row.
     let top: CGFloat
@@ -54,7 +54,7 @@ final class TableRowDecoration: NSObject {
 
     init(table: RenderedTable, row: Int, top: CGFloat, indent: CGFloat) {
         self.table = table
-        tableID = ObjectIdentifier(table)
+        tableSerial = table.serial
         self.row = row
         self.top = top
         self.indent = indent
@@ -62,10 +62,10 @@ final class TableRowDecoration: NSObject {
 
     override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? TableRowDecoration else { return false }
-        return tableID == other.tableID && row == other.row && top == other.top && indent == other.indent
+        return tableSerial == other.tableSerial && row == other.row && top == other.top && indent == other.indent
     }
 
-    override var hash: Int { tableID.hashValue ^ row }
+    override var hash: Int { tableSerial.hashValue ^ row }
 }
 
 /// A thematic break drawn as a line.

@@ -3,7 +3,8 @@ import AppKit
 import CoreText
 
 /// A table drawn as a grid for one width: each cell's text in the theme's body font with its inline styles, and the
-/// grid's layout. Built on the main thread and never changed, so layout fragments may draw it from any thread.
+/// grid's layout. Built, drawn and searched on the main thread only: its cells' lines and layouts are cached as they
+/// are first needed. Layout fragments draw on the main thread, which `drawRow` checks.
 final class RenderedTable: @unchecked Sendable {
     /// Space between the grid and the text above and below it.
     static let margin: CGFloat = 6
@@ -17,6 +18,9 @@ final class RenderedTable: @unchecked Sendable {
 
     /// What the table was laid out from, to find it again: its cells' hash, the room it had, the theme's generation.
     let contentHash: Int
+    /// Unique among the tables made while the app runs: tells a table from a later one at the same address.
+    let serial: Int
+    @MainActor private static var made = 0
     let available: CGFloat
     let themeGeneration: Int
 
@@ -25,6 +29,8 @@ final class RenderedTable: @unchecked Sendable {
         _ key: TableContent.LayoutKey, hash: Int, available: CGFloat, theme: ThemeAttributes, themeGeneration: Int
     ) {
         contentHash = hash
+        Self.made += 1
+        serial = Self.made
         self.available = available
         self.themeGeneration = themeGeneration
         rows = key.rows
@@ -102,6 +108,7 @@ final class RenderedTable: @unchecked Sendable {
     /// Draws row `row` with its top-left corner at `origin`, in flipped coordinates: the header on the code
     /// background, the rules around every cell, and the cells' text. Nothing is drawn right of `limit`.
     func drawRow(_ row: Int, at origin: CGPoint, limit: CGFloat, in context: CGContext) {
+        dispatchPrecondition(condition: .onQueue(.main))
         guard row < rows.count else { return }
         let height = blockHeight(row)
         let ruleWidth = CGFloat(geometry.rule)
@@ -178,8 +185,9 @@ private final class CellText: TableTextLocating {
     let cells: [[NSAttributedString]]
     let alignments: [ColumnAlignment]
     let lineHeight: Double
-    /// Each cell on one line, as Core Text lays it out.
+    /// Cells on one line, as Core Text lays them out: those drawn or searched lately, at most `lineLimit` of them.
     private var lines: [Int: CTLine] = [:]
+    private static let lineLimit = 512
     /// The layouts of cells that take more than one line, by row and column.
     private var layouts: [Int: CellLayout] = [:]
     /// Words measured once per table: cells repeat them.
@@ -241,6 +249,8 @@ private final class CellText: TableTextLocating {
     private func line(row: Int, column: Int) -> CTLine {
         if let known = lines[key(row, column)] { return known }
         let made = CTLineCreateWithAttributedString(cells[row][column])
+        // Lines are cheap to make again: the cache only spares the rows on the screen being redrawn.
+        if lines.count >= Self.lineLimit { lines.removeAll(keepingCapacity: true) }
         lines[key(row, column)] = made
         return made
     }
