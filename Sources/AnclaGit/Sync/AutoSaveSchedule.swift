@@ -48,6 +48,26 @@ public struct AutoSaveSchedule: Equatable, Sendable {
         return now >= due
     }
 
+    /// A save stopped for want of a name and an email address: automatic saves commit nothing more until one is
+    /// known (`commitsWait`).
+    public private(set) var waitsForIdentity = false
+
+    /// A save stopped because nothing gave a name and an email address to sign the commit with.
+    public mutating func identityMissing() {
+        waitsForIdentity = true
+    }
+
+    /// A save committed, or a name and an email address became known: automatic saves commit again.
+    public mutating func identityFound() {
+        waitsForIdentity = false
+    }
+
+    /// Whether an automatic save must skip committing: an earlier save stopped for want of an identity and
+    /// `hasIdentity` says there is still none. The notes are written either way.
+    public func commitsWait(hasIdentity: Bool) -> Bool {
+        waitsForIdentity && !hasIdentity
+    }
+
     /// Whether closing a window and quitting save too, beyond writing the file.
     public var savesOnClose: Bool { isEnabled }
 

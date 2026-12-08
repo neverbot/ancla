@@ -168,7 +168,7 @@ public struct SyncIndicatorState: Equatable, Sendable {
     /// `status` is nil for a folder that is not a repository: only the dot shows, filled while the note has unwritten
     /// edits. An operation started outside the app shows "Not synced" whatever the sync reported, and its conflicts
     /// do not show as the app's own. Otherwise a conflict hides the arrows and the "Not synced" words, since
-    /// resolving it comes first. Arrows show only when the repository has a remote.
+    /// resolving it comes first. Arrows and the "Not synced" words show only when the repository has a remote.
     public static func make(
         noteEdited: Bool, status: GitStatus?, hasRemote: Bool, activity: SyncActivity, problem: SyncProblem?
     ) -> SyncIndicatorState {
@@ -184,7 +184,8 @@ public struct SyncIndicatorState: Equatable, Sendable {
             ahead: hasRemote ? status.ahead : 0,
             behind: hasRemote ? status.behind : 0,
             isSyncing: syncing,
-            notSynced: problem?.marksNotSynced ?? false
+            // Without a remote nothing is synced, so nothing is "not synced" either.
+            notSynced: hasRemote && problem?.marksNotSynced == true
         )
     }
 }

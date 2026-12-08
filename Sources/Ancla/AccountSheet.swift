@@ -2,8 +2,9 @@ import AnclaGit
 import AppKit
 import SwiftUI
 
-/// A sheet about the remote's account or the commit identity, attached to a note window or to Settings: GitHub
-/// sign-in, a pasted token, or the name and email address for commits.
+/// A sheet about the folder's repository, its remote's account or the commit identity, attached to a note window or
+/// to Settings: GitHub sign-in, a pasted token, the name and email address for commits, starting a history, or
+/// connecting a remote.
 @MainActor
 final class AccountSheet {
     enum Kind: Equatable {
@@ -11,6 +12,10 @@ final class AccountSheet {
         case token(host: String)
         /// Asked when a save needs a name and an email address; the save runs again once they are given.
         case identity
+        /// Asked before the folder is made a git repository.
+        case startHistory
+        /// The address of an existing repository to add as the remote.
+        case connectRemote
     }
 
     static let width: CGFloat = 400
@@ -23,6 +28,8 @@ final class AccountSheet {
     private(set) var signIn: SignInModel?
     private(set) var token: TokenModel?
     private(set) var identity: IdentityModel?
+    private(set) var startHistory: StartHistoryModel?
+    private(set) var connectRemote: ConnectRemoteModel?
 
     init(kind: Kind, workspace: Workspace, git: GitController) {
         self.kind = kind
@@ -36,6 +43,14 @@ final class AccountSheet {
             token = TokenModel(host: host, remote: git.remote?.url, git: git, close: close)
         case .identity:
             identity = IdentityModel(workspace: workspace, git: git, close: close)
+        case .startHistory:
+            startHistory = StartHistoryModel(
+                git: git, initialBranch: { [weak workspace] in workspace?.initialBranch ?? GitRepository.defaultInitialBranch },
+                close: close)
+        case .connectRemote:
+            connectRemote = ConnectRemoteModel(git: git, close: close) { [weak self, weak workspace] in
+                workspace?.remoteConnected(on: self?.parent)
+            }
         }
     }
 
@@ -43,6 +58,8 @@ final class AccountSheet {
         if let signIn { return AnyView(SignInSheetView(model: signIn)) }
         if let token { return AnyView(TokenSheetView(model: token)) }
         if let identity { return AnyView(IdentitySheetView(model: identity)) }
+        if let startHistory { return AnyView(StartHistorySheetView(model: startHistory)) }
+        if let connectRemote { return AnyView(ConnectRemoteSheetView(model: connectRemote)) }
         return nil
     }
 

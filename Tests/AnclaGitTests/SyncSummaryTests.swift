@@ -256,4 +256,46 @@ import Testing
         let canSync = remote(url, push: push).canSync
         #expect(canSync == expected)
     }
+
+    // MARK: Starting a history and connecting a remote
+
+    @Test func startingAHistoryInAFolderThatIsNotARepository() {
+        let plain = SyncSummary.make(
+            noteEdited: false, notePath: "alpha.md", status: nil, remote: nil, activity: .idle, problem: nil,
+            gitHubSignIn: true, canUndoMerge: false, canStartHistory: true)
+        #expect(plain.headline == .notRepository)
+        #expect(plain.actions == [.startHistory])
+        let edited = SyncSummary.make(
+            noteEdited: true, notePath: "alpha.md", status: nil, remote: nil, activity: .idle, problem: nil,
+            gitHubSignIn: true, canUndoMerge: false, canStartHistory: true)
+        #expect(edited.actions == [.save, .startHistory])
+    }
+
+    private func connectable(
+        _ status: GitStatus, remote: RemoteInfo? = nil, problem: SyncProblem? = nil, canConnect: Bool = true
+    ) -> SyncSummary {
+        SyncSummary.make(
+            noteEdited: false, notePath: "alpha.md", status: status, remote: remote, activity: .idle, problem: problem,
+            gitHubSignIn: true, canUndoMerge: false, canConnectRemote: canConnect)
+    }
+
+    @Test func connectingARemoteToARepositoryWithoutOne() {
+        let saved = connectable(status())
+        #expect(saved.headline == .saved(hasRemote: false))
+        #expect(saved.actions == [.connectRemote])
+        let changed = connectable(status(changes: [alpha]))
+        #expect(changed.actions == [.save, .connectRemote])
+        let refused = connectable(status(), canConnect: false)
+        #expect(refused.actions == [])
+        let withRemote = connectable(status(), remote: remote())
+        #expect(withRemote.actions == [.syncNow])
+        let merging = connectable(status(conflicts: ["alpha.md"], state: .merging))
+        #expect(merging.actions == [.save])
+    }
+
+    @Test func aMissingIdentityWithoutARemoteAsksOnlyForTheName() {
+        let summary = connectable(status(changes: [alpha]), problem: .identityMissing)
+        #expect(summary.headline == .problem(.identityMissing))
+        #expect(summary.actions == [.save, .enterIdentity])
+    }
 }

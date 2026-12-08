@@ -79,6 +79,17 @@ public final class GitWorker: @unchecked Sendable {
         }
     }
 
+    /// Makes `root` a repository starting on `initialBranch` with `GitRepository.create` on the worker thread and keeps it for
+    /// `withRepository`. Throws, keeping whatever was kept before, when `root` holds a `.git` entry already or the
+    /// library refuses.
+    public func create(_ root: URL, initialBranch: String = GitRepository.defaultInitialBranch) async throws {
+        let queue = self.queue
+        let lock = folderLock
+        try await run {
+            queue.repository = try GitRepository.create(at: root, initialBranch: initialBranch, folderLock: lock)
+        }
+    }
+
     /// Runs `body` on the worker thread with the repository `open` kept. Throws `GitError` with `.notFound` when
     /// none is open. The repository must not escape `body`.
     public func withRepository<T: Sendable>(_ body: @escaping @Sendable (GitRepository) throws -> T) async throws -> T {

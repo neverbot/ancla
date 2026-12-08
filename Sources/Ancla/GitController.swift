@@ -1,4 +1,5 @@
 import AnclaGit
+import Darwin
 import Foundation
 import Observation
 import os
@@ -24,8 +25,12 @@ final class GitController {
     static let statusDelay: Duration = .milliseconds(500)
 
     let root: URL
-    /// False until `open()` finds a repository, and for good when it finds none.
+    /// False until `open()` finds a repository, and while it found none until `startHistory()` makes one.
     private(set) var isRepository = false
+    /// The folder is not a repository and holds nothing named `.git`, so `startHistory()` can make it one.
+    private(set) var canStartHistory = false
+    /// The repository has no remote at all and HEAD names a branch, so `connectRemote(_:)` can add one.
+    private(set) var canConnectRemote = false
     /// The remote the branch syncs with; nil without one.
     private(set) var remote: RemoteInfo?
     /// Read after every operation and every change in the folder; nil for a folder that is not a repository.
@@ -85,6 +90,8 @@ final class GitController {
     @ObservationIgnored var appIdentity: () -> GitIdentity? = { nil }
     /// Told when a save the user asked for needs a name and an email address that nothing provides.
     @ObservationIgnored var onIdentityNeeded: (() -> Void)?
+    /// Told when automatic saves waited for a name and an email address and one is now known.
+    @ObservationIgnored var onIdentityFound: (() -> Void)?
     /// GitHub was asked for its suggested identity since the account last changed.
     @ObservationIgnored private var askedGitHubIdentity = false
     /// What the merge that stopped at conflicts wrote, for undoing it; nil once it ended or when it was started
@@ -158,6 +165,8 @@ final class GitController {
             if opened {
                 isRepository = true
                 try await readState()
+            } else {
+                canStartHistory = !Self.hasGitEntry(in: root)
             }
         } catch {
             Self.log.error("The folder's repository could not be opened: \(Self.describe(error), privacy: .private)")
@@ -211,17 +220,27 @@ final class GitController {
         stateSequence += 1
         let sequence = stateSequence
         let earlier = mergeSnapshot
-        let (status, remote, identity, snapshot, undoable) = try await worker.withRepository { repository in
+        let (status, remote, identity, snapshot, undoable, canAddRemote) = try await worker.withRepository { repository in
             // A merge left by an earlier session is found through its record.
             let snapshot = earlier ?? repository.currentMergeSnapshot()
             return (try repository.status(), try repository.remoteInfo(), repository.configuredIdentity(), snapshot,
-                    snapshot.map { repository.canUndoMerge($0) } ?? false)
+                    snapshot.map { repository.canUndoMerge($0) } ?? false, repository.canAddRemote)
         }
         guard !isClosed, sequence == stateSequence else { return }
         mergeSnapshot = snapshot
         apply(status: status, remote: remote)
         applyMerge(undoable: undoable)
-        if repositoryIdentity != identity { repositoryIdentity = identity }
+        if canConnectRemote != canAddRemote { canConnectRemote = canAddRemote }
+        if repositoryIdentity != identity {
+            repositoryIdentity = identity
+            identityMayHaveChanged()
+        }
+    }
+
+    /// Whether `root` holds anything named `.git`, a link included.
+    private nonisolated static func hasGitEntry(in root: URL) -> Bool {
+        var info = stat()
+        return lstat(root.appendingPathComponent(".git").path, &info) == 0
     }
 
     /// Follows the merge in progress: once it ended, its snapshot and the notes saved with markers are dropped.
@@ -256,6 +275,12 @@ final class GitController {
     /// arrive. Does nothing for a folder that is not a repository.
     func save(reason: SaveReason) {
         guard !isClosed else { return }
+        if autoSave.waitsForIdentity {
+            // An automatic save after one stopped for want of a name commits nothing until one is known; the notes
+            // are written already.
+            if reason == .automatic, autoSave.commitsWait(hasIdentity: knownIdentity != nil) { return }
+            if knownIdentity != nil { autoSave.identityFound() }
+        }
         guard !isBusy else {
             pendingSave = Self.stronger(pendingSave, reason)
             return
@@ -396,6 +421,7 @@ final class GitController {
             }
             if let committed = report.committed {
                 Self.log.info("Saved as commit \(committed.hex, privacy: .public)")
+                autoSave.identityFound()
             }
             if !written.isEmpty { onFilesChanged?(written.sorted()) }
         } catch {
@@ -417,6 +443,7 @@ final class GitController {
             }
             Self.log.error("Syncing stopped: \(Self.describe(error), privacy: .private)")
             if found == .identityMissing, case .save(let reason) = operation {
+                autoSave.identityMissing()
                 await identityMissing(after: reason)
             }
             // A pull counts even when it failed, so a remote that fails is tried again only after a full interval.
@@ -431,6 +458,20 @@ final class GitController {
     }
 
     // MARK: - Identity and account
+
+    /// The name and email address commits are signed with now: the repository's own, else the app's.
+    var knownIdentity: GitIdentity? {
+        IdentityDecision(repository: repositoryIdentity, app: appIdentity(), suggestion: nil).identity
+    }
+
+    /// The app's or the repository's name and email address may have changed. When automatic saves were waiting for
+    /// one and it is now known, they commit again: the problem is dropped and `onIdentityFound` is told.
+    func identityMayHaveChanged() {
+        guard !isClosed, autoSave.waitsForIdentity, knownIdentity != nil else { return }
+        autoSave.identityFound()
+        if problem == .identityMissing { problem = nil }
+        onIdentityFound?()
+    }
 
     /// A save stopped for want of a name and an email address. For a save the user asked for, the user is asked,
     /// with the identity the signed-in GitHub account suggests filled in (GitHub is asked once). Automatic saves
@@ -653,6 +694,48 @@ final class GitController {
         return true
     }
 
+    // MARK: - Starting a history and connecting a remote
+
+    /// Makes the folder a git repository whose history starts on `initialBranch` (the settings' choice), after the
+    /// user confirmed it. The folder's files are left as they are and nothing is committed. Returns false, changing
+    /// nothing, when the folder cannot be made one.
+    func startHistory(initialBranch: String) async -> Bool {
+        guard canStartHistory, !isRepository, !isOpening, !isClosed else { return false }
+        TerminationHold.begin()
+        defer { TerminationHold.end() }
+        do {
+            try await worker.create(root, initialBranch: initialBranch)
+        } catch {
+            Self.log.error("The folder's history was not started: \(Self.describe(error), privacy: .private)")
+            canStartHistory = !Self.hasGitEntry(in: root)
+            return false
+        }
+        guard !isClosed else { return true }
+        canStartHistory = false
+        isRepository = true
+        try? await readState()
+        return true
+    }
+
+    /// Adds `url`, an HTTPS address the user typed, as the remote `origin` of a repository that has none. Nothing
+    /// syncs yet: the caller asks for a credential or syncs. Returns false when the repository refuses it; nothing
+    /// is written then.
+    func connectRemote(_ url: URL) async -> Bool {
+        guard isRepository, canConnectRemote, !isBusy, !isClosed else { return false }
+        TerminationHold.begin()
+        defer { TerminationHold.end() }
+        do {
+            try await worker.withRepository { repository in try repository.addRemote(url: url) }
+        } catch {
+            Self.log.error("The remote was not added: \(Self.describe(error), privacy: .private)")
+            try? await readState()
+            return false
+        }
+        guard !isClosed else { return true }
+        try? await readState()
+        return remote != nil
+    }
+
     // MARK: - Leaving
 
     /// Commits the folder's changes and pushes the commits the remote lacks as the app quits or another folder
@@ -747,6 +830,8 @@ final class GitController {
         var account: AccountState = .none
         var canUndoMerge = false
         var stillMarked: Set<String> = []
+        var canStartHistory = false
+        var canConnectRemote = false
     }
 
     /// Shows `state` and stops reading the folder, so the snapshot keeps it. Only in snapshot runs.
@@ -767,6 +852,8 @@ final class GitController {
         account = state.account
         canUndoMerge = state.canUndoMerge
         stillMarked = state.stillMarked
+        canStartHistory = state.canStartHistory
+        canConnectRemote = state.canConnectRemote
     }
     #endif
 

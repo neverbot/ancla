@@ -69,6 +69,16 @@ struct SettingsView: View {
                     footnote(String(localized: "Saves the notes after a pause. In a git repository, it also records the changes and sends them to the remote."))
                 }
             }
+            LabeledContent(String(localized: "Initial branch")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField(text: initialBranch, prompt: Text(verbatim: GitRepository.defaultInitialBranch)) {
+                        Text(verbatim: String(localized: "Initial branch"))
+                    }
+                    .labelsHidden()
+                    .frame(width: Self.themeRowWidth / 2)
+                    footnote(initialBranchNote)
+                }
+            }
             if let git = workspace.git, git.isRepository {
                 AccountSettings(git: git, preferences: preferences, canSignIn: workspace.canSignInToGitHub,
                                 width: Self.themeRowWidth, present: present)
@@ -89,6 +99,22 @@ struct SettingsView: View {
 
     private var autoSave: Binding<Bool> {
         Binding(get: { preferences.autoSave }, set: { preferences.autoSave = $0 })
+    }
+
+    /// Empty for the default; stored as typed, so an illegal name stays visible with its note.
+    private var initialBranch: Binding<String> {
+        Binding(get: { preferences.initialBranch ?? "" }, set: { value in
+            preferences.initialBranch = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : value
+        })
+    }
+
+    private var initialBranchNote: String {
+        let typed = preferences.initialBranch?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if typed.isEmpty || GitRepository.isValidBranchName(typed) {
+            return String(localized: "The branch a new history starts on.")
+        }
+        return String(format: String(localized: "This is not a valid branch name. New histories start on %@."),
+                      GitRepository.defaultInitialBranch)
     }
 
     private var quietSeconds: Binding<Int> {

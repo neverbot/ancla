@@ -197,4 +197,11 @@ import Testing
         let disabled = SyncProblem(error: DeviceFlowError.disabled, host: "github.com", remote: https)
         #expect(disabled == .other("GitHub does not accept signing in to this app."))
     }
+
+    @Test func neverNotSyncedWithoutARemote() {
+        let changed = status(changes: [edit])
+        #expect(make(status: changed, hasRemote: false, problem: .identityMissing) == state(.filled))
+        #expect(make(status: changed, problem: .identityMissing) == state(.filled, notSynced: true))
+        #expect(make(status: status(), hasRemote: false, problem: .other("Lorem.")) == state(.hollow))
+    }
 }

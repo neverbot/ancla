@@ -20,6 +20,7 @@ public final class Preferences {
         static let rightPanelPinned = "rightPanelPinned"
         static let commitName = "commitName"
         static let commitEmail = "commitEmail"
+        static let initialBranch = "initialBranch"
         static let autoSave = "autoSave"
         static let autoSaveQuietSeconds = "autoSaveQuietSeconds"
     }
@@ -79,6 +80,11 @@ public final class Preferences {
         didSet { store(commitEmail, for: Key.commitEmail) }
     }
 
+    /// The branch a history started in the app begins on, as typed; nil for the default.
+    public var initialBranch: String? {
+        didSet { store(initialBranch, for: Key.initialBranch) }
+    }
+
     /// Notes are saved, committed and synced on their own after a pause in typing, on close and on quit.
     public var autoSave: Bool {
         didSet { store(autoSave, for: Key.autoSave) }
@@ -115,6 +121,7 @@ public final class Preferences {
         rightPanelPinned = defaults.bool(forKey: Key.rightPanelPinned)
         commitName = defaults.string(forKey: Key.commitName)
         commitEmail = defaults.string(forKey: Key.commitEmail)
+        initialBranch = defaults.string(forKey: Key.initialBranch)
         autoSave = defaults.object(forKey: Key.autoSave) as? Bool ?? true
         let storedQuiet = defaults.object(forKey: Key.autoSaveQuietSeconds) as? Int
         quietSeconds = Self.nearestQuietChoice(storedQuiet ?? Self.defaultAutoSaveQuietSeconds)

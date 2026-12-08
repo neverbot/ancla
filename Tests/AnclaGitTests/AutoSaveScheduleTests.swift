@@ -89,4 +89,22 @@ import Testing
         schedule.isEnabled = true
         #expect(schedule.dueDate() == at(60))
     }
+
+    @Test func commitsWaitForAnIdentityOnceOneWasMissing() {
+        var schedule = AutoSaveSchedule()
+        let fresh = schedule.commitsWait(hasIdentity: false)
+        #expect(!fresh)
+        schedule.identityMissing()
+        let waiting = schedule.commitsWait(hasIdentity: false)
+        #expect(waiting)
+        let known = schedule.commitsWait(hasIdentity: true)
+        #expect(!known)
+        // Edits still come due: the notes are written even while commits wait.
+        schedule.edited(at: at(0))
+        #expect(schedule.isDue(now: at(60)))
+        schedule.identityFound()
+        let resumed = schedule.commitsWait(hasIdentity: false)
+        #expect(!resumed)
+        #expect(!schedule.waitsForIdentity)
+    }
 }

@@ -522,7 +522,9 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         var summary = SyncSummary.make(
             noteEdited: session.isEdited, notePath: session.path, status: status, remote: remote,
             activity: activity, problem: problem, gitHubSignIn: workspace?.canSignInToGitHub ?? false,
-            canUndoMerge: git?.canUndoMerge ?? false)
+            canUndoMerge: git?.canUndoMerge ?? false,
+            canStartHistory: git.map { !$0.isRepository && $0.canStartHistory } ?? false,
+            canConnectRemote: git?.canConnectRemote ?? false)
         summary.actions = summary.actions.filter(isAvailable)
         let model = syncPopover.model
         if model.summary != summary { model.summary = summary }
@@ -536,7 +538,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     private func isAvailable(_ action: SyncAction) -> Bool {
         switch action {
         case .save, .syncNow, .useHTTPSAddress, .showInFinder, .keepFolder, .useToken, .enterIdentity, .undoMerge,
-             .openNote, .keep, .saveAnyway:
+             .openNote, .keep, .saveAnyway, .startHistory, .connectRemote:
             true
         case .signIn: workspace?.canSignInToGitHub == true
         case .allowAccess: workspace?.gitHubApp?.installationURL != nil
@@ -572,6 +574,12 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         case .enterIdentity:
             syncPopover.close()
             workspace?.present(.identity, on: window)
+        case .startHistory:
+            syncPopover.close()
+            workspace?.present(.startHistory, on: window)
+        case .connectRemote:
+            syncPopover.close()
+            workspace?.present(.connectRemote, on: window)
         case .allowAccess:
             syncPopover.close()
             if let url = workspace?.gitHubApp?.installationURL { NSWorkspace.shared.open(url) }

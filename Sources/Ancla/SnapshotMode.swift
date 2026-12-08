@@ -1064,6 +1064,8 @@ enum SnapshotMode {
             ("ahead-behind", false, .init(status: gitStatus(ahead: 2, behind: 1), remote: gitRemote)),
             ("syncing", false, .init(status: gitStatus(changes: [setup]), remote: gitRemote, activity: .syncing)),
             ("not-synced", false, .init(status: gitStatus(ahead: 1), remote: gitRemote, problem: .offline)),
+            ("identity-local", false, .init(
+                status: gitStatus(changes: [GitChange(path: "readme.md", kind: .modified)]), problem: .identityMissing)),
             ("conflict", false, .init(
                 status: gitStatus(conflicts: ["readme.md"], state: .merging), remote: gitRemote, problem: nil)),
         ]
@@ -1082,7 +1084,11 @@ enum SnapshotMode {
             ("changes", .init(status: gitStatus(changes: changes, ahead: 1), remote: gitRemote, lastSynced: synced)),
             ("problem", .init(status: gitStatus(ahead: 1), remote: ssh, problem: .unsupportedRemote(ssh.url))),
             ("conflict", .init(status: gitStatus(conflicts: ["readme.md"], state: .merging), remote: gitRemote)),
-            ("not-repository", .init(status: nil)),
+            ("not-repository", .init(status: nil, canStartHistory: true)),
+            ("no-remote", .init(status: gitStatus(), canConnectRemote: true)),
+            ("identity-local", .init(
+                status: gitStatus(changes: [GitChange(path: "readme.md", kind: .modified)]), problem: .identityMissing,
+                canConnectRemote: true)),
             ("case-collision", .init(
                 status: gitStatus(behind: 1), remote: gitRemote,
                 problem: .needsManualUpdate(["Guides/setup.md", "guides/setup.md"], .caseCollision))),
@@ -1128,7 +1134,7 @@ enum SnapshotMode {
                     controller.showSyncPopover()
                     try? await Task.sleep(for: .milliseconds(300))
                     let shown = controller.syncPopover.isShown ? "shown" : "not shown"
-                    print("snapshot: git-popover-\(item.name): \(shown), \(controller.syncPopover.model.summary.headline)")
+                    print("snapshot: git-popover-\(item.name): \(shown), \(controller.syncPopover.model.summary.headline), actions \(controller.syncPopover.model.summary.actions)")
                 }
             }
         } + [gitPopoverToggle, gitSyncMenu] + gitConflict
@@ -1276,6 +1282,9 @@ enum SnapshotMode {
             ("identity-sheet", .init(status: gitStatus(changes: [GitChange(path: "readme.md", kind: .modified)]), remote: gitRemote,
                                      problem: .identityMissing),
              nil, .identity),
+            ("start-history-sheet", .init(status: nil, canStartHistory: true), nil, .startHistory),
+            ("connect-remote-sheet", .init(status: gitStatus(), canConnectRemote: true), nil, .connectRemote),
+            ("connect-remote-ssh", .init(status: gitStatus(), canConnectRemote: true), nil, .connectRemote),
         ]
         let settings: [(name: String, state: GitController.SnapshotState, signIn: Bool, identity: Bool)] = [
             ("settings-github", .init(status: gitStatus(), remote: gitHub, account: .gitHub(login: "writer")), false, true),
@@ -1295,6 +1304,10 @@ enum SnapshotMode {
                     workspace?.present(item.kind, on: controller.window)
                     if case .token = item.kind {
                         workspace?.sheet?.token?.token = "test-token-1"
+                    }
+                    if case .connectRemote = item.kind {
+                        workspace?.sheet?.connectRemote?.address = item.name == "connect-remote-ssh"
+                            ? "git@github.com:lorem/notes.git" : "https://example.invalid/lorem/notes.git"
                     }
                     try? await Task.sleep(for: .milliseconds(500))
                     let sheet = workspace?.sheet

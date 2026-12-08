@@ -226,12 +226,37 @@ extension GitRepository {
         try GitError.call { git_remote_lookup(&remote, pointer, name) }
         let hasPushURL = !((try? configString("remote.\(name).pushurl")) ?? nil ?? "").isEmpty
         git_remote_free(remote)
+        try requireHTTPSAfterRewriting(address, checkingPushURL: !hasPushURL)
+        try GitError.call { git_remote_set_url(pointer, name, address) }
+    }
+
+    /// Adds a remote named `name` with the HTTPS address `url`, for a branch that has none; used only after the user
+    /// asks for it. Takes only an HTTPS address without a user name or password, only while the repository has no
+    /// remote and HEAD names a branch, and only when the repository's `insteadOf` and `pushInsteadOf` settings leave
+    /// it an HTTPS address; otherwise throws and writes nothing. The branch's upstream is set by its first push.
+    public func addRemote(_ name: String = "origin", url: URL) throws {
+        let address = url.absoluteString
+        guard url.user == nil, url.password == nil, case .https(_, username: nil) = RemoteURL(address) else {
+            throw GitError(kind: .unsupportedRemote, message: "Only an HTTPS address without a user name or password can be added.")
+        }
+        guard canAddRemote else {
+            throw GitError(kind: .exists, message: "The repository already has a remote, or HEAD names no branch.")
+        }
+        try requireHTTPSAfterRewriting(address, checkingPushURL: true)
+        var remote: OpaquePointer?
+        try GitError.call { git_remote_create(&remote, pointer, name, address) }
+        git_remote_free(remote)
+    }
+
+    /// Throws `.unsupportedRemote` when the repository's address rewriting turns `address` (or, when asked, its push
+    /// address) into one that is not HTTPS.
+    private func requireHTTPSAfterRewriting(_ address: String, checkingPushURL: Bool) throws {
         // An anonymous remote gets the same address rewriting a configured one does.
         var probe: OpaquePointer?
         try GitError.call { git_remote_create_anonymous(&probe, pointer, address) }
         defer { git_remote_free(probe) }
         let fetchURL = git_remote_url(probe).map { RemoteURL(String(cString: $0)) }
-        let pushURL = hasPushURL ? nil : git_remote_pushurl(probe).map { RemoteURL(String(cString: $0)) }
+        let pushURL = checkingPushURL ? git_remote_pushurl(probe).map { RemoteURL(String(cString: $0)) } : nil
         for effective in [fetchURL, pushURL].compactMap({ $0 }) {
             guard case .https = effective else {
                 throw GitError(
@@ -240,7 +265,6 @@ extension GitRepository {
                 )
             }
         }
-        try GitError.call { git_remote_set_url(pointer, name, address) }
     }
 
     func remoteNames() throws -> [String] {

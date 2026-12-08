@@ -73,6 +73,7 @@ final class Workspace {
         signInFlow = SnapshotMode.isActive ? nil : flow
         credentials = AccountCredentials(store: store, flow: flow)
         observeSavingPreferences()
+        observeIdentityPreferences()
     }
 
     /// Whether the app can sign in to GitHub.
@@ -151,6 +152,11 @@ final class Workspace {
             guard let self, let git, self.git === git else { return }
             self.present(.identity, on: self.sheetParent)
         }
+        git.onIdentityFound = { [weak self, weak git] in
+            // Automatic saves that waited for a name commit what they could not.
+            guard let self, let git, self.git === git, self.allowsAutomaticSaving, git.autoSave.isEnabled else { return }
+            git.save(reason: .automatic)
+        }
         self.git = git
         applySavingPreferences()
         startPullTimer()
@@ -204,6 +210,21 @@ final class Workspace {
             Task { @MainActor in
                 self?.applySavingPreferences()
                 self?.observeSavingPreferences()
+            }
+        }
+    }
+
+    /// Tells the open folder's controller when the name and email address in Settings change. Re-armed after each
+    /// change.
+    private func observeIdentityPreferences() {
+        withObservationTracking {
+            _ = preferences.commitName
+            _ = preferences.commitEmail
+        } onChange: { [weak self] in
+            // Called before the new value is stored.
+            Task { @MainActor in
+                self?.git?.identityMayHaveChanged()
+                self?.observeIdentityPreferences()
             }
         }
     }
@@ -307,6 +328,13 @@ final class Workspace {
         return identity.isValid ? identity.trimmed : nil
     }
 
+    /// The branch a history started in the app begins on: the one in Settings when it is a legal branch name,
+    /// otherwise `GitRepository.defaultInitialBranch`.
+    var initialBranch: String {
+        let typed = preferences.initialBranch?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return GitRepository.isValidBranchName(typed) ? typed : GitRepository.defaultInitialBranch
+    }
+
     /// Saves `identity` for commits in repositories that have none of their own.
     func storeIdentity(_ identity: GitIdentity) {
         let trimmed = identity.trimmed
@@ -326,6 +354,22 @@ final class Workspace {
         sheet = shown
         shown.present(on: window) { [weak self, weak shown] in
             if let self, self.sheet === shown { self.sheet = nil }
+        }
+    }
+
+    /// A remote was just added to the open folder: when no credential is saved for its host, the user is asked to
+    /// sign in or paste a token, which syncs once saved; otherwise the folder syncs at once.
+    func remoteConnected(on window: NSWindow?) {
+        guard let git, let host = git.remoteHost else { return }
+        Task {
+            await git.refreshAccount()
+            guard self.git === git else { return }
+            if git.account == .none {
+                let gitHub = host == "github.com" && canSignInToGitHub
+                present(gitHub ? .signIn(host: host) : .token(host: host), on: window ?? sheetParent)
+            } else {
+                git.syncNow()
+            }
         }
     }
 

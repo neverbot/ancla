@@ -28,6 +28,10 @@ public enum SyncAction: Equatable, Sendable {
     case saveAnyway
     /// Accept the folder as an interrupted update left it: its files count as changes, and saving works again.
     case keepFolder
+    /// Make the folder a git repository, after the user confirms.
+    case startHistory
+    /// Add the address of an existing repository as the folder's remote, after the user types it.
+    case connectRemote
 }
 
 /// What the indicator's popover says: one sentence, the paths it is about, and what can be done.
@@ -78,19 +82,25 @@ public struct SyncSummary: Equatable, Sendable {
     /// unwritten edits count as a change when its file does not differ yet. `gitHubSignIn` says whether the app can sign in to
     /// GitHub; without it a token is the only credential offered and access cannot be granted from the app.
     /// `canUndoMerge` says whether the merge in progress can still be undone (nothing it wrote was changed since).
+    /// `canStartHistory` says whether a folder that is not a repository can be made one; `canConnectRemote` whether
+    /// a repository without any remote can be given one.
     ///
     /// The headline is the first that applies: not a repository, a conflict, syncing, a problem that needs the
     /// user (an operation started elsewhere counts), the note's or the folder's uncommitted changes, commits to
     /// send, commits to bring in, all saved. Lines are the problem's paths when it has some, the conflicted paths
     /// during a merge, otherwise the uncommitted changes. Save is offered while anything is not committed, Sync Now
     /// while there is a remote it can sync with and no merge is in progress (saving concludes it), Undo the Merge
-    /// while it can be undone, then the problem's own action.
+    /// while it can be undone, then the problem's own action. Start a History is offered in a folder that is not a
+    /// repository, and Connect a Remote in one without a remote while no problem or merge shows.
     public static func make(
         noteEdited: Bool, notePath: String?, status: GitStatus?, remote: RemoteInfo?, activity: SyncActivity,
-        problem: SyncProblem?, gitHubSignIn: Bool, canUndoMerge: Bool
+        problem: SyncProblem?, gitHubSignIn: Bool, canUndoMerge: Bool, canStartHistory: Bool = false,
+        canConnectRemote: Bool = false
     ) -> SyncSummary {
         guard let status else {
-            return SyncSummary(headline: .notRepository, actions: noteEdited ? [.save] : [])
+            var actions: [SyncAction] = noteEdited ? [.save] : []
+            if canStartHistory { actions.append(.startHistory) }
+            return SyncSummary(headline: .notRepository, actions: actions)
         }
         let shown = SyncProblem(status: status, problem: problem).flatMap { problem in
             problem.marksNotSynced || problem.isBlockedPull ? problem : nil
@@ -104,6 +114,7 @@ public struct SyncSummary: Equatable, Sendable {
         if remote?.canSync == true, !merging { actions.append(.syncNow) }
         if merging, canUndoMerge { actions.append(.undoMerge) }
         if let shown { actions += shown.fixes(remote: remote, gitHubSignIn: gitHubSignIn) }
+        if canConnectRemote, remote == nil, shown == nil, !merging { actions.append(.connectRemote) }
 
         let headline: Headline
         var lines: [Line]

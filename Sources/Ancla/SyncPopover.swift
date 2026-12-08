@@ -230,7 +230,7 @@ enum SyncText {
         case .keychainDenied:
             String(localized: "macOS asks again after each update of ancla before it reads the saved sign-in, and access was not allowed. Sync again and choose Always Allow.")
         case .identityMissing:
-            String(localized: "Saving needs a name and an email address to record in the history.")
+            String(localized: "Your notes are saved. Add a name to keep them in the history.")
         case .offline:
             String(localized: "The remote could not be reached. Your changes are kept here and sync when it can be.")
         case .cancelled:
@@ -331,6 +331,8 @@ enum SyncText {
         case .undoMerge: String(localized: "Undo the Merge")
         case .showInFinder: String(localized: "Show in Finder")
         case .keepFolder: String(localized: "Keep the Folder as It Is")
+        case .startHistory: String(localized: "Start a History…")
+        case .connectRemote: String(localized: "Connect a Remote…")
         case .saveAnyway: String(localized: "Save Anyway")
         case .openNote(let path): path
         case .keep(.mine, _): String(localized: "Keep Mine")
