@@ -273,6 +273,12 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         CGPoint(x: textColumnRect.minX + row.indent, y: row.top)
     }
 
+    /// The top of the table row's grid drawn here, in this fragment's coordinates; nil when no table row is drawn
+    /// here.
+    var tableRowTop: CGFloat? {
+        (block as? TableRowDecoration).map { tableRowOrigin($0).y }
+    }
+
     /// Where `point`, in this fragment's coordinates, falls in the source of the table row drawn here: offsets from
     /// the start of the paragraph. Nil when no table row is drawn here.
     func tableSource(at point: CGPoint) -> (caret: Int, character: Int?)? {

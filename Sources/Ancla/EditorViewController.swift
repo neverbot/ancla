@@ -119,58 +119,106 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     private func restyleKeepingFirstVisibleLine(
         _ rendering: EditorRendering, ranges: [UTF16Range], storage: NSTextStorage
     ) {
-        keepingFirstVisibleLine { _ in
+        keepingLineInPlace {
             applier.apply(rendering, revealed: RevealedLines(currentRevealedLines()), ranges: ranges, to: storage)
             return nil
         }
     }
 
-    /// Runs `restyle`, which styles text outside an edit, and scrolls so that the line at the top of the page stays
-    /// where it was. `restyle` gets the offset of that line (0 at the top of the note) and may return the characters
-    /// it changed; nothing is scrolled when they all sit below that line, and the lines above it are laid out again
-    /// from the first of them, else from the start.
-    private func keepingFirstVisibleLine(_ restyle: (Int) -> NSRange?) {
-        let anchor = firstVisibleLine()
-        let layout = textView.textLayoutManager
-        let content = layout?.textContentManager
-        let anchorOffset = anchor.flatMap { anchor in
-            content.map { $0.offset(from: $0.documentRange.location, to: anchor.location) }
-        } ?? 0
-        let changed = restyle(anchorOffset)
-        if let anchor, let layout, let content {
-            let documentStart = layout.documentRange.location
-            if let changed, changed.location >= anchorOffset {
-                relayOutViewport()
-                return
-            }
-            // Lines above the anchor are laid out so its new place is exact. Changed characters given: only their
-            // lines are, and the anchor's.
-            if let changed, let from = content.location(documentStart, offsetBy: changed.location),
-               let to = content.location(documentStart, offsetBy: NSMaxRange(changed)) {
-                layout.ensureLayout(for: NSTextRange(location: from, end: to) ?? layout.documentRange)
-                layout.ensureLayout(for: NSTextRange(location: anchor.location, end: anchor.end) ?? layout.documentRange)
-            } else {
-                layout.ensureLayout(for: NSTextRange(location: documentStart, end: anchor.end) ?? layout.documentRange)
-            }
-            if let top = layout.textLayoutFragment(for: anchor.location)?.layoutFragmentFrame.minY, top != anchor.top {
-                let clip = scrollView.contentView
-                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + top - anchor.top))
-                scrollView.reflectScrolledClipView(clip)
-            }
+    /// Runs `restyle`, which styles text outside an edit, and scrolls so that a line stays where it was on the page:
+    /// the line holding the character at `caret` while it is on the page, else the first line at least partly
+    /// below the top of the page. Blocks that change height above that line (a table going from its rows to its
+    /// grid, fences that show or hide) then move what is above it, never the line itself.
+    /// `restyle` may return the characters it changed; nothing is scrolled when they all sit below the kept line,
+    /// and the lines from the first of them to the kept line are laid out again, else every line from the start.
+    private func keepingLineInPlace(at caret: Int? = nil, _ restyle: () -> NSRange?) {
+        let anchor = caret.flatMap { visibleLine(at: $0) } ?? firstVisibleLine()
+        let changed = restyle()
+        guard let anchor, let layout = textView.textLayoutManager, let content = layout.textContentManager else {
+            relayOutViewport()
+            return
+        }
+        let documentStart = layout.documentRange.location
+        if let changed, changed.location >= anchor.unaffectedFrom {
+            relayOutViewport()
+            return
+        }
+        // Lines above the anchor are laid out so its new place is exact.
+        let from = changed.flatMap { content.location(documentStart, offsetBy: min($0.location, anchor.offset)) }
+        layout.ensureLayout(for: NSTextRange(location: from ?? documentStart, end: anchor.end) ?? layout.documentRange)
+        if let top = lineTop(at: anchor.offset, byLine: anchor.byLine), top != anchor.top {
+            let clip = scrollView.contentView
+            let y = max(clip.bounds.minY + top - anchor.top, -scrollView.contentInsets.top)
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+            scrollView.reflectScrolledClipView(clip)
         }
         relayOutViewport()
     }
 
-    /// The first line at least partly below the top of the page, with its top in the text container; nil when the
-    /// page is scrolled to the top, where nothing above can push it.
-    private func firstVisibleLine() -> (location: NSTextLocation, end: NSTextLocation, top: CGFloat)? {
-        guard let layout = textView.textLayoutManager else { return nil }
+    /// A line kept in place by `keepingLineInPlace`: the character it holds, the end of its paragraph, its top in
+    /// the text container, whether that is the top of the line's text or of its paragraph, and the offset from
+    /// which changes cannot move it.
+    private struct KeptLine {
+        let offset: Int
+        let end: NSTextLocation
+        let top: CGFloat
+        let byLine: Bool
+        let unaffectedFrom: Int
+    }
+
+    /// The line holding the character at `offset`, when it is laid out and at least partly on the page. A line
+    /// that takes no height (a hidden fence the caret just reached) gives the nearest line above it that does, so
+    /// the text the user was looking at stays while the hidden line opens below it.
+    private func visibleLine(at offset: Int, tries: Int = 8) -> KeptLine? {
+        guard let layout = textView.textLayoutManager, let content = layout.textContentManager,
+              offset <= (textView.string as NSString).length,
+              let location = content.location(content.documentRange.location, offsetBy: offset),
+              let fragment = layout.textLayoutFragment(for: location), fragment.layoutFragmentFrame != .zero
+        else { return nil }
+        if fragment.layoutFragmentFrame.height < 1 {
+            let start = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
+            return start > 0 && tries > 0 ? visibleLine(at: start - 1, tries: tries - 1) : nil
+        }
+        guard let top = lineTop(at: offset, byLine: true) else { return nil }
+        let clip = scrollView.contentView.bounds
+        let origin = textView.textContainerOrigin.y
+        let pageTop = clip.minY + scrollView.contentInsets.top - origin
+        let pageBottom = clip.maxY - scrollView.contentInsets.bottom - origin
+        guard top < pageBottom, fragment.layoutFragmentFrame.maxY > pageTop else { return nil }
+        let end = fragment.rangeInElement.endLocation
+        let unaffected = content.offset(from: content.documentRange.location, to: end)
+        return KeptLine(offset: offset, end: end, top: top, byLine: true, unaffectedFrom: unaffected)
+    }
+
+    /// The first line at least partly below the top of the page, with its paragraph's top in the text container;
+    /// nil when the page is scrolled to the top, where nothing above can push it.
+    private func firstVisibleLine() -> KeptLine? {
+        guard let layout = textView.textLayoutManager, let content = layout.textContentManager else { return nil }
         let clip = scrollView.contentView.bounds
         let pageTop = clip.minY + scrollView.contentInsets.top
         guard pageTop > 0 else { return nil }
         let point = CGPoint(x: 0, y: pageTop - textView.textContainerOrigin.y)
         guard let fragment = layout.textLayoutFragment(for: point) else { return nil }
-        return (fragment.rangeInElement.location, fragment.rangeInElement.endLocation, fragment.layoutFragmentFrame.minY)
+        let offset = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
+        return KeptLine(
+            offset: offset, end: fragment.rangeInElement.endLocation, top: fragment.layoutFragmentFrame.minY,
+            byLine: false, unaffectedFrom: offset)
+    }
+
+    /// The top, in the text container, of the paragraph holding the character at `offset`, or with `byLine` of the
+    /// line of text holding it: for a table row drawn as a grid, the top of its row of the grid.
+    private func lineTop(at offset: Int, byLine: Bool) -> CGFloat? {
+        guard let layout = textView.textLayoutManager, let content = layout.textContentManager,
+              let location = content.location(content.documentRange.location, offsetBy: offset),
+              let fragment = layout.textLayoutFragment(for: location)
+        else { return nil }
+        let frame = fragment.layoutFragmentFrame
+        guard byLine else { return frame.minY }
+        if let row = (fragment as? BlockLayoutFragment)?.tableRowTop { return frame.minY + row }
+        let inParagraph = offset - content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
+        let lines = fragment.textLineFragments
+        let line = lines.first { inParagraph < NSMaxRange($0.characterRange) } ?? lines.last
+        return frame.minY + (line?.typographicBounds.minY ?? 0)
     }
 
     /// Lays out the visible fragments again at once. An attribute change made outside an edit (an image that
@@ -739,13 +787,16 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let revealedRanges = currentRevealedLines()
         let revealed = RevealedLines(revealedRanges)
         var ranges: [UTF16Range] = []
+        var revealChanged = false
         if needsFullApply || applier.rendering == nil {
             ranges = [UTF16Range(location: 0, length: storage.length)]
         } else if let old = applier.rendering {
             ranges = changedRanges(from: old, to: rendering, revealed: revealed)
             // Markers and images that the selection revealed or hid since the last pass.
-            ranges += StyleApplier.revealChanges(
+            let reveal = StyleApplier.revealChanges(
                 in: rendering, from: RevealedLines(appliedRevealed), to: revealed, heldTables: applier.heldTables)
+            revealChanged = !reveal.isEmpty
+            ranges += reveal
             let loaded = loadedImagePaths
             if !loaded.isEmpty { ranges += StyleApplier.imageRanges(in: rendering) { loaded.contains($0) } }
         }
@@ -759,10 +810,18 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let clock = ContinuousClock()
         let start = clock.now
         #endif
-        applier.apply(rendering, revealed: revealed, ranges: ranges, to: storage)
-        // Styles change line heights after the edit that laid the page out: a large edit (an undo that brings
-        // back the whole note) would otherwise keep the page cut at the height of the unstyled text.
-        if !ranges.isEmpty { relayOutViewport() }
+        if revealChanged {
+            // Blocks the selection reached or left since the last pass change height: the caret's line stays.
+            keepingLineInPlace(at: textView.selectedRange().location) {
+                applier.apply(rendering, revealed: revealed, ranges: ranges, to: storage)
+                return Self.union(ranges)
+            }
+        } else {
+            applier.apply(rendering, revealed: revealed, ranges: ranges, to: storage)
+            // Styles change line heights after the edit that laid the page out: a large edit (an undo that brings
+            // back the whole note) would otherwise keep the page cut at the height of the unstyled text.
+            if !ranges.isEmpty { relayOutViewport() }
+        }
         #if ANCLA_DEVELOPMENT
         PerfProbe.shared?.recordApply(clock.now - start)
         #endif
@@ -1079,8 +1138,11 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             held.contains(table.range.location) != revealed.intersects(StyleApplier.owner(of: table))
         }
         guard !changed.isEmpty else { return }
-        applier.apply(rendering, revealed: revealed, ranges: changed.map(\.range), to: storage)
         appliedRevealed = revealedRanges
+        keepingLineInPlace(at: textView.selectedRange().location) {
+            applier.apply(rendering, revealed: revealed, ranges: changed.map(\.range), to: storage)
+            return Self.union(changed.map(\.range))
+        }
     }
 
     // MARK: - Places
@@ -1240,7 +1302,16 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let changed = applier.markersChanging(from: RevealedLines(appliedRevealed), to: revealed)
         appliedRevealed = revealedRanges
         if !changed.isEmpty {
-            applier.apply(rendering, revealed: revealed, ranges: changed, to: storage)
+            keepingLineInPlace(at: textView.selectedRange().location) {
+                applier.apply(rendering, revealed: revealed, ranges: changed, to: storage)
+                return Self.union(changed)
+            }
         }
+    }
+
+    /// The smallest range holding every range of `ranges`; nil when there is none.
+    private static func union(_ ranges: [UTF16Range]) -> NSRange? {
+        guard let start = ranges.map(\.location).min(), let end = ranges.map(\.end).max() else { return nil }
+        return NSRange(location: start, length: end - start)
     }
 }
