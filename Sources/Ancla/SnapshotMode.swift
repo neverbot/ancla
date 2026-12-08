@@ -2264,7 +2264,9 @@ enum SnapshotMode {
             return wanted
         }
         guard ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil else { return nil }
+        // One folder per requested directory name, so runs for different topics never share one.
         let fallback = manager.temporaryDirectory.appendingPathComponent("ancla-snap", isDirectory: true)
+            .appendingPathComponent(wanted.lastPathComponent, isDirectory: true)
         guard (try? manager.createDirectory(at: fallback, withIntermediateDirectories: true)) != nil else { return nil }
         print("snapshot: \(wanted.path) cannot be written from the sandbox; writing to \(fallback.path)")
         return fallback

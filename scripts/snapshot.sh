@@ -19,7 +19,7 @@ if [ $# -ge 1 ] && [ "$1" != "--" ]; then steps="$1"; shift; fi
 
 target="$repo/.scratch/snap/$topic"
 bundle_id="$(plutil -extract CFBundleIdentifier raw "$repo/packaging/Info.plist")"
-container="$HOME/Library/Containers/$bundle_id/Data/tmp/ancla-snap"
+container="$HOME/Library/Containers/$bundle_id/Data/tmp/ancla-snap/$topic"
 rm -rf "$target" "$container"
 mkdir -p "$target"
 
