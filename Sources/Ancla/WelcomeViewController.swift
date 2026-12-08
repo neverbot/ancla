@@ -80,7 +80,7 @@ final class WelcomeViewController: NSViewController {
         window.isReleasedWhenClosed = false
         window.contentViewController = controller
         window.setContentSize(NSSize(width: 900, height: 760))
-        window.center()
+        SnapshotMode.center(window)
         return window
     }
 }

@@ -37,7 +37,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         } else {
             workspace.restore()
         }
-        NSApp.activate()
+        // Snapshot and probe runs leave the keyboard with the app the person at the Mac is using.
+        #if ANCLA_DEVELOPMENT
+        let unattended = SnapshotMode.isActive || PerfProbe.isRequested
+        #else
+        let unattended = false
+        #endif
+        if !unattended { NSApp.activate() }
         #if ANCLA_DEVELOPMENT
         SnapshotMode.runIfRequested()
         #endif

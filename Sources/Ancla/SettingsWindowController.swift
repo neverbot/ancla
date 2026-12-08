@@ -19,7 +19,7 @@ final class SettingsWindowController: NSWindowController {
         window.isReleasedWhenClosed = false
         super.init(window: window)
         present.window = window
-        window.center()
+        SnapshotMode.center(window)
     }
 
     @available(*, unavailable)

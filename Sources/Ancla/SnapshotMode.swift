@@ -1235,9 +1235,9 @@ enum SnapshotMode {
         }
     }
 
-    /// Brings the app forward and makes the note window key, as before a click by the user.
+    /// Makes the note window key, as before a click by the user. The app is not brought forward, so the
+    /// keyboard stays with whatever the person at the Mac is using.
     private static func makeKey(_ controller: NoteWindowController) {
-        NSApp.activate()
         controller.window?.makeKeyAndOrderFront(nil)
     }
 
@@ -2331,9 +2331,15 @@ enum SnapshotMode {
         NSScreen.screens.first { $0.backingScaleFactor >= 2 }
     }
 
+    /// Centres a window about to show: on `denseScreen` in snapshot mode, so it never opens on another screen
+    /// first; otherwise on the screen AppKit picks.
+    static func center(_ window: NSWindow) {
+        if isActive, denseScreen != nil { place(window) } else { window.center() }
+    }
+
     /// Centres `window` on `denseScreen`, keeping its size.
     private static func place(_ window: NSWindow) {
-        guard let screen = denseScreen, window.screen != screen else { return }
+        guard let screen = denseScreen, window.screen != screen || !window.isVisible else { return }
         let area = screen.visibleFrame
         let size = window.frame.size
         window.setFrameOrigin(NSPoint(x: (area.midX - size.width / 2).rounded(), y: (area.midY - size.height / 2).rounded()))
@@ -2385,8 +2391,12 @@ enum SnapshotMode {
     }
 }
 #else
+import AppKit
+
 /// Release builds have no snapshot mode.
 enum SnapshotMode {
     static let isActive = false
+
+    static func center(_ window: NSWindow) { window.center() }
 }
 #endif

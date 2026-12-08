@@ -54,7 +54,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         if let previous {
             window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: previous.frame.minX, y: previous.frame.maxY)))
         } else if SnapshotMode.isActive || !window.setFrameAutosaveName(Self.autosaveName) {
-            window.center()
+            SnapshotMode.center(window)
         } else if !window.setFrameUsingName(Self.autosaveName) {
             window.center()
         }
