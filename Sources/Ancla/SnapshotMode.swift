@@ -1590,8 +1590,8 @@ enum SnapshotMode {
 
     // MARK: - Saving on its own
 
-    /// Automatic saving in the user's clone: after the quiet period (shortened to two seconds), when the window
-    /// closes, refused by conflict markers the app wrote, stopped at a conflict on a file that is not a note and
+    /// Automatic saving in the user's clone: the note written as typing stops, committed after the pause (shortened
+    /// to five seconds), when the window closes, refused by conflict markers the app wrote, stopped at a conflict on a file that is not a note and
     /// resolved from the popover, and at quit (`git-manual-quit`: with automatic saving off, the note is only
     /// written). `git-relaunch` opens the clone as a launch after `git-quit` would, then syncs.
     private static var gitAutoSave: [Step] { [
@@ -1603,15 +1603,24 @@ enum SnapshotMode {
             type(" More.", in: controller)
             try? await Task.sleep(for: .milliseconds(1500))
             let early = !controller.session.isEdited
-            await waitUntil(seconds: 15) { !controller.session.isEdited && !git.isBusy && git.status?.ahead == 0 && git.status?.changes.isEmpty == true }
+            await waitUntil(seconds: 5) { !controller.session.isEdited }
+            let written = Date().timeIntervalSince(started)
+            try? await Task.sleep(for: .milliseconds(300))
+            let uncommitted = git.status?.changes.count ?? -1
+            let notice = controller.session.diskNotice.map { "\($0)" } ?? "none"
+            autoSaveReport("git-autosave-quiet, written", controller)
+            await waitUntil(seconds: 15) { !git.isBusy && git.status?.ahead == 0 && git.status?.changes.isEmpty == true }
             let waited = Date().timeIntervalSince(started)
-            print("snapshot: git-autosave-quiet: saved before the quiet period after the last edit \(early), saved after \(String(format: "%.1f", waited)) s")
+            print("snapshot: git-autosave-quiet: written before typing stopped \(early), written after \(String(format: "%.1f", written)) s with \(uncommitted) uncommitted, disk notice \(notice), committed after \(String(format: "%.1f", waited)) s")
             autoSaveReport("git-autosave-quiet", controller)
         },
         gitPullStep("git-autosave-close") { _ in
             guard let (controller, git) = await openForAutoSave("git-autosave-close") else { return }
-            git.autoSave.quietPeriod = .seconds(300)
+            git.autoSave.idlePeriod = .seconds(300)
             type("\nTyped, saved on closing \(stamp()).", in: controller)
+            // Written to the file as typing stops; closing still commits it.
+            await waitUntil(seconds: 5) { !controller.session.isEdited }
+            print("snapshot: git-autosave-close: written before closing \(!controller.session.isEdited), changes \(git.status?.changes.count ?? -1)")
             controller.window?.performClose(nil)
             let closed = workspace?.windows[pullNote] == nil
             await waitUntil(seconds: 10) { !git.isBusy && git.status?.ahead == 0 && git.status?.changes.isEmpty == true }
@@ -1671,7 +1680,7 @@ enum SnapshotMode {
             guard let (controller, git) = await openForAutoSave("git-autosave-switch"), let output,
                   let work = gitClones?.work
             else { return }
-            git.autoSave.quietPeriod = .seconds(300)
+            git.autoSave.idlePeriod = .seconds(300)
             type("\nTyped before opening another folder \(stamp()).", in: controller)
             await open { try SnapshotFixtures.makeFolder(in: output.appendingPathComponent("fixtures/git-autosave-switch")) }
             await waitUntil(seconds: 10) { TerminationHold.count == 0 }
@@ -1733,8 +1742,8 @@ enum SnapshotMode {
         },
     ] }
 
-    /// Opens the user's clone with automatic saving allowed and a quiet period of two seconds, once the pull made on
-    /// opening has ended.
+    /// Opens the user's clone with automatic saving allowed and a pause of five seconds before committing, once the
+    /// pull made on opening has ended.
     private static func openForAutoSave(_ name: String) async -> (NoteWindowController, GitController)? {
         workspace?.allowsAutomaticSaving = true
         await openWorkClone()
@@ -1743,7 +1752,7 @@ enum SnapshotMode {
             return nil
         }
         await waitUntil(seconds: 10) { git.pullSchedule.lastPull != nil && !git.isBusy }
-        git.autoSave.quietPeriod = .seconds(2)
+        git.autoSave.idlePeriod = .seconds(5)
         caretAtEnd(controller.editor)
         return (controller, git)
     }

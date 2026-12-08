@@ -22,12 +22,14 @@ public final class Preferences {
         static let commitEmail = "commitEmail"
         static let initialBranch = "initialBranch"
         static let autoSave = "autoSave"
-        static let autoSaveQuietSeconds = "autoSaveQuietSeconds"
+        static let historyIdleMinutes = "historyIdleMinutes"
+        /// Held the pause before an automatic save of an earlier version; removed when read.
+        static let retiredQuietSeconds = "autoSaveQuietSeconds"
     }
 
-    /// The pauses after the last edit that automatic saving waits for, in seconds.
-    public static let autoSaveQuietChoices = [30, 60, 120, 300]
-    public static let defaultAutoSaveQuietSeconds = 60
+    /// The pauses in typing, in minutes, after which automatic saving records the edits in the history.
+    public static let historyIdleChoices = [5, 10, 20, 30]
+    public static let defaultHistoryIdleMinutes = 10
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -85,28 +87,30 @@ public final class Preferences {
         didSet { store(initialBranch, for: Key.initialBranch) }
     }
 
-    /// Notes are saved, committed and synced on their own after a pause in typing, on close and on quit.
+    /// Notes are written on their own as typing stops, and committed and synced after a longer pause, on leaving a
+    /// note and on quit.
     public var autoSave: Bool {
         didSet { store(autoSave, for: Key.autoSave) }
     }
 
-    /// The pause automatic saving waits for, always one of `autoSaveQuietChoices`.
-    public var autoSaveQuietSeconds: Int {
-        get { quietSeconds }
+    /// The pause in typing, in minutes, after which automatic saving commits and syncs; always one of
+    /// `historyIdleChoices`.
+    public var historyIdleMinutes: Int {
+        get { idleMinutes }
         set {
-            quietSeconds = Self.nearestQuietChoice(newValue)
-            store(quietSeconds, for: Key.autoSaveQuietSeconds)
+            idleMinutes = Self.nearestIdleChoice(newValue)
+            store(idleMinutes, for: Key.historyIdleMinutes)
         }
     }
 
-    private var quietSeconds: Int
+    private var idleMinutes: Int
 
-    /// The choice closest to `seconds`; the longer one when two are as close.
-    static func nearestQuietChoice(_ seconds: Int) -> Int {
-        autoSaveQuietChoices.min { first, second in
-            let a = abs(first - seconds), b = abs(second - seconds)
+    /// The choice closest to `minutes`; the longer one when two are as close.
+    static func nearestIdleChoice(_ minutes: Int) -> Int {
+        historyIdleChoices.min { first, second in
+            let a = abs(first - minutes), b = abs(second - minutes)
             return a == b ? first > second : a < b
-        } ?? defaultAutoSaveQuietSeconds
+        } ?? defaultHistoryIdleMinutes
     }
 
     public init(defaults: UserDefaults = .standard) {
@@ -123,8 +127,9 @@ public final class Preferences {
         commitEmail = defaults.string(forKey: Key.commitEmail)
         initialBranch = defaults.string(forKey: Key.initialBranch)
         autoSave = defaults.object(forKey: Key.autoSave) as? Bool ?? true
-        let storedQuiet = defaults.object(forKey: Key.autoSaveQuietSeconds) as? Int
-        quietSeconds = Self.nearestQuietChoice(storedQuiet ?? Self.defaultAutoSaveQuietSeconds)
+        let storedIdle = defaults.object(forKey: Key.historyIdleMinutes) as? Int
+        idleMinutes = Self.nearestIdleChoice(storedIdle ?? Self.defaultHistoryIdleMinutes)
+        defaults.removeObject(forKey: Key.retiredQuietSeconds)
     }
 
     private func store(_ value: Any?, for key: String) {

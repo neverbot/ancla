@@ -10,49 +10,126 @@ import Testing
     @Test func defaults() {
         let schedule = AutoSaveSchedule()
         #expect(schedule.isEnabled)
-        #expect(schedule.quietPeriod == .seconds(60))
+        #expect(schedule.writeDelay == .seconds(2))
+        #expect(schedule.idlePeriod == .seconds(600))
+        #expect(schedule.ceiling == .seconds(1800))
         #expect(schedule.lastEdit == nil)
+        #expect(!schedule.hasUncommittedEdits)
         #expect(schedule.dueDate() == nil)
-        #expect(AutoSaveSchedule.quietPeriods == [.seconds(30), .seconds(60), .seconds(120), .seconds(300)])
+        #expect(AutoSaveSchedule.idlePeriods == [.seconds(300), .seconds(600), .seconds(1200), .seconds(1800)])
     }
 
     @Test func offIsNeverDue() {
         var schedule = AutoSaveSchedule(isEnabled: false)
         schedule.edited(at: at(0))
         #expect(schedule.dueDate() == nil)
-        #expect(schedule.isDue(now: at(10_000)) == false)
+        #expect(schedule.isWriteDue(now: at(10_000)) == false)
+        #expect(schedule.isCommitDue(now: at(10_000)) == false)
         #expect(schedule.savesOnClose == false)
     }
 
-    @Test func quietPeriodRestartsWithEachEdit() {
+    @Test func writeIsDueTwoSecondsAfterTypingStops() {
         var schedule = AutoSaveSchedule()
         schedule.edited(at: at(0))
-        #expect(schedule.dueDate() == at(60))
-        schedule.edited(at: at(30))
-        #expect(schedule.dueDate() == at(90))
-        #expect(schedule.isDue(now: at(89)) == false)
-        #expect(schedule.isDue(now: at(90)))
+        #expect(schedule.writeDueDate() == at(2))
+        #expect(schedule.dueDate() == at(2))
+        schedule.edited(at: at(1.5))
+        #expect(schedule.writeDueDate() == at(3.5))
+        #expect(schedule.isWriteDue(now: at(3.4)) == false)
+        #expect(schedule.isWriteDue(now: at(3.5)))
+        #expect(schedule.isCommitDue(now: at(3.5)) == false)
         #expect(schedule.savesOnClose)
     }
 
-    @Test func savingClearsTheWait() {
+    @Test func writingLeavesTheCommitDue() {
         var schedule = AutoSaveSchedule()
         schedule.edited(at: at(0))
-        schedule.saved()
-        #expect(schedule.dueDate() == nil)
+        schedule.written(upTo: schedule.generation)
         #expect(schedule.lastEdit == nil)
+        #expect(schedule.writeDueDate() == nil)
+        #expect(schedule.hasUncommittedEdits)
+        #expect(schedule.dueDate() == at(600))
     }
 
-    @Test func anEditDuringASaveStaysDue() {
+    @Test func commitIsDueAfterThePauseInTyping() {
+        var schedule = AutoSaveSchedule()
+        schedule.edited(at: at(0))
+        schedule.written(upTo: schedule.generation)
+        schedule.edited(at: at(100))
+        schedule.written(upTo: schedule.generation)
+        #expect(schedule.commitDueDate() == at(700))
+        #expect(schedule.isCommitDue(now: at(699)) == false)
+        #expect(schedule.isCommitDue(now: at(700)))
+    }
+
+    @Test func otherPausesInTyping() {
+        var schedule = AutoSaveSchedule(idlePeriod: .seconds(300))
+        schedule.edited(at: at(5))
+        #expect(schedule.commitDueDate() == at(305))
+        schedule.idlePeriod = .seconds(1200)
+        #expect(schedule.commitDueDate() == at(1205))
+    }
+
+    @Test func typingWithoutPauseCommitsAtTheCeiling() {
+        var schedule = AutoSaveSchedule()
+        // An edit every minute for an hour, each written as typing stops.
+        var committedAt: [TimeInterval] = []
+        for minute in 0...60 {
+            let now = at(TimeInterval(minute * 60))
+            if schedule.isCommitDue(now: now) {
+                committedAt.append(TimeInterval(minute * 60))
+                schedule.committed(upTo: schedule.generation)
+            }
+            schedule.edited(at: now)
+            schedule.written(upTo: schedule.generation)
+        }
+        #expect(committedAt == [1800, 3600])
+    }
+
+    @Test func ceilingRunsFromTheFirstEditNotCommitted() {
+        var schedule = AutoSaveSchedule()
+        schedule.edited(at: at(0))
+        schedule.edited(at: at(1500))
+        #expect(schedule.firstUncommittedEdit == at(0))
+        #expect(schedule.commitDueDate() == at(1800))
+        schedule.committed(upTo: schedule.generation)
+        #expect(schedule.firstUncommittedEdit == nil)
+        #expect(schedule.dueDate() == nil)
+        schedule.edited(at: at(1900))
+        #expect(schedule.commitDueDate() == at(2500))
+    }
+
+    @Test func committingClearsEverything() {
+        var schedule = AutoSaveSchedule()
+        schedule.edited(at: at(0))
+        schedule.committed(upTo: schedule.generation)
+        #expect(schedule.dueDate() == nil)
+        #expect(schedule.lastEdit == nil)
+        #expect(!schedule.hasUncommittedEdits)
+    }
+
+    @Test func anEditDuringAWriteStaysDue() {
         var schedule = AutoSaveSchedule()
         schedule.edited(at: at(0))
         let captured = schedule.generation
-        // The user typed again while the save ran.
-        schedule.edited(at: at(61))
-        schedule.saved(upTo: captured)
-        #expect(schedule.dueDate() == at(121))
-        schedule.saved(upTo: schedule.generation)
-        #expect(schedule.dueDate() == nil)
+        // The user typed again while the write ran.
+        schedule.edited(at: at(3))
+        schedule.written(upTo: captured)
+        #expect(schedule.writeDueDate() == at(5))
+        schedule.written(upTo: schedule.generation)
+        #expect(schedule.writeDueDate() == nil)
+    }
+
+    @Test func anEditDuringACommitStaysDue() {
+        var schedule = AutoSaveSchedule()
+        schedule.edited(at: at(0))
+        let captured = schedule.generation
+        schedule.edited(at: at(700))
+        schedule.committed(upTo: captured)
+        #expect(schedule.hasUncommittedEdits)
+        #expect(schedule.writeDueDate() == at(702))
+        #expect(schedule.firstUncommittedEdit == at(700))
+        #expect(schedule.commitDueDate() == at(1300))
     }
 
     @Test func aClockSetBackDoesNotLoseAnEdit() {
@@ -61,24 +138,34 @@ import Testing
         let captured = schedule.generation
         schedule.edited(at: at(40))
         #expect(schedule.lastEdit == at(40))
-        #expect(schedule.dueDate() == at(100))
-        schedule.saved(upTo: captured)
-        #expect(schedule.dueDate() == at(100))
+        #expect(schedule.writeDueDate() == at(42))
+        schedule.written(upTo: captured)
+        #expect(schedule.writeDueDate() == at(42))
     }
 
     @Test func notDueWhileAnotherOperationHoldsTheRepository() {
         var schedule = AutoSaveSchedule()
         schedule.edited(at: at(0))
-        #expect(schedule.isDue(now: at(60), repositoryBusy: true) == false)
-        #expect(schedule.isDue(now: at(60), repositoryBusy: false))
+        #expect(schedule.isWriteDue(now: at(2), repositoryBusy: true) == false)
+        #expect(schedule.isWriteDue(now: at(2), repositoryBusy: false))
+        schedule.written(upTo: schedule.generation)
+        #expect(schedule.isCommitDue(now: at(600), repositoryBusy: true) == false)
+        #expect(schedule.isCommitDue(now: at(600), repositoryBusy: false))
     }
 
-    @Test func otherQuietPeriods() {
-        var schedule = AutoSaveSchedule(quietPeriod: .seconds(300))
-        schedule.edited(at: at(5))
-        #expect(schedule.dueDate() == at(305))
-        schedule.quietPeriod = .milliseconds(30_500)
-        #expect(schedule.dueDate() == at(35.5))
+    @Test func aHeldRepositoryPutsEverythingOff() {
+        var schedule = AutoSaveSchedule()
+        schedule.edited(at: at(0))
+        schedule.repositoryHeld(at: at(2))
+        #expect(schedule.writeDueDate() == at(32))
+        #expect(schedule.isWriteDue(now: at(31)) == false)
+        schedule.written(upTo: schedule.generation)
+        #expect(schedule.commitDueDate() == at(600))
+        schedule.repositoryHeld(at: at(600))
+        #expect(schedule.commitDueDate() == at(630))
+        schedule.committed(upTo: schedule.generation)
+        schedule.edited(at: at(700))
+        #expect(schedule.writeDueDate() == at(702))
     }
 
     @Test func turningOffAndOnKeepsTheEdit() {
@@ -87,7 +174,7 @@ import Testing
         schedule.isEnabled = false
         #expect(schedule.dueDate() == nil)
         schedule.isEnabled = true
-        #expect(schedule.dueDate() == at(60))
+        #expect(schedule.dueDate() == at(2))
     }
 
     @Test func commitsWaitForAnIdentityOnceOneWasMissing() {
@@ -101,7 +188,8 @@ import Testing
         #expect(!known)
         // Edits still come due: the notes are written even while commits wait.
         schedule.edited(at: at(0))
-        #expect(schedule.isDue(now: at(60)))
+        #expect(schedule.isWriteDue(now: at(2)))
+        #expect(schedule.isCommitDue(now: at(600)))
         schedule.identityFound()
         let resumed = schedule.commitsWait(hasIdentity: false)
         #expect(!resumed)

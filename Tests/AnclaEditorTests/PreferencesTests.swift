@@ -105,7 +105,7 @@ import Testing
     @Test func savingDefaults() {
         let preferences = Preferences(defaults: defaults())
         #expect(preferences.autoSave)
-        #expect(preferences.autoSaveQuietSeconds == 60)
+        #expect(preferences.historyIdleMinutes == 10)
         #expect(preferences.commitName == nil)
         #expect(preferences.commitEmail == nil)
     }
@@ -114,12 +114,12 @@ import Testing
         let store = defaults()
         let first = Preferences(defaults: store)
         first.autoSave = false
-        first.autoSaveQuietSeconds = 120
+        first.historyIdleMinutes = 20
         first.commitName = "Test Writer"
         first.commitEmail = "writer@example.invalid"
         let second = Preferences(defaults: store)
         #expect(!second.autoSave)
-        #expect(second.autoSaveQuietSeconds == 120)
+        #expect(second.historyIdleMinutes == 20)
         #expect(second.commitName == "Test Writer")
         #expect(second.commitEmail == "writer@example.invalid")
         second.commitName = nil
@@ -127,18 +127,27 @@ import Testing
         #expect(third.commitName == nil)
     }
 
-    @Test(arguments: [(1, 30), (30, 30), (45, 60), (61, 60), (100, 120), (200, 120), (250, 300), (9_000, 300)])
-    func quietPeriodIsOneOfTheChoices(asked: Int, kept: Int) {
+    @Test(arguments: [(1, 5), (5, 5), (7, 5), (8, 10), (12, 10), (15, 20), (25, 30), (600, 30)])
+    func pauseBeforeRecordingIsOneOfTheChoices(asked: Int, kept: Int) {
         let store = defaults()
         let first = Preferences(defaults: store)
-        first.autoSaveQuietSeconds = asked
-        #expect(first.autoSaveQuietSeconds == kept)
-        store.set(asked, forKey: "autoSaveQuietSeconds")
+        first.historyIdleMinutes = asked
+        #expect(first.historyIdleMinutes == kept)
+        store.set(asked, forKey: "historyIdleMinutes")
         let second = Preferences(defaults: store)
-        #expect(second.autoSaveQuietSeconds == kept)
+        #expect(second.historyIdleMinutes == kept)
     }
 
-    @Test func quietPeriodChoices() {
-        #expect(Preferences.autoSaveQuietChoices == [30, 60, 120, 300])
+    @Test func pauseBeforeRecordingChoices() {
+        #expect(Preferences.historyIdleChoices == [5, 10, 20, 30])
+    }
+
+    @Test func theEarlierQuietPeriodIsDropped() {
+        let store = defaults()
+        store.set(30, forKey: "autoSaveQuietSeconds")
+        let preferences = Preferences(defaults: store)
+        #expect(preferences.historyIdleMinutes == 10)
+        let left = store.object(forKey: "autoSaveQuietSeconds")
+        #expect(left == nil)
     }
 }

@@ -55,7 +55,7 @@ final class Workspace {
     /// Asks the open folder's repository, every `pullCheckInterval`, whether a pull is due.
     @ObservationIgnored private var pullTimer: Timer?
     static let pullCheckInterval: TimeInterval = 30
-    /// Fires when the open folder's automatic save is due.
+    /// Fires when the open folder's automatic write or commit is due.
     @ObservationIgnored private var autoSaveTimer: Timer?
     /// Whether edits are saved on their own when the setting asks for it. Snapshot runs turn it on only in the steps
     /// that check it.
@@ -204,7 +204,7 @@ final class Workspace {
     private func observeSavingPreferences() {
         withObservationTracking {
             _ = preferences.autoSave
-            _ = preferences.autoSaveQuietSeconds
+            _ = preferences.historyIdleMinutes
         } onChange: { [weak self] in
             // Called before the new value is stored.
             Task { @MainActor in
@@ -233,7 +233,7 @@ final class Workspace {
     private func applySavingPreferences() {
         guard let git else { return }
         git.autoSave.isEnabled = preferences.autoSave
-        git.autoSave.quietPeriod = .seconds(preferences.autoSaveQuietSeconds)
+        git.autoSave.idlePeriod = .seconds(preferences.historyIdleMinutes * 60)
         armAutoSave()
     }
 
@@ -246,14 +246,14 @@ final class Workspace {
         allowsAutomaticSaving && git.autoSave.savesOnClose
     }
 
-    /// The text of a note in the open folder changed: the automatic save waits for the quiet period from now.
+    /// The text of a note in the open folder changed: the automatic write and commit wait from now.
     func noteTextChanged() {
         guard allowsAutomaticSaving, let git, git.autoSave.isEnabled else { return }
         git.autoSave.edited(at: Date())
         armAutoSave()
     }
 
-    /// Sets the timer for the moment the open folder's automatic save is due; none when nothing waits.
+    /// Sets the timer for the moment the open folder's next automatic write or commit is due; none when nothing waits.
     private func armAutoSave() {
         autoSaveTimer?.invalidate()
         autoSaveTimer = nil
@@ -262,48 +262,61 @@ final class Workspace {
             // Scheduled on the main run loop.
             MainActor.assumeIsolated { self?.saveOnItsOwn() }
         }
-        timer.tolerance = 1
+        timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
         autoSaveTimer = timer
     }
 
-    /// The quiet period after the last edit ended: every edited note that can be is written, without alerts, and
-    /// the folder is committed and synced. A note that cannot be written keeps its edits and waits for the next one.
+    /// Something the schedule waits for is due: the edited notes are written once typing stopped, and committed and
+    /// synced after the longer pause or the ceiling. While another program holds the repository nothing happens, and
+    /// it is tried again later.
     private func saveOnItsOwn() {
         autoSaveTimer = nil
         guard allowsAutomaticSaving, let git else { return }
+        let now = Date()
         let heldElsewhere = if case .other? = git.status?.state { true } else { false }
-        guard git.autoSave.isDue(now: Date(), repositoryBusy: heldElsewhere) else {
-            // Edited again since the timer was set; or the repository is held by another program, and the save is
-            // tried again a quiet period later.
-            if heldElsewhere, git.autoSave.dueDate() != nil { git.autoSave.edited(at: Date()) }
-            armAutoSave()
-            return
+        if heldElsewhere, git.autoSave.isWriteDue(now: now) || git.autoSave.isCommitDue(now: now) {
+            git.autoSave.repositoryHeld(at: now)
+        } else if git.autoSave.isCommitDue(now: now) {
+            commitOnItsOwn(git)
+        } else if git.autoSave.isWriteDue(now: now) {
+            writeOnItsOwn(git)
         }
+        armAutoSave()
+    }
+
+    /// Writes every edited note of the folder that can be, without alerts. A note that cannot be written keeps its
+    /// edits and waits for the next edit, so a failing note is not tried again and again. Returns the edit count the
+    /// writes saw.
+    @discardableResult
+    private func writeOnItsOwn(_ git: GitController) -> Int {
         let generation = git.autoSave.generation
         for controller in Array(windows.values) where controller.session.files.root == files?.root {
             controller.writeOnItsOwn()
         }
-        // Edits a note could not take wait for the next edit, so a failing note is not tried again and again.
-        git.autoSave.saved(upTo: generation)
+        git.autoSave.written(upTo: generation)
+        return generation
+    }
+
+    /// Writes every edited note, then commits and syncs the folder.
+    private func commitOnItsOwn(_ git: GitController) {
+        let generation = writeOnItsOwn(git)
+        git.autoSave.committed(upTo: generation)
         git.save(reason: .automatic)
     }
 
-    /// A note's edits were written as its window closed or moved to another note. With automatic saving on, the
-    /// folder is committed and synced too.
-    func noteWrittenOnLeaving() {
-        guard savesOnItsOwn, let git else { return }
-        if !hasEditedNotes {
-            git.autoSave.saved(upTo: git.autoSave.generation)
-            armAutoSave()
-        }
-        git.save(reason: .automatic)
+    /// A window closed or moved to another note, after writing its edits. With automatic saving on, the edits made in
+    /// the app since the last commit, this note's or others', are committed and synced.
+    func noteLeft(wasEdited: Bool) {
+        guard savesOnItsOwn, let git, wasEdited || git.autoSave.hasUncommittedEdits else { return }
+        commitOnItsOwn(git)
+        armAutoSave()
     }
 
-    /// Every edit is in the files: nothing waits for an automatic save.
+    /// Every edit is in the files and a commit was asked for: nothing waits for an automatic write or commit.
     private func allNotesWritten() {
         guard let git, !hasEditedNotes else { return }
-        git.autoSave.saved(upTo: git.autoSave.generation)
+        git.autoSave.committed(upTo: git.autoSave.generation)
         armAutoSave()
     }
 

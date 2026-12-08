@@ -59,14 +59,14 @@ struct SettingsView: View {
             LabeledContent(String(localized: "Saving")) {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle(String(localized: "Save automatically"), isOn: autoSave)
-                    Picker(String(localized: "After"), selection: quietSeconds) {
-                        ForEach(Preferences.autoSaveQuietChoices, id: \.self) { seconds in
-                            Text(verbatim: Self.quietName(seconds)).tag(seconds)
+                    Picker(String(localized: "Record history after"), selection: idleMinutes) {
+                        ForEach(Preferences.historyIdleChoices, id: \.self) { minutes in
+                            Text(verbatim: Self.idleName(minutes)).tag(minutes)
                         }
                     }
                     .fixedSize()
                     .disabled(!preferences.autoSave)
-                    footnote(String(localized: "Saves the notes after a pause. In a git repository, it also records the changes and sends them to the remote."))
+                    footnote(String(localized: "Writes the notes as you stop typing. In a git repository, it records the changes in the history and sends them to the remote after this pause, when you leave a note, and at least every 30 minutes."))
                 }
             }
             LabeledContent(String(localized: "Initial branch")) {
@@ -117,16 +117,16 @@ struct SettingsView: View {
                       GitRepository.defaultInitialBranch)
     }
 
-    private var quietSeconds: Binding<Int> {
-        Binding(get: { preferences.autoSaveQuietSeconds }, set: { preferences.autoSaveQuietSeconds = $0 })
+    private var idleMinutes: Binding<Int> {
+        Binding(get: { preferences.historyIdleMinutes }, set: { preferences.historyIdleMinutes = $0 })
     }
 
-    static func quietName(_ seconds: Int) -> String {
-        switch seconds {
-        case 30: String(localized: "30 seconds")
-        case 60: String(localized: "1 minute")
-        case 120: String(localized: "2 minutes")
-        default: String(localized: "5 minutes")
+    static func idleName(_ minutes: Int) -> String {
+        switch minutes {
+        case 5: String(localized: "5 minutes")
+        case 10: String(localized: "10 minutes")
+        case 20: String(localized: "20 minutes")
+        default: String(localized: "30 minutes")
         }
     }
 

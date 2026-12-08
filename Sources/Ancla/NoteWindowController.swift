@@ -164,7 +164,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// Writes the note's edits for an automatic save, quietly: a note that cannot be written keeps its edits and says
+    /// Writes the note's edits for an automatic write, quietly: a note that cannot be written keeps its edits and says
     /// why at the next save the user makes. Text still being composed, a read-only note and a note whose folder is
     /// gone are left as they are.
     func writeOnItsOwn() {
@@ -174,7 +174,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         write(reporting: false)
     }
 
-    /// The text changed through an edit: the automatic save of the note's folder waits for a quiet period from now.
+    /// The text changed through an edit: the automatic write and commit of the note's folder wait from now.
     private func textChanged() {
         guard git != nil else { return }
         workspace?.noteTextChanged()
@@ -420,12 +420,12 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         return saveOnLeaving()
     }
 
-    /// Saves the note's edits as the window closes or shows another note; with automatic saving on, the folder is
-    /// committed and synced too. Returns false, keeping the note, when it cannot be saved.
+    /// Saves the note's edits as the window closes or shows another note; with automatic saving on, the folder's
+    /// edits are committed and synced too. Returns false, keeping the note, when it cannot be saved.
     private func saveOnLeaving() -> Bool {
         let edited = session.isEdited
         guard saveIfEdited() else { return false }
-        if edited, git != nil { workspace?.noteWrittenOnLeaving() }
+        if git != nil { workspace?.noteLeft(wasEdited: edited) }
         return true
     }
 
