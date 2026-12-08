@@ -30,11 +30,13 @@ entitlements="$repo/packaging/ancla.entitlements"
 # 1. Release build on the same engine as scripts/build.sh and scripts/test.sh, so there is one object tree and
 #    `--show-bin-path` names the binary that was just compiled. The prefix maps keep absolute source paths out of the
 #    binary; mapping only Sources (not the repository root) leaves Clang's module cache under .build working.
-flags=(-c release --build-system native
+flags=(-c release
   -Xswiftc -file-prefix-map -Xswiftc "$repo/Sources=Sources"
   -Xcc -ffile-prefix-map="$repo/Sources=Sources")
 [ "$development" = 0 ] || flags+=(-Xswiftc -DANCLA_DEVELOPMENT)
-(cd "$repo" && swift build "${flags[@]}" --product Ancla)
+# The linker's warnings about two missing search paths of a full developer install are dropped (see scripts/build.sh).
+(cd "$repo" && swift build "${flags[@]}" --product Ancla) 2>&1 \
+  | { grep -v "ld: warning: search path '$(xcode-select -p)/Developer/" || true; }
 bin_dir=$(cd "$repo" && swift build "${flags[@]}" --show-bin-path)
 
 # 2. Icon, regenerated only when its script changes.

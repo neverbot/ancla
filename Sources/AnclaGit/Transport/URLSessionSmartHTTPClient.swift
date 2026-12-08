@@ -8,6 +8,9 @@ public final class URLSessionSmartHTTPClient: SmartHTTPClient, @unchecked Sendab
 
     private let session: URLSession
     private let delegate: SessionDelegate
+    /// The dispatch queue under the session's delegate queue, held here because `OperationQueue` does not
+    /// promise to keep it alive.
+    private let callbackQueue: DispatchQueue
     /// How long a request waits for its head and between pieces of its body.
     let requestTimeout: TimeInterval
     let bufferLimit: Int
@@ -33,7 +36,9 @@ public final class URLSessionSmartHTTPClient: SmartHTTPClient, @unchecked Sendab
         queue.maxConcurrentOperationCount = 1
         // A queue of its own: the callers block their threads while they wait for these callbacks, and a queue
         // drawn from the system's width-limited pools could wait behind them.
-        queue.underlyingQueue = DispatchQueue(label: "ancla.smart-http")
+        let callbacks = DispatchQueue(label: "ancla.smart-http")
+        queue.underlyingQueue = callbacks
+        callbackQueue = callbacks
         delegate = SessionDelegate()
         session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: queue)
         self.requestTimeout = requestTimeout

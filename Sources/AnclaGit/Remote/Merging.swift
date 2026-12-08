@@ -350,7 +350,7 @@ extension GitRepository {
                 var ancestor = entry(conflict.ancestor)
                 var ours = entry(conflict.ours)
                 var theirs = entry(conflict.theirs)
-                try withPointer(&ancestor) { ancestorPointer in
+                _ = try withPointer(&ancestor) { ancestorPointer in
                     try withPointer(&ours) { oursPointer in
                         try withPointer(&theirs) { theirsPointer in
                             try GitError.call { git_index_conflict_add(index, ancestorPointer, oursPointer, theirsPointer) }
@@ -371,7 +371,7 @@ extension GitRepository {
             throw GitError(kind: .other(-1), message: "\(path) is not a regular file.")
         }
         var id = git_oid()
-        try data.withUnsafeBytes { bytes in
+        _ = try data.withUnsafeBytes { bytes in
             try GitError.call { git_odb_hash(&id, bytes.baseAddress, bytes.count, GIT_OBJECT_BLOB) }
         }
         return GitCommitID(id).hex

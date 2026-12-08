@@ -2397,6 +2397,6 @@ import AppKit
 enum SnapshotMode {
     static let isActive = false
 
-    static func center(_ window: NSWindow) { window.center() }
+    @MainActor static func center(_ window: NSWindow) { window.center() }
 }
 #endif
