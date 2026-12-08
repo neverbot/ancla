@@ -28,7 +28,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             session: session, theme: .current(workspace.preferences), index: workspace.index,
             images: workspace.images)
         let model = PanelModel(
-            current: session.path, preferences: workspace.preferences, colors: PanelColors(editor.applier.theme))
+            current: session.path, preferences: workspace.preferences, theme: editor.applier.theme)
         model.setIndex(workspace.index)
         panels = PanelHost(editor: editor, model: model)
         let window = NSWindow(

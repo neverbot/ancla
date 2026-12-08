@@ -187,7 +187,7 @@ final class PanelHost: NSViewController {
     }
 
     func setTheme(_ theme: ThemeAttributes) {
-        model.colors = PanelColors(theme)
+        model.setTheme(theme)
         let appearance = NSAppearance(named: theme.variant == .night ? .darkAqua : .aqua)
         for panel in [leftPanel, rightPanel] {
             panel.appearance = appearance
@@ -501,7 +501,7 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 8) {
             PanelHeader(
                 title: side == .left ? String(localized: "Notes") : String(localized: "Backlinks"),
-                pinned: model.isPinned(side), colors: model.colors
+                pinned: model.isPinned(side), colors: model.colors, fonts: model.fonts
             ) {
                 model.onTogglePin?(side)
                 model.onInteraction?()
@@ -520,18 +520,20 @@ struct PanelView: View {
     }
 }
 
-/// The panel's title in small capitals and the pin button at its right.
+/// The panel's title in small capitals, letterspaced, and the pin button at its right.
 struct PanelHeader: View {
     let title: String
     let pinned: Bool
     let colors: PanelColors
+    let fonts: PanelFonts
     let togglePin: () -> Void
 
     var body: some View {
         HStack(alignment: .center) {
             Text(verbatim: title.uppercased())
-                .font(.system(size: 11, weight: .semibold))
-                .tracking(11 * 0.06)
+                .font(fonts.header)
+                .tracking(CGFloat(fonts.type.headerKerning))
+                .lineLimit(1)
                 .foregroundStyle(colors.muted)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)

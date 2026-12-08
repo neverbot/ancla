@@ -852,7 +852,46 @@ enum SnapshotMode {
             let after = controller.editor.currentLocation().scrollOffset
             print("snapshot: panels-column-keeps-top-line: first visible character \(before), then \(after)")
         },
-    ] }
+        note("panels-follow-navigation", "guides/setup.md") { controller in
+            await pinPanels(controller, sides: [.left])
+            let model = controller.panels.model
+            model.toggleFolder("guides")
+            controller.navigate(to: "journal/2026/day.md", fragment: nil, newWindow: false)
+            await settle(controller.editor)
+            let journal = model.expanded.isSuperset(of: ["journal", "journal/2026"])
+            check(journal, "panels-follow-navigation", "following a link opens the note's folders")
+            controller.goBack()
+            await settle(controller.editor)
+            let guides = model.expanded.contains("guides")
+            check(guides, "panels-follow-navigation", "going back opens the note's folder again")
+            try? await Task.sleep(for: .milliseconds(300))
+        },
+        note("panels-follow-closed", "readme.md") { controller in
+            controller.navigate(to: "journal/2026/day.md", fragment: nil, newWindow: false)
+            await settle(controller.editor)
+            openPanels(controller, sides: [.left])
+            try? await Task.sleep(for: .milliseconds(400))
+            let open = controller.panels.model.expanded.isSuperset(of: ["journal", "journal/2026"])
+            check(open, "panels-follow-closed", "the note's folders are open when the list opens")
+        },
+        note("panels-scaled", "journal/2026/day.md") { controller in
+            await look(scale: 1.6)
+            await pinPanels(controller)
+            let size = controller.panels.model.fonts.type.size
+            check(size > 20, "panels-scaled", "panel text follows the text size (\(size) pt)")
+        },
+    ] + ThemeName.allCases.flatMap { name in
+        [Appearance.day, .night].flatMap { appearance in
+            [true, false].map { pinned in
+                note("panels-look-\(name.rawValue)-\(appearance.rawValue)-\(pinned ? "pinned" : "floating")",
+                     "journal/2026/day.md") { controller in
+                    await look(theme: name, appearance: appearance)
+                    if pinned { await pinPanels(controller) } else { openPanels(controller) }
+                    try? await Task.sleep(for: .milliseconds(400))
+                }
+            }
+        }
+    } }
 
     private static var quickOpen: [Step] { [
         note("quick-open") { controller in

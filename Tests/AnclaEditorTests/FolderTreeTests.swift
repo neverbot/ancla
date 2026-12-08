@@ -72,4 +72,14 @@ import Testing
         #expect(closed == ["a", "e", "g.md"])
         #expect(open == ["0 a", "1 a/b", "2 a/b/c.md", "1 a/d.md", "0 e", "0 g.md"])
     }
+
+    @Test func showingANoteOpensItsFoldersAndKeepsTheOthers() {
+        let open = FolderTree.expanded(["x", "a"], showing: "a/b/c/d.md")
+        #expect(open == ["x", "a", "a/b", "a/b/c"])
+    }
+
+    @Test func showingATopLevelNoteChangesNothing() {
+        let open = FolderTree.expanded(["x"], showing: "d.md")
+        #expect(open == ["x"])
+    }
 }

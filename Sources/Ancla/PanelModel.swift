@@ -26,6 +26,33 @@ struct PanelColors: Equatable {
     }
 }
 
+/// The theme's body family at the panels' sizes.
+struct PanelFonts: Equatable {
+    let type: PanelType
+    /// Note and folder names.
+    let name: Font
+    /// The open note's name in the note list.
+    let current: Font
+    /// Backlink snippets and notices.
+    let small: Font
+    /// Panel headers.
+    let header: Font
+
+    @MainActor
+    init(_ theme: ThemeAttributes) {
+        let typography = theme.theme.typography
+        let type = PanelType(bodySize: typography.bodySize, scale: theme.scale)
+        func font(_ weight: FontWeight, _ size: Double) -> Font {
+            Font(FontRegistry.font(typography.body, weight: weight, italic: false, size: CGFloat(size)) as CTFont)
+        }
+        self.type = type
+        name = font(.regular, type.size)
+        current = font(.semibold, type.size)
+        small = font(.regular, type.smallSize)
+        header = font(.semibold, type.headerSize)
+    }
+}
+
 /// What the side panels of one window show, and whether they are open. Whether a panel is pinned is shared by
 /// every window and kept in the preferences.
 @Observable @MainActor
@@ -41,6 +68,7 @@ final class PanelModel {
     /// False until the folder's index is first built.
     private(set) var hasIndex = false
     var colors: PanelColors
+    var fonts: PanelFonts
     /// Room above each panel's header, so the left one starts below the window buttons.
     var leftTopPadding: CGFloat = 38
     var rightTopPadding: CGFloat = 14
@@ -55,13 +83,14 @@ final class PanelModel {
     /// Something in a panel was clicked; the text keeps the keyboard.
     @ObservationIgnored var onInteraction: (() -> Void)?
 
-    init(current: String, preferences: Preferences, colors: PanelColors) {
+    init(current: String, preferences: Preferences, theme: ThemeAttributes) {
         self.current = current
         self.preferences = preferences
-        self.colors = colors
+        colors = PanelColors(theme)
+        fonts = PanelFonts(theme)
         leftVisible = preferences.leftPanelPinned
         rightVisible = preferences.rightPanelPinned
-        if leftVisible { expandAncestors() }
+        expandAncestors()
     }
 
     func isPinned(_ side: PanelSide) -> Bool {
@@ -75,7 +104,6 @@ final class PanelModel {
     func setVisible(_ side: PanelSide, _ visible: Bool) {
         switch side {
         case .left:
-            if visible, !leftVisible { expandAncestors() }
             leftVisible = visible
         case .right:
             rightVisible = visible
@@ -93,7 +121,7 @@ final class PanelModel {
     func setCurrent(_ path: String) {
         guard path != current else { return }
         current = path
-        if leftVisible { expandAncestors() }
+        expandAncestors()
         updateBacklinks()
     }
 
@@ -104,8 +132,17 @@ final class PanelModel {
         if expanded.contains(path) { expanded.remove(path) } else { expanded.insert(path) }
     }
 
+    /// Opens the folders holding the window's note, so its row shows whenever the note list is open.
     private func expandAncestors() {
-        expanded.formUnion(FolderTree.ancestors(of: current))
+        let wanted = FolderTree.expanded(expanded, showing: current)
+        if wanted != expanded { expanded = wanted }
+    }
+
+    func setTheme(_ theme: ThemeAttributes) {
+        let colors = PanelColors(theme)
+        let fonts = PanelFonts(theme)
+        if colors != self.colors { self.colors = colors }
+        if fonts != self.fonts { self.fonts = fonts }
     }
 
     private func updateBacklinks() {

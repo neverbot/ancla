@@ -87,4 +87,9 @@ public enum FolderTree {
         }
         return result
     }
+
+    /// The open folders `expanded` plus every folder holding `path`, so its row shows; the others stay as they are.
+    public static func expanded(_ expanded: Set<String>, showing path: String) -> Set<String> {
+        expanded.union(ancestors(of: path))
+    }
 }
