@@ -123,6 +123,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             applier.apply(rendering, revealed: RevealedLines(currentRevealedLines()), ranges: ranges, to: storage)
             return nil
         }
+        updateEditingFrame()
     }
 
     /// Runs `restyle`, which styles text outside an edit, and scrolls so that a line stays where it was on the page:
@@ -341,6 +342,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.session = session
         hideHoverLabel()
         applier.reset()
+        textView.setEditingFrames([])
         needsFullApply = true
         pendingEdits = nil
         appliedRevealed = []
@@ -580,6 +582,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             relayOutViewport()
         }
         gutter.refresh()
+        updateEditingFrame()
     }
 
     /// The first character at least partly visible under the title bar; nil when the page is at its top.
@@ -634,6 +637,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     private func showSource(keepingTopLine anchor: Int?) {
         guard let storage = textView.textStorage else { return }
         showsSource = true
+        textView.setEditingFrames([])
         gutter.lineStarts = LineStarts(storage.mutableString)
         gutterDigits = String(gutter.lineStarts.count).count
         gutter.isHidden = false
@@ -830,6 +834,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         appliedRevealed = revealedRanges
         textView.typingAttributes = applier.typingAttributes(at: textView.selectedRange().location, in: storage, version: version)
         if showsSource { leaveSource() }
+        updateEditingFrame()
         if let target = pendingScroll {
             pendingScroll = nil
             scroll(to: target, in: rendering)
@@ -1132,6 +1137,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         }
         guard let held = applier.heldTables else { return }
         applier.heldTables = nil
+        defer { updateEditingFrame() }
         let revealedRanges = currentRevealedLines()
         let revealed = RevealedLines(revealedRanges)
         let changed = rendering.plan.tables.filter { table in
@@ -1307,6 +1313,70 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
                 return Self.union(changed)
             }
         }
+        updateEditingFrame()
+    }
+
+    // MARK: - Editing frame
+
+    /// Space between the frame and the text it surrounds, at the sides and above and below.
+    static let editingFrameSides: CGFloat = 6
+    static let editingFrameEnds: CGFloat = 4
+
+    /// Frames the blocks that show as their markdown because the selection is in them, from the applied rendering.
+    /// Kept as they are while a newer rendering is pending; none in the source view.
+    private func updateEditingFrame() {
+        guard mode == .styled, !showsSource, let storage = textView.textStorage else {
+            textView.setEditingFrames([])
+            return
+        }
+        guard let rendering = applier.rendering, rendering.version == version,
+              rendering.utf16Length == storage.length
+        else { return }
+        let paths = rendering.imagePaths
+        let blocks = EditingFrame.blocks(
+            in: rendering.plan, text: storage.string as NSString, revealed: RevealedLines(appliedRevealed),
+            heldTables: applier.heldTables, isDrawn: { $0 < paths.count && paths[$0] != nil })
+        let theme = applier.theme
+        let fill = theme.paper.blended(withFraction: 0.4, of: theme.code) ?? theme.code
+        textView.setEditingFrames(blocks.compactMap { block in
+            guard let rect = editingFrameRect(block) else { return nil }
+            return EditorTextView.EditingFrameLook(
+                rect: rect, fill: block.kind == .code ? nil : fill, border: theme.muted)
+        })
+    }
+
+    /// The frame of `block` in text view coordinates: around a code block's fill, else around its lines of text
+    /// with room at the sides and above and below, across the whole column.
+    private func editingFrameRect(_ block: FramedBlock) -> NSRect? {
+        guard let layout = textView.textLayoutManager, let content = layout.textContentManager,
+              let container = layout.textContainer,
+              let start = content.location(content.documentRange.location, offsetBy: block.lines.location),
+              let end = content.location(content.documentRange.location, offsetBy: block.lines.end),
+              let range = NSTextRange(location: start, end: end)
+        else { return nil }
+        layout.ensureLayout(for: range)
+        var fragments: [NSTextLayoutFragment] = []
+        layout.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+            if !fragments.isEmpty, fragment.rangeInElement.location.compare(end) != .orderedAscending { return false }
+            fragments.append(fragment)
+            return true
+        }
+        guard let first = fragments.first, let last = fragments.last else { return nil }
+        let padding = container.lineFragmentPadding
+        let origin = textView.textContainerOrigin
+        let left = origin.x + padding
+        let width = container.size.width - 2 * padding
+        if block.kind == .code {
+            let top = first.layoutFragmentFrame.minY
+            let bottom = last.layoutFragmentFrame.maxY
+            // The border sits just outside the block's fill.
+            return NSRect(x: left, y: origin.y + top, width: width, height: bottom - top).insetBy(dx: -1, dy: -1)
+        }
+        let top = first.layoutFragmentFrame.minY + (first.textLineFragments.first?.typographicBounds.minY ?? 0)
+        let bottom = last.layoutFragmentFrame.minY
+            + (last.textLineFragments.last?.typographicBounds.maxY ?? last.layoutFragmentFrame.height)
+        return NSRect(x: left, y: origin.y + top, width: width, height: bottom - top)
+            .insetBy(dx: -Self.editingFrameSides, dy: -Self.editingFrameEnds)
     }
 
     /// The smallest range holding every range of `ranges`; nil when there is none.

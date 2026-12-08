@@ -61,7 +61,7 @@ enum SnapshotMode {
     }
 
     static var steps: [Step] {
-        start + editing + blocks + tables + scrolling + source + links + panels + quickOpen + watching + encodings + looks + git + gitAccount
+        start + editing + blocks + frames + tables + scrolling + source + links + panels + quickOpen + watching + encodings + looks + git + gitAccount
             + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (ProcessInfo.processInfo.environment["ANCLA_MEMORY"] == "1" ? [memory] : [])
@@ -344,6 +344,26 @@ enum SnapshotMode {
             await settle(controller.editor)
         },
     ] }
+
+    /// A frame surrounds the block the caret is in when the block looks different rendered; none elsewhere.
+    private static var frames: [Step] {
+        [Appearance.day, .night].flatMap { appearance in
+            let name = appearance.rawValue
+            let places: [(String, String, Int)] = [
+                ("none", "paragraph before", 0), ("front-matter", "season", 1), ("code", "for bed", 1),
+                ("table", "Roses", 1), ("math", "times", 1),
+            ]
+            return places.map { place, text, count in
+                note("frame-\(place)-\(name)", "frames.md") { controller in
+                    await look(appearance: appearance)
+                    caret(in: controller, after: text, offset: 2)
+                    await settle(controller.editor)
+                    let frames = controller.editor.textView.editingFrames.count
+                    check(frames == count, "frame-\(place)-\(name)", "\(count) frame(s) drawn, found \(frames)")
+                }
+            }
+        }
+    }
 
     private static var tables: [Step] {
         [Appearance.day, .night].flatMap { appearance in

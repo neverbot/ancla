@@ -85,8 +85,7 @@ final class StyleApplier {
 
     /// The range whose lines reveal a table when the selection touches them: the table without its last line break.
     static func owner(of table: PlannedTable) -> UTF16Range {
-        UTF16Range(location: table.range.location, length: table.rows.last.map { $0.end - table.range.location }
-                   ?? table.range.length)
+        table.revealRange
     }
 
     /// The first marker that `location` ends or falls inside, past its first character.

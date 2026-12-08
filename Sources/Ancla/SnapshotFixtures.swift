@@ -134,6 +134,33 @@ enum SnapshotFixtures {
                 The end.
 
                 """,
+            "frames.md": """
+                ---
+                title: Garden plan
+                season: spring
+                ---
+
+                # Frames
+
+                A paragraph before the blocks.
+
+                ```swift
+                let beds = ["north", "south"]
+                for bed in beds { water(bed, litres: 4) }
+                ```
+
+                | Bed | Plants | Litres |
+                |:----|:------:|-------:|
+                | North | **Roses** and `lavender` | 4 |
+                | South | [Tulips](guides/setup.md) \\| *bulbs* | 12 |
+
+                $$
+                w = 4 \\times n
+                $$
+
+                The end.
+
+                """,
             "tables.md": """
                 # Tables
 

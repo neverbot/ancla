@@ -1,0 +1,92 @@
+import AnclaCore
+import Foundation
+import Testing
+@testable import AnclaEditor
+
+@Suite struct EditingFrameTests {
+    func plan(_ markdown: String) -> StylePlan {
+        let source = SourceText(markdown)
+        let tree = MarkdownParser().parse(source)
+        let document = MarkdownDocument(text: source, tree: tree)
+        return StylePlanner(hidesHeadingMarkers: true).plan(document, tree: tree)
+    }
+
+    /// The framed blocks with the caret at the first occurrence of `marker` in `markdown`.
+    func framed(_ markdown: String, caretAt marker: String, drawn: Bool = true) -> [(String, FramedBlock.Kind)] {
+        let text = markdown as NSString
+        let caret = text.range(of: marker).location
+        let line = UTF16Range(text.lineRange(for: NSRange(location: caret, length: 0)))
+        let blocks = EditingFrame.blocks(
+            in: plan(markdown), text: text, revealed: RevealedLines([line]), isDrawn: { _ in drawn })
+        return blocks.map { (text.substring(with: $0.lines.nsRange), $0.kind) }
+    }
+
+    @Test func aTableIsFramedWhileTheCaretIsInIt() {
+        let markdown = "intro\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nafter\n"
+        let inside = framed(markdown, caretAt: "| 1")
+        let texts = inside.map(\.0)
+        let kinds = inside.map(\.1)
+        #expect(texts == ["| a | b |\n|---|---|\n| 1 | 2 |"])
+        #expect(kinds == [.table])
+        let outside = framed(markdown, caretAt: "after")
+        #expect(outside.isEmpty)
+    }
+
+    @Test func aFencedCodeBlockIsFramedWithItsFences() {
+        let markdown = "text\n\n```swift\nlet x = 1\n```\n\nmore\n"
+        let inside = framed(markdown, caretAt: "let x")
+        let texts = inside.map(\.0)
+        let kinds = inside.map(\.1)
+        #expect(texts == ["```swift\nlet x = 1\n```"])
+        #expect(kinds == [.code])
+        let above = framed(markdown, caretAt: "text")
+        #expect(above.isEmpty)
+    }
+
+    @Test func frontMatterIsFramed() {
+        let markdown = "---\ntitle: Invented\n---\n\nbody\n"
+        let inside = framed(markdown, caretAt: "title")
+        let texts = inside.map(\.0)
+        let kinds = inside.map(\.1)
+        #expect(texts == ["---\ntitle: Invented\n---"])
+        #expect(kinds == [.frontMatter])
+    }
+
+    @Test func displayMathOnItsOwnLinesIsFramedAndInlineMathIsNot() {
+        let display = framed("before\n\n$$\nx^2\n$$\n\nafter\n", caretAt: "x^2")
+        let kinds = display.map(\.1)
+        #expect(kinds == [.math])
+        let inline = framed("a sum $$x$$ in a sentence\n", caretAt: "sum")
+        #expect(inline.isEmpty)
+    }
+
+    @Test func anImageAloneOnItsLineIsFramedOnlyWhenItIsDrawn() {
+        let markdown = "text\n\n![a lake](lake.png)\n\nmore\n"
+        let drawn = framed(markdown, caretAt: "lake")
+        let texts = drawn.map(\.0)
+        #expect(texts == ["![a lake](lake.png)"])
+        let shownAsText = framed(markdown, caretAt: "lake", drawn: false)
+        #expect(shownAsText.isEmpty)
+    }
+
+    @Test func paragraphsHeadingsAndListsAreNeverFramed() {
+        let markdown = "# Title\n\nsome *words*\n\n- one\n- two\n"
+        let heading = framed(markdown, caretAt: "Title")
+        let paragraph = framed(markdown, caretAt: "words")
+        let list = framed(markdown, caretAt: "two")
+        #expect(heading.isEmpty)
+        #expect(paragraph.isEmpty)
+        #expect(list.isEmpty)
+    }
+
+    @Test func heldTablesKeepTheirLook() {
+        let markdown = "| a |\n|---|\n| 1 |\n\nafter\n"
+        let text = markdown as NSString
+        let caret = text.range(of: "after").location
+        let line = UTF16Range(text.lineRange(for: NSRange(location: caret, length: 0)))
+        let blocks = EditingFrame.blocks(
+            in: plan(markdown), text: text, revealed: RevealedLines([line]), heldTables: [0], isDrawn: { _ in true })
+        let kinds = blocks.map(\.kind)
+        #expect(kinds == [.table])
+    }
+}

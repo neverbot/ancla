@@ -268,6 +268,95 @@ final class EditorTextView: NSTextView {
         session?.isEdited = true
         onTextChange?()
     }
+
+    // MARK: Editing frame
+
+    /// A frame drawn behind the text around a block shown as its markdown while the caret is in it.
+    struct EditingFrameLook: Equatable {
+        /// In text view coordinates: the frame's outer edge.
+        let rect: NSRect
+        /// Nil for a block that keeps its own fill (code): only the border is drawn.
+        let fill: NSColor?
+        let border: NSColor
+    }
+
+    static let editingFrameRadius: CGFloat = 3
+    static let editingFrameFade: Double = 0.15
+
+    private(set) var editingFrames: [EditingFrameLook] = []
+    private var editingFrameOpacity: CGFloat = 1
+    private var editingFrameFadeStart: Date?
+    private var editingFrameTimer: Timer?
+
+    /// Shows `frames`, replacing those drawn. A frame around a block that had none fades in, unless the user asked
+    /// for reduced motion; a frame that only changes size (the block grew) does not.
+    func setEditingFrames(_ frames: [EditingFrameLook]) {
+        guard frames != editingFrames else { return }
+        let old = editingFrames
+        editingFrames = frames
+        for frame in old + frames { setNeedsDisplay(Self.dirtyRect(of: frame)) }
+        let isNew = frames.contains { frame in !old.contains { $0.rect.intersects(frame.rect) } }
+        guard isNew, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, !SnapshotMode.isActive else {
+            if frames.isEmpty { stopEditingFrameFade() }
+            return
+        }
+        editingFrameOpacity = 0
+        editingFrameFadeStart = Date()
+        guard editingFrameTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stepEditingFrameFade() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        editingFrameTimer = timer
+    }
+
+    private func stepEditingFrameFade() {
+        guard let start = editingFrameFadeStart else {
+            stopEditingFrameFade()
+            return
+        }
+        let progress = min(1, Date().timeIntervalSince(start) / Self.editingFrameFade)
+        // Ease out.
+        editingFrameOpacity = CGFloat(1 - (1 - progress) * (1 - progress))
+        for frame in editingFrames { setNeedsDisplay(Self.dirtyRect(of: frame)) }
+        if progress >= 1 { stopEditingFrameFade() }
+    }
+
+    private func stopEditingFrameFade() {
+        editingFrameTimer?.invalidate()
+        editingFrameTimer = nil
+        editingFrameFadeStart = nil
+        editingFrameOpacity = 1
+    }
+
+    private static func dirtyRect(of frame: EditingFrameLook) -> NSRect {
+        frame.rect.insetBy(dx: -2, dy: -2)
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard !editingFrames.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
+        let solid = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        context.saveGState()
+        context.setAlpha(editingFrameOpacity)
+        for frame in editingFrames where frame.rect.intersects(rect) {
+            let radius = Self.editingFrameRadius
+            if let fill = frame.fill {
+                context.addPath(CGPath(roundedRect: frame.rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+                context.setFillColor(fill.cgColor)
+                context.fillPath()
+            }
+            // The border lies inside the frame's edge.
+            let border = frame.rect.insetBy(dx: 0.5, dy: 0.5)
+            context.addPath(CGPath(roundedRect: border, cornerWidth: radius - 0.5, cornerHeight: radius - 0.5,
+                                   transform: nil))
+            context.setStrokeColor(frame.border.cgColor)
+            context.setLineWidth(1)
+            context.setLineDash(phase: 0, lengths: solid ? [] : [3, 3])
+            context.strokePath()
+        }
+        context.restoreGState()
+    }
 }
 
 /// A link under the pointer and what a click on it does.
