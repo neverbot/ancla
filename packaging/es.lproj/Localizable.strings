@@ -237,8 +237,10 @@
 "The remote did not accept this token." = "El remoto no ha aceptado este token.";
 "The keychain is locked. Unlock it and save again." = "El llavero está bloqueado. Desbloquéalo y vuelve a guardar.";
 "The token could not be kept in the keychain." = "No se ha podido guardar el token en el llavero.";
-"Your Name for Saved Changes" = "Tu nombre para los cambios guardados";
-"Saved changes carry a name and an email address. They are stored with each change in the repository." = "Los cambios guardados llevan un nombre y un correo. Se guardan con cada cambio en el repositorio.";
+"Your Name for the History" = "Tu nombre para el historial";
+"Your notes are saved. Git also records each save in the history, signed with a name and email." = "Tus notas ya están guardadas. Git anota además cada guardado en el historial, firmado con un nombre y un correo.";
+"Anyone with access to the remote sees them." = "Los verá quien tenga acceso al remoto.";
+"They stay on this Mac." = "Se quedan en este Mac.";
 "Done" = "Hecho";
 "Saved. It will be tried at the next sync." = "Guardado. Se probará en la próxima sincronización.";
 "The saved sign-in could not be removed." = "No se ha podido eliminar la sesión guardada.";

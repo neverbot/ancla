@@ -1,22 +1,27 @@
 import AnclaGit
+import Foundation
 import Observation
 import SwiftUI
 
 /// The name and email address commits are signed with, asked once when a save needs them and nothing provides
-/// them. They are kept in the app's settings; the repository's configuration is never written.
+/// them. The fields start from the app's settings, then the signed-in GitHub account, then the Mac's user name.
+/// They are kept in the app's settings; the repository's configuration is never written.
 @Observable @MainActor
 final class IdentityModel {
     var name: String
     var email: String
+    /// Whether the folder's history is shared with a remote, which changes who sees the name and email.
+    let hasRemote: Bool
     @ObservationIgnored private weak var workspace: Workspace?
     @ObservationIgnored private let close: () -> Void
 
     init(workspace: Workspace, git: GitController, close: @escaping () -> Void) {
         self.workspace = workspace
         self.close = close
+        hasRemote = git.remote != nil
         let preferences = workspace.preferences
         let suggested = git.gitHubIdentity
-        name = preferences.commitName ?? suggested?.name ?? ""
+        name = preferences.commitName ?? suggested?.name ?? NSFullUserName()
         email = preferences.commitEmail ?? suggested?.email ?? ""
     }
 
@@ -42,8 +47,8 @@ struct IdentitySheetView: View {
 
     var body: some View {
         SheetLayout(
-            title: String(localized: "Your Name for Saved Changes"),
-            message: String(localized: "Saved changes carry a name and an email address. They are stored with each change in the repository.")
+            title: String(localized: "Your Name for the History"),
+            message: message
         ) {
             VStack(alignment: .leading, spacing: 8) {
                 field(String(localized: "Name")) {
@@ -65,6 +70,14 @@ struct IdentitySheetView: View {
         } status: {
             EmptyView()
         }
+    }
+
+    private var message: String {
+        let why = String(localized: "Your notes are saved. Git also records each save in the history, signed with a name and email.")
+        let who = model.hasRemote
+            ? String(localized: "Anyone with access to the remote sees them.")
+            : String(localized: "They stay on this Mac.")
+        return why + " " + who
     }
 
     private func field(_ label: String, @ViewBuilder _ control: () -> some View) -> some View {
