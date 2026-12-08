@@ -1,24 +1,23 @@
 #!/bin/bash
-# Builds and launches the app for manual testing.
-#   scripts/run.sh [app arguments…]                         # debug executable, unsandboxed, English only
-#   scripts/run.sh --bundle [app arguments…]                # release bundle in .build/run-app, sandboxed and localised
-#   scripts/run.sh --bundle --development [app arguments…]  # the same bundle with snapshot mode and the probe
+# Builds and launches the app for trying it by hand.
+#   scripts/run.sh [app arguments…]                          # debug bundle in .build/run-app: sandboxed, localised,
+#                                                            # with snapshot mode and the probe
+#   scripts/run.sh --release [app arguments…]                # the release bundle, as distributed
+#   scripts/run.sh --release --development [app arguments…]  # release with snapshot mode and the probe, for timings
 #
-# Snapshot mode (`ANCLA_SNAPSHOT=<dir>`) and the performance probe (`ANCLA_PERF=1`) exist only in the debug
-# executable and in a `--development` bundle; a localised snapshot run, for example:
-#   ANCLA_SNAPSHOT=<dir> scripts/run.sh --bundle --development -AppleLanguages '(es)'
+# The debug bundle is built from the same objects as scripts/build.sh and scripts/test.sh, and snapshots
+# (scripts/snapshot.sh) run in it too.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
-if [ "${1:-}" = "--bundle" ]; then
+options=(--debug)
+if [ "${1:-}" = "--release" ]; then
   shift
   options=()
   if [ "${1:-}" = "--development" ]; then
     shift
-    options+=(--development)
+    options=(--development)
   fi
-  scripts/make-app.sh --output "$repo/.build/run-app" ${options[@]+"${options[@]}"}
-  exec "$repo/.build/run-app/Ancla.app/Contents/MacOS/Ancla" "$@"
 fi
-scripts/build.sh --product Ancla
-exec "$(scripts/build.sh --product Ancla --show-bin-path)/Ancla" "$@"
+scripts/make-app.sh --output "$repo/.build/run-app" "${options[@]+"${options[@]}"}" >/dev/null
+exec "$repo/.build/run-app/Ancla.app/Contents/MacOS/Ancla" "$@"

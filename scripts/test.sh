@@ -1,9 +1,6 @@
 #!/bin/bash
-# Runs `swift test` on Command Line Tools-only machines, where SwiftPM does not pass a framework search path for
-# Testing.framework. Arguments are forwarded, so `--filter` works.
-#
-# The compiler is also pointed at the testing macro plugin: without it, every test file fails with "external macro
-# implementation type 'TestingMacros.…Macro' could not be found".
+# Runs `swift test` with the flags in scripts/lib/swift-flags.sh, which Command Line Tools-only machines need for
+# Testing.framework and its macros. Arguments are forwarded, so `--filter` works.
 #
 # A test target that crashes or fails to build can drop out of the run while the process still exits 0, so an
 # unfiltered run checks that every test target printed its "Test run with N tests" summary line. A filtered run
@@ -14,10 +11,7 @@ set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
 
-developer_dir="$(xcode-select -p)"
-frameworks="$developer_dir/Library/Developer/Frameworks"
-libraries="$developer_dir/Library/Developer/usr/lib"
-plugins="$developer_dir/usr/lib/swift/host/plugins/testing"
+source scripts/lib/swift-flags.sh
 
 filtered=0
 for arg in "$@"; do
@@ -29,17 +23,8 @@ done
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 
-flags=(
-  -Xswiftc -F -Xswiftc "$frameworks"
-  -Xswiftc -plugin-path -Xswiftc "$plugins"
-  -Xlinker -F -Xlinker "$frameworks"
-  -Xlinker -rpath -Xlinker "$frameworks"
-  -Xlinker -rpath -Xlinker "$libraries"
-)
-
 set +e
-# The linker's warnings about two missing search paths of a full developer install are dropped (see scripts/build.sh).
-swift test "${flags[@]}" "$@" 2>&1 | grep -v "ld: warning: search path '$developer_dir/Developer/" | tee "$log"
+swift test "${swift_flags[@]}" "$@" 2>&1 | drop_missing_search_paths | tee "$log"
 status="${PIPESTATUS[0]}"
 set -e
 

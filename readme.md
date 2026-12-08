@@ -94,11 +94,11 @@ When both sides change the same lines, the indicator shows `Conflict` and each a
 
 ```sh
 scripts/make-app.sh                               # dist/Ancla.app, signed ad hoc
-scripts/run.sh                                    # debug build of the app, launched from the terminal
-scripts/run.sh --bundle                           # the bundled app, sandboxed and localised
+scripts/run.sh                                    # debug build of the app, bundled and launched
+scripts/run.sh --release                          # the release app, launched
 scripts/build.sh                                  # debug build
 scripts/test.sh                                   # tests
-scripts/build.sh -c release --product ancla-cli   # the command, in .build/release
+scripts/build.sh -c release --product ancla-cli   # the command, in .build/out/Products/Release
 ```
 
 `scripts/make-app.sh --output <directory>` writes the app elsewhere. Drag `Ancla.app` to `/Applications` to install it.
