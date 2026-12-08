@@ -52,8 +52,8 @@ public struct StyleRun: Equatable, Sendable {
         case task(done: Bool)
         /// The three characters `[ ]` or `[x]`.
         case taskBox(done: Bool)
-        /// Index into `StylePlan.tables`, and the row (0 is the header).
-        case tableRow(table: Int, row: Int)
+        /// A header or body row of `StylePlan.tables[table]`.
+        case tableRow(table: Int)
     }
 
     public let role: Role
@@ -87,8 +87,6 @@ public struct PlannedTable: Equatable, Sendable {
     public let alignments: [ColumnAlignment]
     /// Cell ranges per row, header first; the delimiter row is not a row.
     public let cells: [[UTF16Range]]
-    /// Positions of the `|` separators per row.
-    public let pipes: [[UTF16Range]]
 }
 
 public struct PlannedHeading: Equatable, Sendable {

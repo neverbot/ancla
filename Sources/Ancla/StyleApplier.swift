@@ -460,8 +460,6 @@ final class StyleApplier {
             storage.addAttributes([.font: theme.codeFont, .anclaCodeSpan: theme.code], range: part)
         case .codeBlock:
             storage.addAttributes([.font: theme.codeFont, .paragraphStyle: codeBlockParagraph], range: part)
-        case .tableRow:
-            storage.addAttribute(.font, value: theme.codeFont, range: part)
         case .frontMatter:
             storage.addAttributes([.font: theme.codeFont, .foregroundColor: theme.muted], range: part)
         case .blockQuote:
@@ -480,7 +478,7 @@ final class StyleApplier {
                 range: part)
         case .task(let done):
             if done { storage.addAttribute(.foregroundColor, value: theme.muted, range: part) }
-        case .math, .thematicBreak, .image, .taskBox, .listItem:
+        case .math, .thematicBreak, .image, .taskBox, .listItem, .tableRow:
             break
         }
     }

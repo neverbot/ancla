@@ -1,10 +1,11 @@
+import AnclaCore
 import Foundation
 import Testing
 @testable import AnclaEditor
 
 /// Measures text one point per character: words split at spaces, lines broken greedily, a word longer than a line
 /// broken anywhere.
-private struct CharacterMeasure: TableTextMeasuring {
+private struct CharacterMeasure: TableTextLocating {
     let cells: [[String]]
     let lineHeight: Double = 10
 
@@ -16,6 +17,39 @@ private struct CharacterMeasure: TableTextMeasuring {
 
     func height(row: Int, column: Int, width: Double) -> Double {
         Double(lines(cells[row][column], width: Int(width))) * lineHeight
+    }
+
+    /// Places the caret by rounding to the nearest character edge on the line at `point.y`.
+    func location(row: Int, column: Int, width: Double, at point: CGPoint) -> (caret: Int, character: Int?) {
+        let text = Array(cells[row][column])
+        let starts = lineStarts(String(text), width: Int(width))
+        let line = min(max(Int(point.y / lineHeight), 0), starts.count - 1)
+        let start = starts[line]
+        let end = line + 1 < starts.count ? starts[line + 1] : text.count
+        var length = end - start
+        while length > 0, text[start + length - 1] == " " { length -= 1 }
+        let caret = start + min(max(Int(point.x.rounded()), 0), length)
+        let under = point.x >= 0 && Int(point.x) < length ? start + Int(point.x) : nil
+        return (caret, under)
+    }
+
+    /// Where each line starts, breaking as `lines` does.
+    private func lineStarts(_ text: String, width: Int) -> [Int] {
+        var starts = [0]
+        var used = 0
+        var index = 0
+        for word in text.split(separator: " ", omittingEmptySubsequences: false) {
+            let length = word.count
+            if used > 0, used + 1 + length > width {
+                starts.append(index)
+                used = 0
+            } else if used > 0 {
+                used += 1
+            }
+            used += length
+            index += length + 1
+        }
+        return starts
     }
 
     private func lines(_ text: String, width: Int) -> Int {
@@ -145,5 +179,58 @@ private struct CharacterMeasure: TableTextMeasuring {
         let whole = table.columnWidths.allSatisfy { $0 == $0.rounded() }
         #expect(whole)
         #expect(table.width <= 29.5)
+    }
+
+    @Test func cellsKnowWhereTheirTextSits() {
+        let cells = [["h", "x"], ["a", "one two three four"]]
+        let table = geometry(cells, available: 20)
+        #expect(table.columnWidths == [5, 12])
+        #expect(table.rowHeights == [12, 32])
+        let wraps = table.wraps(row: 1, column: 1)
+        let single = table.wraps(row: 1, column: 0)
+        #expect(wraps)
+        #expect(!single)
+        // After the rule and the padding; one line centred in a row of three.
+        #expect(table.textBox(row: 1, column: 1) == CGRect(x: 9, y: 2, width: 8, height: 30))
+        #expect(table.textBox(row: 1, column: 0) == CGRect(x: 3, y: 12, width: 1, height: 10))
+    }
+
+    @Test func aClickInAWrappedCellFindsItsSourceCharacter() throws {
+        let markdown = "| h | x |\n|---|---|\n| a | one two three four |\n"
+        let cells = [["h", "x"], ["a", "one two three four"]]
+        let content = try #require(Self.content(markdown))
+        let table = geometry(cells, available: 20)
+        let measure = CharacterMeasure(cells: cells)
+        // Line two of the cell, "three", between its "r" and its first "e".
+        let point = CGPoint(x: 9 + 2.5, y: 2 + 15)
+        let found = try #require(table.source(in: content.rows, row: 1, at: point, locating: measure))
+        let text = markdown as NSString
+        let line = content.rowLines[1]
+        let character = try #require(found.character)
+        #expect(text.substring(with: NSRange(location: line + character, length: 1)) == "r")
+        #expect(text.substring(with: NSRange(location: line + found.caret, length: 1)) == "e")
+    }
+
+    @Test func aClickBeyondTheGridGoesToTheNearestCell() throws {
+        let markdown = "| h | x |\n|---|---|\n| a | b |\n"
+        let cells = [["h", "x"], ["a", "b"]]
+        let content = try #require(Self.content(markdown))
+        let table = geometry(cells, available: 100)
+        let found = try #require(table.source(
+            in: content.rows, row: 1, at: CGPoint(x: 500, y: 6), locating: CharacterMeasure(cells: cells)))
+        let text = markdown as NSString
+        let line = content.rowLines[1]
+        // After the "b".
+        #expect(text.substring(with: NSRange(location: line + found.caret - 1, length: 1)) == "b")
+        #expect(found.character == nil)
+    }
+
+    static func content(_ markdown: String) -> TableContent? {
+        let source = SourceText(markdown)
+        let tree = MarkdownParser().parse(source)
+        let document = MarkdownDocument(text: source, tree: tree)
+        let plan = StylePlanner(hidesHeadingMarkers: true).plan(document, tree: tree)
+        guard let table = plan.tables.first else { return nil }
+        return TableContent(table, plan: plan, text: markdown as NSString, isBroken: { _ in false })
     }
 }

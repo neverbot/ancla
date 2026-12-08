@@ -366,7 +366,6 @@ private struct PlanBuilder {
         var alignments: [ColumnAlignment] = []
         var rows: [UTF16Range] = []
         var cells: [[UTF16Range]] = []
-        var pipes: [[UTF16Range]] = []
         for child in node.children {
             switch child.kind {
             case "pipe_table_delimiter_row":
@@ -380,16 +379,15 @@ private struct PlanBuilder {
             case "pipe_table_header", "pipe_table_row":
                 let rowCells = child.children.filter { $0.kind == "pipe_table_cell" }.map(\.range)
                 let rowPipes = separators(in: child.range, outside: rowCells)
-                run(.tableRow(table: index, row: cells.count), child.range)
+                run(.tableRow(table: index), child.range)
                 rows.append(utf16(child.range))
                 for pipe in rowPipes { marker(.tablePipe, pipe, owner: owner, .dimmed) }
                 cells.append(rowCells.map(utf16))
-                pipes.append(rowPipes.map(utf16))
             default:
                 break
             }
         }
-        tables.append(PlannedTable(range: utf16(node.range), rows: rows, alignments: alignments, cells: cells, pipes: pipes))
+        tables.append(PlannedTable(range: utf16(node.range), rows: rows, alignments: alignments, cells: cells))
     }
 
     /// Unescaped `|` bytes of `row` that lie outside every cell.

@@ -107,4 +107,48 @@ import Testing
         let (second, _) = content("text before\n\n| a |\n|---|\n| 1 |\n")
         #expect(first.layoutKey == second.layoutKey)
     }
+
+    @Test func notesWithCarriageReturnsKeepThemOutOfCells() {
+        let markdown = "| a | b |\r\n|---|---|\r\n| 1 | 2 |\r\n"
+        let (table, text) = content(markdown)
+        #expect(texts(table) == [["a", "b"], ["1", "2"]])
+        let second = text.range(of: "| 1").location
+        let lines = table.rowLines
+        #expect(lines == [0, second])
+        let end = (table.rows[1][1].sourceOffsets.last ?? 0) + second
+        #expect(text.substring(with: NSRange(location: end, length: 1)) == " ")
+    }
+
+    @Test func aHeaderAloneIsATableOfOneRow() {
+        let (table, _) = content("| a | b |\n|--:|---|\n")
+        #expect(texts(table) == [["a", "b"]])
+        #expect(table.alignments == [.right, .left])
+    }
+
+    @Test func emptyCellsMapBetweenTheirPipes() {
+        let markdown = "| a | b |\n|---|---|\n| 1 |   |\n| 2 |\n"
+        let (table, text) = content(markdown)
+        let empty = table.rows[1][1]
+        #expect(empty.text == "")
+        let emptyCount = empty.sourceOffsets.count
+        #expect(emptyCount == 1)
+        let row = text.range(of: "| 1 |").location
+        let place = (empty.sourceOffsets.first ?? 0) + row
+        // Between the second and third pipes of "| 1 |   |".
+        #expect(place >= row + 5)
+        #expect(place <= row + 8)
+        let missing = table.rows[2][1]
+        let rowEnd = text.range(of: "| 2 |").location + 5
+        let missingPlace = (missing.sourceOffsets.first ?? 0) + text.range(of: "| 2 |").location
+        #expect(missingPlace == rowEnd)
+    }
+
+    @Test func escapedPipesInCodeSpansShowAsPipes() {
+        let (table, _) = content("| a |\n|---|\n| `x \\| y` |\n")
+        let cell = table.rows[1][0]
+        #expect(cell.text == "`x | y`")
+        let text = cell.text as NSString
+        let code = cell.spans.filter { $0.style == .code }.map { text.substring(with: $0.range.nsRange) }
+        #expect(code == ["`x | y`"])
+    }
 }

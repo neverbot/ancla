@@ -121,6 +121,15 @@ public struct TableContent: Sendable {
                 muted.append(marker.range)
             }
         }
+        // Inside a code span the backslash of `\|` is not an escape the parser saw, but the table hides it as well.
+        let backslash = unichar(UInt8(ascii: "\\"))
+        let codeSpans = Self.starting(in: range.location..<max(end, range.location), styled[...], at: { $0.range.location })
+        for (code, style) in codeSpans where style == .code {
+            for location in code.location..<min(code.end, end) - 1
+            where text.character(at: location) == backslash && text.character(at: location + 1) == pipe {
+                shown[location - range.location] = false
+            }
+        }
         var units: [unichar] = []
         var offsets: [Int] = []
         for location in range.location..<max(end, range.location) where shown[location - range.location] {

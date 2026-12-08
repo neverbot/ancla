@@ -320,14 +320,14 @@ import Testing
         #expect(table.alignments == [.left, .center])
         let cells = table.cells.map { strings($0, in: text).map { $0.trimmingCharacters(in: .whitespaces) } }
         #expect(cells == [["a", "b"], ["1", "22"]])
-        let pipeCounts = table.pipes.map(\.count)
-        #expect(pipeCounts == [3, 3])
+        let pipes = plan.markers.filter { $0.kind == .tablePipe }.count
+        #expect(pipes == 6)
         let delimiter = strings(plan.markers.filter { $0.kind == .tableDelimiter }.map(\.range), in: text)
         #expect(delimiter == ["|---|:-:|\n"])
-        let rows = plan.runs.compactMap { run -> Int? in
-            if case .tableRow(table: 0, let row) = run.role { return row } else { return nil }
-        }
-        #expect(rows == [0, 1])
+        let rows = strings(plan.runs.filter { $0.role == .tableRow(table: 0) }.map(\.range), in: text)
+        #expect(rows == ["| a | b |", "| 1 | 22 |"])
+        let planned = strings(table.rows, in: text)
+        #expect(planned == rows)
     }
 
     /// Every pipe and the delimiter row are markers of their own row's line.
@@ -336,17 +336,16 @@ import Testing
         let tableMarkers = plan.markers.filter { $0.kind == .tablePipe || $0.kind == .tableDelimiter }
         let lines = tableMarkers.map { text.lineRange(for: NSRange(location: $0.range.location, length: 0)) }
         let inside = zip(tableMarkers, lines).allSatisfy { NSMaxRange($0.0.range.nsRange) <= NSMaxRange($0.1) }
-        let pipes = plan.markers.filter { $0.kind == .tablePipe }.map(\.range)
-        let planned = plan.tables[0].pipes.flatMap { $0 }
+        let pipes = strings(plan.markers.filter { $0.kind == .tablePipe }.map(\.range), in: text)
         #expect(inside)
-        #expect(pipes == planned)
+        #expect(pipes == Array(repeating: "|", count: 6))
     }
 
     @Test func escapedPipesAreNotSeparators() {
         let (plan, _) = plan("| a | b |\n|---|--:|\n| \\| | c |\n")
         let table = plan.tables[0]
-        let pipeCounts = table.pipes.map(\.count)
-        #expect(pipeCounts == [3, 3])
+        let pipes = plan.markers.filter { $0.kind == .tablePipe }.count
+        #expect(pipes == 6)
         #expect(table.alignments == [.left, .right])
     }
 
