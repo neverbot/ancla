@@ -285,8 +285,9 @@ import Testing
 
     @Test func manyDollarsAroundLinksParseInLinearTime() {
         _ = parseTime(repeating: 100)
-        let small = parseTime(repeating: 1_000)
-        let large = parseTime(repeating: 2_000)
+        // The fastest of three runs at each size: a busy machine slows single runs, not all three.
+        let small = (0..<3).map { _ in parseTime(repeating: 1_000) }.min { $0.elapsed < $1.elapsed }!
+        let large = (0..<3).map { _ in parseTime(repeating: 2_000) }.min { $0.elapsed < $1.elapsed }!
         let ratio = large.elapsed / small.elapsed
         #expect(small.math == 1_000)
         #expect(large.math == 2_000)
