@@ -257,7 +257,7 @@ private struct WideHeaderMeasure: TableTextMeasuring {
         let source = SourceText(markdown)
         let tree = MarkdownParser().parse(source)
         let document = MarkdownDocument(text: source, tree: tree)
-        let plan = StylePlanner(hidesHeadingMarkers: true).plan(document, tree: tree)
+        let plan = StylePlanner().plan(document, tree: tree)
         guard let table = plan.tables.first else { return nil }
         return TableContent(table, plan: plan, text: markdown as NSString, isBroken: { _ in false })
     }

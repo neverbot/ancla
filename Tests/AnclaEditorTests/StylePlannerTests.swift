@@ -1,14 +1,14 @@
-import AnclaCore
+@testable import AnclaCore
 import Foundation
 import Testing
 @testable import AnclaEditor
 
 @Suite struct StylePlannerTests {
-    func plan(_ markdown: String, hidesHeadingMarkers: Bool = true) -> (StylePlan, NSString) {
+    func plan(_ markdown: String) -> (StylePlan, NSString) {
         let text = SourceText(markdown)
         let tree = MarkdownParser().parse(text)
         let document = MarkdownDocument(text: text, tree: tree)
-        let plan = StylePlanner(hidesHeadingMarkers: hidesHeadingMarkers).plan(document, tree: tree)
+        let plan = StylePlanner().plan(document, tree: tree)
         return (plan, markdown as NSString)
     }
 
@@ -16,15 +16,12 @@ import Testing
         ranges.map { text.substring(with: $0.nsRange) }
     }
 
-    @Test func headingMarkersHideOrDim() {
+    @Test func headingMarkersHide() {
         let (hiding, text) = plan("# Title\n")
-        let (dimming, _) = plan("# Title\n", hidesHeadingMarkers: false)
         let hidden = strings(hiding.markers.map(\.range), in: text)
         let hiddenVisibility = hiding.markers.map(\.offCaret)
-        let dimmedVisibility = dimming.markers.map(\.offCaret)
         #expect(hidden == ["# "])
         #expect(hiddenVisibility == [.hidden])
-        #expect(dimmedVisibility == [.dimmed])
         let roles = hiding.runs.map(\.role)
         #expect(roles.contains(.heading(level: 1)))
         let slugs = hiding.headings.map(\.slug)
@@ -54,15 +51,82 @@ import Testing
         #expect(roles.contains(.heading(level: 2)))
     }
 
-    @Test func emphasisDelimitersDim() {
+    @Test func emphasisDelimitersHide() {
         let (plan, text) = plan("a *b* **c** ~~d~~ `e`\n")
         let markers = strings(plan.markers.map(\.range), in: text)
         let visibility = Set(plan.markers.map(\.offCaret))
         #expect(markers == ["*", "*", "**", "**", "~~", "~~", "`", "`"])
-        #expect(visibility == [.dimmed])
+        #expect(visibility == [.hidden])
         let styled = plan.runs.filter { [.emphasis, .strong, .strikethrough, .codeSpan].contains($0.role) }
         let texts = strings(styled.map(\.range), in: text)
         #expect(texts == ["*b*", "**c**", "d", "`e`"])
+    }
+
+    @Test func inlineMarkupDimsOnTheCaretLine() {
+        let (plan, _) = plan("a *b* **c** ~~d~~ `e` \\*\n")
+        let caretLine = RevealedLines([UTF16Range(location: 0, length: 24)])
+        let otherLine = RevealedLines([UTF16Range(location: 25, length: 0)])
+        let onCaret = Set(plan.markers.map { MarkerVisibility.visibility(of: $0, revealed: caretLine) })
+        let offCaret = Set(plan.markers.map { MarkerVisibility.visibility(of: $0, revealed: otherLine) })
+        #expect(onCaret == [.dimmed])
+        #expect(offCaret == [.hidden])
+    }
+
+    @Test func codeSpanOfABlankHidesItsBackticks() {
+        let (plan, text) = plan("a ` ` b\n")
+        let codeMarkers = plan.markers.filter { $0.kind == .code }
+        let shown = strings(codeMarkers.map(\.range), in: text)
+        let visibility = Set(codeMarkers.map(\.offCaret))
+        #expect(shown == ["`", "`"])
+        #expect(visibility == [.hidden])
+    }
+
+    /// The grammar reads no emphasis or code span with nothing between its delimiters, so the trees are built here.
+    @Test func markupAroundNothingStaysDimmed() {
+        func node(_ kind: String, _ start: Int, _ end: Int, _ children: [SyntaxNode] = []) -> SyntaxNode {
+            SyntaxNode(kind: kind, range: ByteRange(start, end), children: children)
+        }
+        let cases: [(String, SyntaxNode)] = [
+            ("**", node("strong_emphasis", 0, 2, [node("emphasis_delimiter", 0, 1), node("emphasis_delimiter", 1, 2)])),
+            ("``", node("code_span", 0, 2, [node("code_span_delimiter", 0, 1), node("code_span_delimiter", 1, 2)])),
+        ]
+        for (markdown, inline) in cases {
+            let text = SourceText(markdown)
+            let root = node("document", 0, 2, [node("paragraph", 0, 2, [inline])])
+            let tree = SyntaxTree(root: root, hasError: false, isTruncated: false)
+            let plan = StylePlanner().plan(MarkdownDocument(text: text, tree: tree), tree: tree)
+            let visibility = plan.markers.map(\.offCaret)
+            #expect(visibility == [.dimmed])
+        }
+    }
+
+    @Test func escapeBackslashHides() {
+        let (plan, text) = plan("a \\* b\n")
+        let escapes = plan.markers.filter { $0.kind == .escape }
+        let shown = strings(escapes.map(\.range), in: text)
+        let visibility = escapes.map(\.offCaret)
+        #expect(shown == ["\\"])
+        #expect(visibility == [.hidden])
+    }
+
+    @Test func bulletsAreReplacedAndNumbersDim() {
+        let (plan, text) = plan("- a\n* b\n+ c\n\n1. d\n")
+        let lists = plan.markers.filter { $0.kind == .list }
+        let shown = strings(lists.map(\.range), in: text).map { $0.trimmingCharacters(in: .whitespaces) }
+        let visibility = lists.map(\.offCaret)
+        #expect(shown == ["-", "*", "+", "1."])
+        #expect(visibility == [.replaced, .replaced, .replaced, .dimmed])
+        let bulletLengths = lists.prefix(3).map(\.range.length)
+        #expect(bulletLengths == [1, 1, 1])
+    }
+
+    @Test func bulletDimsOnTheCaretLine() {
+        let (plan, _) = plan("- a\n")
+        let bullet = plan.markers.first { $0.kind == .list }
+        let onCaret = bullet.map { MarkerVisibility.visibility(of: $0, revealed: [UTF16Range(location: 2, length: 0)]) }
+        let offCaret = bullet.map { MarkerVisibility.visibility(of: $0, revealed: [UTF16Range(location: 4, length: 0)]) }
+        #expect(onCaret == .dimmed)
+        #expect(offCaret == .replaced)
     }
 
     @Test func linkReferenceDefinitionIsDimmed() {
@@ -357,7 +421,7 @@ import Testing
         #expect(breaks.first?.offCaret == .replaced)
     }
 
-    @Test func escapesDimTheirBackslash() {
+    @Test func escapesMarkTheirBackslash() {
         let (plan, text) = plan("a \\* b $x$\n")
         let escapes = strings(plan.markers.filter { $0.kind == .escape }.map(\.range), in: text)
         #expect(escapes == ["\\"])
@@ -398,7 +462,7 @@ import Testing
         let document = MarkdownDocument(text: text, tree: tree)
         let expected = document.links.filter { $0.kind == .image }.count
         let started = ContinuousClock.now
-        let plan = StylePlanner(hidesHeadingMarkers: true).plan(document, tree: tree)
+        let plan = StylePlanner().plan(document, tree: tree)
         let elapsed = ContinuousClock.now - started
         let count = plan.images.count
         let alone = plan.images.filter(\.isAlone).count

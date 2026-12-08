@@ -88,7 +88,6 @@ import Testing
         #expect(type.bodySize == 16)
         #expect(type.headingScales == [1, 1, 1, 1, 1, 1])
         #expect(type.centersHeadings)
-        #expect(type.hidesHeadingMarkers)
     }
 
     @Test func otherThemesScaleHeadings() {
@@ -104,7 +103,6 @@ import Testing
         #expect(sans.body == .sans)
         #expect(sans.headingWeight == .semibold)
         #expect(!sans.centersHeadings)
-        #expect(!sans.hidesHeadingMarkers)
     }
 
     @Test func knownContrast() {

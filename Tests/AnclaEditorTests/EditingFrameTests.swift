@@ -8,7 +8,7 @@ import Testing
         let source = SourceText(markdown)
         let tree = MarkdownParser().parse(source)
         let document = MarkdownDocument(text: source, tree: tree)
-        return StylePlanner(hidesHeadingMarkers: true).plan(document, tree: tree)
+        return StylePlanner().plan(document, tree: tree)
     }
 
     /// The framed blocks with the caret at the first occurrence of `marker` in `markdown`.

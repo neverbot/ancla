@@ -63,13 +63,12 @@ public struct Typography: Equatable, Sendable {
     public let headingWeight: FontWeight
     public let headingLineHeight: Double
     public let centersHeadings: Bool
-    public let hidesHeadingMarkers: Bool
     /// Code, tables and front matter, relative to the body; always IBM Plex Mono.
     public let codeScale: Double
 
     public init(
         body: FontFamily, bodySize: Double, lineHeight: Double, headingScales: [Double], headingWeight: FontWeight,
-        headingLineHeight: Double, centersHeadings: Bool, hidesHeadingMarkers: Bool, codeScale: Double
+        headingLineHeight: Double, centersHeadings: Bool, codeScale: Double
     ) {
         self.body = body
         self.bodySize = bodySize
@@ -78,7 +77,6 @@ public struct Typography: Equatable, Sendable {
         self.headingWeight = headingWeight
         self.headingLineHeight = headingLineHeight
         self.centersHeadings = centersHeadings
-        self.hidesHeadingMarkers = hidesHeadingMarkers
         self.codeScale = codeScale
     }
 }
@@ -152,7 +150,7 @@ public struct Theme: Equatable, Sendable {
         name: .typewriter,
         typography: Typography(
             body: .mono, bodySize: 16, lineHeight: 1.5, headingScales: [1, 1, 1, 1, 1, 1], headingWeight: .regular,
-            headingLineHeight: 1.5, centersHeadings: true, hidesHeadingMarkers: true, codeScale: 1
+            headingLineHeight: 1.5, centersHeadings: true, codeScale: 1
         ),
         day: dayPalette(
             paper: 0xf9f9f7, ink: 0x1c1b19, muted: 0x6f6c66, code: 0xecebe7, rule: 0xdcdad4, amber: 0xa0621a
@@ -166,7 +164,7 @@ public struct Theme: Equatable, Sendable {
         name: .paper,
         typography: Typography(
             body: .duo, bodySize: 17.3, lineHeight: 1.6, headingScales: scaledHeadings, headingWeight: .bold,
-            headingLineHeight: 1.25, centersHeadings: false, hidesHeadingMarkers: false, codeScale: 0.92
+            headingLineHeight: 1.25, centersHeadings: false, codeScale: 0.92
         ),
         day: dayPalette(
             paper: 0xf6f1e6, ink: 0x2a2520, muted: 0x74695b, code: 0xebe3d3, rule: 0xd9cfbc, amber: 0x9c5d17
@@ -180,7 +178,7 @@ public struct Theme: Equatable, Sendable {
         name: .book,
         typography: Typography(
             body: .serif, bodySize: 18.7, lineHeight: 1.55, headingScales: scaledHeadings, headingWeight: .semibold,
-            headingLineHeight: 1.25, centersHeadings: false, hidesHeadingMarkers: false, codeScale: 0.85
+            headingLineHeight: 1.25, centersHeadings: false, codeScale: 0.85
         ),
         day: dayPalette(
             paper: 0xf8f4ec, ink: 0x22201c, muted: 0x716a5f, code: 0xece6da, rule: 0xdad3c5, amber: 0x9c5d17
@@ -194,7 +192,7 @@ public struct Theme: Equatable, Sendable {
         name: .sans,
         typography: Typography(
             body: .sans, bodySize: 17.3, lineHeight: 1.55, headingScales: scaledHeadings, headingWeight: .semibold,
-            headingLineHeight: 1.25, centersHeadings: false, hidesHeadingMarkers: false, codeScale: 0.88
+            headingLineHeight: 1.25, centersHeadings: false, codeScale: 0.88
         ),
         day: dayPalette(
             paper: 0xf7f8f8, ink: 0x1b1d1f, muted: 0x6b7075, code: 0xe8eaec, rule: 0xd6d9dc, amber: 0x9a5f16

@@ -10,19 +10,16 @@ public struct RenderRequest: Sendable {
     public let notePath: String
     /// Links are checked against it; nil while the folder has no index.
     public let index: RepositoryIndex?
-    public let hidesHeadingMarkers: Bool
     /// The rendering lists the ranges the source view shows muted.
     public let listsSourceMarks: Bool
 
     public init(
-        version: Int, text: String, notePath: String, index: RepositoryIndex?, hidesHeadingMarkers: Bool,
-        listsSourceMarks: Bool = false
+        version: Int, text: String, notePath: String, index: RepositoryIndex?, listsSourceMarks: Bool = false
     ) {
         self.version = version
         self.text = text
         self.notePath = notePath
         self.index = index
-        self.hidesHeadingMarkers = hidesHeadingMarkers
         self.listsSourceMarks = listsSourceMarks
     }
 }

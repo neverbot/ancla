@@ -8,7 +8,7 @@ import Testing
         let source = SourceText(markdown)
         let tree = MarkdownParser().parse(source)
         let document = MarkdownDocument(text: source, tree: tree)
-        let plan = StylePlanner(hidesHeadingMarkers: true).plan(document, tree: tree)
+        let plan = StylePlanner().plan(document, tree: tree)
         let text = markdown as NSString
         return (TableContent(plan.tables[0], plan: plan, text: text, isBroken: { broken.contains($0) }), text)
     }

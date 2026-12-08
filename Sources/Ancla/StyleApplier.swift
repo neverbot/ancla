@@ -166,6 +166,7 @@ final class StyleApplier {
         }
         attributes[.anclaLink] = nil
         attributes[.anclaTaskBox] = nil
+        attributes[.anclaBullet] = nil
         return attributes
     }
 
@@ -228,6 +229,11 @@ final class StyleApplier {
                 storage.addAttribute(.foregroundColor, value: theme.muted, range: part)
             case .hidden:
                 storage.addAttributes([.font: theme.hiddenFont, .foregroundColor: NSColor.clear], range: part)
+                if marker.kind == .code {
+                    // A hidden backtick keeps room for the padding of the code's background.
+                    storage.addAttribute(.kern, value: BlockLayoutFragment.codeSpanPadding,
+                                         range: NSRange(location: NSMaxRange(part) - 1, length: 1))
+                }
                 hidden.append(part)
             case .replaced:
                 storage.addAttribute(.foregroundColor, value: NSColor.clear, range: part)
@@ -278,6 +284,8 @@ final class StyleApplier {
             case .thematicBreak:
                 storage.addAttribute(
                     .anclaBlock, value: RuleDecoration(color: theme.rule), range: text.paragraphRange(for: part))
+            case .list:
+                storage.addAttribute(.anclaBullet, value: BulletDecoration(color: theme.muted), range: part)
             default:
                 break
             }

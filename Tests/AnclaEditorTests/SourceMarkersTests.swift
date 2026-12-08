@@ -8,7 +8,7 @@ import AnclaEditor
         let text = SourceText(markdown)
         let tree = MarkdownParser().parse(text)
         let document = MarkdownDocument(text: text, tree: tree)
-        let plan = StylePlanner(hidesHeadingMarkers: true).plan(document, tree: tree)
+        let plan = StylePlanner().plan(document, tree: tree)
         let string = markdown as NSString
         return SourceMarkers.ranges(in: plan, text: string).map { string.substring(with: $0.nsRange) }
     }
@@ -74,7 +74,7 @@ import AnclaEditor
         let text = SourceText(markdown)
         let tree = MarkdownParser().parse(text)
         let document = MarkdownDocument(text: text, tree: tree)
-        let plan = StylePlanner(hidesHeadingMarkers: true).plan(document, tree: tree)
+        let plan = StylePlanner().plan(document, tree: tree)
         let ranges = SourceMarkers.ranges(in: plan, text: markdown as NSString)
         let ordered = zip(ranges, ranges.dropFirst()).allSatisfy { $0.end <= $1.location }
         #expect(ordered)

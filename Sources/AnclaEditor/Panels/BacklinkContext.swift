@@ -37,7 +37,7 @@ public struct BacklinkContext: Equatable, Sendable {
 
         let source = SourceText(String(decoding: units, as: UTF16.self))
         let tree = parser.parse(source)
-        let plan = StylePlanner(hidesHeadingMarkers: true).plan(MarkdownDocument(text: source, tree: tree), tree: tree)
+        let plan = StylePlanner().plan(MarkdownDocument(text: source, tree: tree), tree: tree)
         var removed = [Bool](repeating: false, count: units.count)
         var spaced = [Bool](repeating: false, count: units.count)
         for marker in plan.markers {

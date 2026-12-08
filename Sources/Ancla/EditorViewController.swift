@@ -466,11 +466,9 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         scrollView.reflectScrolledClipView(clip)
     }
 
-    /// Changes the theme, variant, scale or contrast, and restyles the whole note. The note is parsed again only
-    /// when the theme hides heading markers differently; otherwise the applied rendering is styled again.
+    /// Changes the theme, variant, scale or contrast, and restyles the whole note with the applied rendering, or
+    /// asks for one when it is out of date.
     func setTheme(_ theme: ThemeAttributes) {
-        let reparses = theme.theme.typography.hidesHeadingMarkers
-            != applier.theme.theme.typography.hidesHeadingMarkers
         applier.theme = theme
         showTheme()
         appliedColumn = nil
@@ -478,8 +476,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         needsFullApply = true
         if showsSource, mode == .source {
             applySourceAttributes()
-            if reparses { requestRendering() }
-        } else if !reparses, let rendering = applier.rendering, rendering.version == version {
+        } else if let rendering = applier.rendering, rendering.version == version {
             apply(rendering)
         } else {
             requestRendering()
@@ -746,7 +743,6 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         guard session.notice?.hidesText != true, let storage = textView.textStorage else { return }
         let request = RenderRequest(
             version: version, text: storage.string, notePath: session.path, index: index,
-            hidesHeadingMarkers: applier.theme.theme.typography.hidesHeadingMarkers,
             listsSourceMarks: mode == .source)
         renderer.announce(version)
         let renderer = renderer

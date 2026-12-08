@@ -3,16 +3,11 @@ import Foundation
 
 /// Reads a parsed note into the runs, markers, links, images, tables and headings the editor styles.
 public struct StylePlanner: Sendable {
-    /// Whether the `#` of ATX headings hide off the caret line (otherwise they are dimmed).
-    public let hidesHeadingMarkers: Bool
-
-    public init(hidesHeadingMarkers: Bool) {
-        self.hidesHeadingMarkers = hidesHeadingMarkers
-    }
+    public init() {}
 
     /// The plan of `document`, read from `tree`, which must have been parsed from the document's text.
     public func plan(_ document: MarkdownDocument, tree: SyntaxTree) -> StylePlan {
-        var builder = PlanBuilder(text: document.text, hidesHeadingMarkers: hidesHeadingMarkers, links: document.links)
+        var builder = PlanBuilder(text: document.text, links: document.links)
         builder.walk(tree.root)
         builder.addWikiLinks(document.links)
         builder.addHeadings(document.headings)
@@ -23,7 +18,6 @@ public struct StylePlanner: Sendable {
 private struct PlanBuilder {
     let text: SourceText
     let bytes: [UInt8]
-    let hidesHeadingMarkers: Bool
     /// Links the document reports, by node range: a link node missing here (an undefined reference) is plain text.
     let linksByRange: [ByteRange: Link]
 
@@ -34,10 +28,9 @@ private struct PlanBuilder {
     var tables: [PlannedTable] = []
     var headings: [PlannedHeading] = []
 
-    init(text: SourceText, hidesHeadingMarkers: Bool, links: [Link]) {
+    init(text: SourceText, links: [Link]) {
         self.text = text
         self.bytes = text.bytes
-        self.hidesHeadingMarkers = hidesHeadingMarkers
         var byRange: [ByteRange: Link] = [:]
         for link in links where link.kind != .wiki && link.kind != .wikiEmbed {
             byRange[link.range] = link
@@ -92,9 +85,9 @@ private struct PlanBuilder {
             if parent != "strikethrough" { emphasis(node, role: .strikethrough) }
         case "code_span":
             run(.codeSpan, node.range)
-            for delimiter in node.children where delimiter.kind == "code_span_delimiter" {
-                marker(.code, delimiter.range, owner: node.range, .dimmed)
-            }
+            let delimiters = node.children.filter { $0.kind == "code_span_delimiter" }.map(\.range)
+            let visibility = hidesAround(node.range, delimiters: delimiters)
+            for delimiter in delimiters { marker(.code, delimiter, owner: node.range, visibility) }
             return false
         case "fenced_code_block":
             fencedCode(node)
@@ -125,7 +118,7 @@ private struct PlanBuilder {
         case "image":
             if let link = linksByRange[node.range] { image(link, node) }
         case "backslash_escape":
-            marker(.escape, ByteRange(node.range.start, node.range.start + 1), owner: node.range, .dimmed)
+            marker(.escape, ByteRange(node.range.start, node.range.start + 1), owner: node.range, .hidden)
         case "latex_block":
             run(.math, node.range)
             return false
@@ -163,7 +156,7 @@ private struct PlanBuilder {
         else { return }
         let level = Int(String(open.kind.dropFirst(5).prefix(1))) ?? 1
         run(.heading(level: level), node.range)
-        let visibility: Visibility = hidesHeadingMarkers ? .hidden : .dimmed
+        let visibility = Visibility.hidden
         let lineEnd = contentEnd(ofLineAt: open.range.start)
         var openEnd = open.range.end
         while openEnd < lineEnd, isBlank(bytes[openEnd]) { openEnd += 1 }
@@ -194,15 +187,21 @@ private struct PlanBuilder {
         } else {
             run(role, node.range)
         }
+        var delimiters: [ByteRange] = []
         for child in node.children {
             if child.kind == "emphasis_delimiter" {
-                marker(.emphasis, child.range, owner: node.range, .dimmed)
+                delimiters.append(child.range)
             } else if node.kind == "strikethrough", child.kind == "strikethrough" {
-                for inner in child.children where inner.kind == "emphasis_delimiter" {
-                    marker(.emphasis, inner.range, owner: node.range, .dimmed)
-                }
+                delimiters += child.children.filter { $0.kind == "emphasis_delimiter" }.map(\.range)
             }
         }
+        let visibility = hidesAround(node.range, delimiters: delimiters)
+        for delimiter in delimiters { marker(.emphasis, delimiter, owner: node.range, visibility) }
+    }
+
+    /// Delimiters around an empty text stay dimmed: hidden, the element would leave nothing to see.
+    private func hidesAround(_ range: ByteRange, delimiters: [ByteRange]) -> Visibility {
+        delimiters.reduce(0) { $0 + $1.count } < range.count ? .hidden : .dimmed
     }
 
     /// The text between a strikethrough's delimiters, its own and those of a strikethrough nested right inside it:
@@ -356,7 +355,16 @@ private struct PlanBuilder {
             run(.taskBox(done: done), box.range)
             if let paragraph = node.first("paragraph") { run(.task(done: done), paragraph.range) }
         } else {
-            marker(.list, listMarker.range, owner: firstLine, .dimmed)
+            // A bullet (`-`, `*`, `+`) is drawn as a dot over its character; a number shows as it is typed.
+            var bullet = listMarker.range.start
+            while bullet < listMarker.range.end, isBlank(bytes[bullet]) { bullet += 1 }
+            let isBullet = bullet < listMarker.range.end
+                && [UInt8(ascii: "-"), UInt8(ascii: "*"), UInt8(ascii: "+")].contains(bytes[bullet])
+            if isBullet {
+                marker(.list, ByteRange(bullet, bullet + 1), owner: firstLine, .replaced)
+            } else {
+                marker(.list, listMarker.range, owner: firstLine, .dimmed)
+            }
         }
     }
 

@@ -289,7 +289,7 @@ enum SnapshotMode {
         storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) { attributes, range, stop in
             let colour = attributes[.foregroundColor] as? NSColor
             let styled = attributes[.anclaBlock] != nil || attributes[.anclaTaskBox] != nil
-                || attributes[.anclaLink] != nil || attributes[.anclaCodeSpan] != nil
+                || attributes[.anclaBullet] != nil || attributes[.anclaLink] != nil || attributes[.anclaCodeSpan] != nil
                 || attributes[.underlineStyle] != nil || attributes[.strikethroughStyle] != nil
             let wrongColour = (range.location..<NSMaxRange(range)).contains { index in
                 colour != (muted[index] ? theme.muted : theme.ink)

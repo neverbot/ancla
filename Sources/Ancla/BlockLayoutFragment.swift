@@ -6,6 +6,8 @@ extension NSAttributedString.Key {
     static let anclaBlock = NSAttributedString.Key("anclaBlock")
     /// On the three characters of a task box while it is drawn as a box: a `TaskBoxDecoration`.
     static let anclaTaskBox = NSAttributedString.Key("anclaTaskBox")
+    /// On the character of a list bullet while it is drawn as a dot: a `BulletDecoration`.
+    static let anclaBullet = NSAttributedString.Key("anclaBullet")
 }
 
 // Decorations are values compared with `isEqual`, so equal neighbours merge into one attribute run and a change of
@@ -132,6 +134,21 @@ final class TaskBoxDecoration: NSObject {
     override var hash: Int { isDone ? 1 : 0 }
 }
 
+/// A list bullet drawn as a dot over its character.
+final class BulletDecoration: NSObject {
+    let color: NSColor
+
+    init(color: NSColor) {
+        self.color = color
+    }
+
+    override func isEqual(_ object: Any?) -> Bool {
+        (object as? BulletDecoration)?.color == color
+    }
+
+    override var hash: Int { color.hash }
+}
+
 /// Chooses a `BlockLayoutFragment` for paragraphs that carry a decoration. A fragment is reused until its paragraph's
 /// layout is invalidated; every decoration change is an attribute change, which invalidates it.
 final class BlockLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
@@ -147,7 +164,8 @@ final class BlockLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
     }
 }
 
-/// Draws a paragraph's decorations behind (code, table rows, code spans) or over (rules, task boxes) its text.
+/// Draws a paragraph's decorations behind (code, table rows, code spans) or over (rules, task boxes, bullets) its
+/// text.
 final class BlockLayoutFragment: NSTextLayoutFragment {
     static let codeCornerRadius: CGFloat = 3
     static let codeSpanPadding: CGFloat = 4
@@ -160,7 +178,7 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         var found = false
         let all = NSRange(location: 0, length: text.length)
         text.enumerateAttributes(in: all) { attributes, _, stop in
-            if attributes[.anclaCodeSpan] != nil || attributes[.anclaTaskBox] != nil {
+            if attributes[.anclaCodeSpan] != nil || attributes[.anclaTaskBox] != nil || attributes[.anclaBullet] != nil {
                 found = true
                 stop.pointee = true
             }
@@ -319,8 +337,15 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         text.enumerateAttribute(.anclaCodeSpan, in: NSRange(location: 0, length: text.length)) { value, span, _ in
             guard let color = value as? NSColor else { return }
             context.setFillColor(color.cgColor)
-            let font = text.attribute(.font, at: span.location, effectiveRange: nil) as? NSFont
-            for (rect, baseline) in rects(of: span) {
+            // Hidden backticks carry a tiny font and leave the padding's width as kerning: the box takes the code's
+            // font and wraps the text between them, so it fills that room.
+            var inner = span
+            while inner.length > 1, Self.isHidden(text, at: inner.location) {
+                inner = NSRange(location: inner.location + 1, length: inner.length - 1)
+            }
+            while inner.length > 1, Self.isHidden(text, at: NSMaxRange(inner) - 1) { inner.length -= 1 }
+            let font = text.attribute(.font, at: inner.location, effectiveRange: nil) as? NSFont
+            for (rect, baseline) in rects(of: inner) {
                 let ascent = font?.ascender ?? rect.height
                 let descent = abs(font?.descender ?? 0)
                 let box = CGRect(x: rect.minX, y: baseline - ascent - 1, width: rect.width, height: ascent + descent + 2)
@@ -330,6 +355,10 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
                 context.fillPath()
             }
         }
+    }
+
+    private static func isHidden(_ text: NSAttributedString, at index: Int) -> Bool {
+        ((text.attribute(.font, at: index, effectiveRange: nil) as? NSFont)?.pointSize ?? 1) < 1
     }
 
     // MARK: Over the text
@@ -355,6 +384,11 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
             context.setLineWidth(1.3)
             context.strokePath()
         }
+        text.enumerateAttribute(.anclaBullet, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            guard let bullet = value as? BulletDecoration, let dot = bulletDot(of: range) else { return }
+            context.setFillColor(bullet.color.cgColor)
+            context.fillEllipse(in: dot)
+        }
     }
 
     // MARK: Geometry
@@ -367,6 +401,18 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         }
         let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont
         let side = 0.7 * (font?.pointSize ?? rect.height)
+        let middle = baseline - (font?.xHeight ?? side) / 2
+        return CGRect(x: rect.midX - side / 2, y: middle - side / 2, width: side, height: side)
+    }
+
+    /// The dot drawn for the bullet on the character `range` (paragraph offsets), in this fragment's coordinates:
+    /// 0.3 em across, centred on the character and on its x-height middle.
+    private func bulletDot(of range: NSRange) -> CGRect? {
+        guard let text, NSMaxRange(range) <= text.length, let (rect, baseline) = rects(of: range).first else {
+            return nil
+        }
+        let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont
+        let side = 0.3 * (font?.pointSize ?? rect.height)
         let middle = baseline - (font?.xHeight ?? side) / 2
         return CGRect(x: rect.midX - side / 2, y: middle - side / 2, width: side, height: side)
     }
