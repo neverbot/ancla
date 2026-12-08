@@ -402,7 +402,65 @@ enum SnapshotMode {
                 let caret = editor.textView.selectedRange().location
                 check(caret >= cell.location && caret <= NSMaxRange(cell), "tables-cell-clicked",
                       "the caret lands in the cell's source")
+                check(editor.textView.selectedRange().length == 0, "tables-cell-clicked", "the click selects nothing")
                 checkSource(editor, "tables-cell-clicked", table: "| Bed |")
+            },
+            // A double click in a drawn cell selects the word under it, a triple click the row's line.
+            note("tables-double-click", "tables.md", snaps: false) { controller in
+                let editor = controller.editor
+                guard let point = tableCellPoint(editor, row: "| South", column: 1) else {
+                    return check(false, "tables-double-click", "the cell is drawn")
+                }
+                clickPoint(editor.textView, at: point, count: 1)
+                clickPoint(editor.textView, at: point, count: 2)
+                await settle(editor)
+                let text = editor.textView.string as NSString
+                let selected = text.substring(with: editor.textView.selectedRange())
+                print("snapshot: tables-double-click: selected \"\(selected)\"")
+                check(selected == "Tulips", "tables-double-click", "a double click selects the word in the cell")
+                clickPoint(editor.textView, at: point, count: 3)
+                await settle(editor)
+                let line = text.lineRange(for: text.range(of: "| South"))
+                let row = editor.textView.selectedRange()
+                check(row.location == line.location && NSMaxRange(row) >= NSMaxRange(line) - 1, "tables-double-click",
+                      "a triple click selects the row's line")
+            },
+            // A drag from above a drawn table to below it selects across the table and shows it as its rows.
+            note("tables-drag", "tables.md", snaps: false) { controller in
+                let editor = controller.editor
+                let textView = editor.textView
+                let text = textView.string as NSString
+                let from = text.range(of: "beds and what").location
+                let to = text.range(of: "the table.").location
+                guard from != NSNotFound, to != NSNotFound,
+                      let start = textPoint(editor, at: from), let end = textPoint(editor, at: to)
+                else { return check(false, "tables-drag", "the text around the table is laid out") }
+                clickPoint(textView, at: start, dragTo: end)
+                await settle(editor)
+                let selection = textView.selectedRange()
+                print("snapshot: tables-drag: selected \(selection.location)..<\(NSMaxRange(selection)), wanted \(from)..<\(to)")
+                check(abs(selection.location - from) <= 1 && abs(NSMaxRange(selection) - to) <= 1, "tables-drag",
+                      "the drag selects from where it started to where it ended")
+                checkSource(editor, "tables-drag", table: "| Bed |")
+            },
+            // A drag from a drawn cell selects from the cell's source to the pointer.
+            note("tables-drag-from-cell", "tables.md", snaps: false) { controller in
+                let editor = controller.editor
+                let text = editor.textView.string as NSString
+                let to = text.range(of: "the table.").location
+                guard let point = tableCellPoint(editor, row: "| South", column: 1, fraction: 0.3),
+                      let end = textPoint(editor, at: to)
+                else { return check(false, "tables-drag-from-cell", "the cell is drawn") }
+                clickPoint(editor.textView, at: point, dragTo: end)
+                await settle(editor)
+                let selection = editor.textView.selectedRange()
+                let cell = text.range(of: "Tulips")
+                print("snapshot: tables-drag-from-cell: selected \(selection.location)..<\(NSMaxRange(selection)), cell at \(cell.location)")
+                // The rows are taller than the grid, so the pointer ends past the text it was over before.
+                let last = text.range(of: "| Pergola").location
+                check(selection.location >= cell.location && selection.location <= NSMaxRange(cell)
+                      && NSMaxRange(selection) > last, "tables-drag-from-cell",
+                      "the drag selects from the cell's source to the pointer")
             },
             note("tables-caret-left", "tables.md", snaps: false) { controller in
                 caret(in: controller, after: "Tulips", offset: 2)
@@ -422,6 +480,8 @@ enum SnapshotMode {
                 print("snapshot: tables-link-in-cell: link under the point \(label ?? "none")")
                 check(label == "the setup guide" && hit?.follows(command: false) == true, "tables-link-in-cell",
                       "a click on link text in a cell follows the link")
+                let anchor = hit?.drawnRect ?? .zero
+                check(abs(anchor.midY - point.y) < 20, "tables-link-in-cell", "the link's label is placed by its cell")
             },
         ]
     }
@@ -431,15 +491,20 @@ enum SnapshotMode {
         guard let storage = editor.textView.textStorage else { return }
         var grids = 0
         var widest: CGFloat = 0
+        var agree = true
         storage.enumerateAttribute(.anclaBlock, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
-            guard let row = value as? TableRowDecoration else { return }
-            if row.row == 0 { grids += 1 }
-            widest = max(widest, row.indent + row.table.width)
+            guard let row = value as? TableRowDecoration, let table = row.table else { return }
+            if row.row == 0 {
+                grids += 1
+                if !table.singleLinesAgree() { agree = false }
+            }
+            widest = max(widest, row.indent + table.width)
         }
         let column = editor.applier.columnWidth
         print("snapshot: \(step): \(grids) grids, widest reaches \(widest) of a \(column) point column")
         check(grids == count, step, "\(count) tables drawn as grids")
         check(widest <= column, step, "no grid drawn outside the column")
+        check(agree, step, "cells measured on one line draw on one line")
     }
 
     /// Checks that the table whose header starts with `header` shows as its rows: every character visible, in the
@@ -477,7 +542,7 @@ enum SnapshotMode {
               let decoration = textView.textStorage?.attribute(.anclaBlock, at: line, effectiveRange: nil)
                 as? TableRowDecoration
         else { return nil }
-        let geometry = decoration.table.geometry
+        guard let geometry = decoration.table?.geometry else { return nil }
         guard column < geometry.columnWidths.count, decoration.row < geometry.rowHeights.count else { return nil }
         let padding = textView.textContainer?.lineFragmentPadding ?? 0
         let x = padding + decoration.indent + CGFloat(geometry.columnLeft(column))
@@ -487,17 +552,30 @@ enum SnapshotMode {
         return NSPoint(x: x + textView.textContainerOrigin.x, y: y + textView.textContainerOrigin.y)
     }
 
-    /// Clicks once at `point`, in the text view's coordinates.
-    private static func clickPoint(_ textView: NSTextView, at point: NSPoint) {
+    /// The middle of the left edge of the character at `index`, in the text view's coordinates.
+    private static func textPoint(_ editor: EditorViewController, at index: Int) -> NSPoint? {
+        let textView = editor.textView
+        guard let window = textView.window else { return nil }
+        let screen = textView.firstRect(forCharacterRange: NSRange(location: index, length: 1), actualRange: nil)
+        guard screen.width > 0 else { return nil }
+        let rect = textView.convert(window.convertFromScreen(screen), from: nil)
+        return NSPoint(x: rect.minX + 1, y: rect.midY)
+    }
+
+    /// Clicks at `point`, in the text view's coordinates, as click `count` of a multiple click, dragging to `end`
+    /// before the button goes up when there is one. The events after the first are queued before it, for the text
+    /// view to read while it tracks the mouse.
+    private static func clickPoint(_ textView: NSTextView, at point: NSPoint, count: Int = 1, dragTo end: NSPoint? = nil) {
         guard let window = textView.window else { return }
-        let inWindow = textView.convert(point, to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            guard let event = NSEvent.mouseEvent(
-                with: type, location: inWindow, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
-            else { continue }
-            if type == .leftMouseDown { textView.mouseDown(with: event) } else { textView.mouseUp(with: event) }
+        let event = { (type: NSEvent.EventType, at: NSPoint) in
+            NSEvent.mouseEvent(
+                with: type, location: textView.convert(at, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: count, pressure: 1)
         }
+        if let end, let drag = event(.leftMouseDragged, end) { NSApp.postEvent(drag, atStart: false) }
+        if let up = event(.leftMouseUp, end ?? point) { NSApp.postEvent(up, atStart: false) }
+        if let down = event(.leftMouseDown, point) { textView.mouseDown(with: down) }
     }
 
     private static var links: [Step] { [
@@ -1659,9 +1737,24 @@ enum SnapshotMode {
             editor.textView.displayIfNeeded()
             pages.append(clock.now - start)
         }
+        // Ten widths, each laid out and drawn, then the memory the process keeps.
+        let before = footprint()
+        if let window = controller.window {
+            let frame = window.frame
+            for step in 1...10 {
+                window.setFrame(NSRect(x: frame.minX, y: frame.minY, width: frame.width - CGFloat(step * 30),
+                                       height: frame.height), display: true)
+                await settle(editor)
+                editor.textView.displayIfNeeded()
+            }
+            window.setFrame(frame, display: true)
+            await settle(editor)
+        }
+        let after = footprint()
+        let megabytes = { (bytes: UInt64) in String(format: "%.1f MB", Double(bytes) / 1_048_576) }
         let report = "table-3000 scroll:\n" + PerfProbe().report([], extra: [
             ("render and style the whole note", [restyle]), ("page scroll + display", pages),
-        ]) + "\n"
+        ]) + "\nfootprint before ten widths \(megabytes(before)), after \(megabytes(after))\n"
         print(report)
         fflush(stdout)
         try? Data(report.utf8).write(to: output.appendingPathComponent("perf-table-3000-scroll.txt"))
@@ -1671,17 +1764,21 @@ enum SnapshotMode {
     private static var memory: Step {
         note("memory", "long.md", snaps: false) { _ in
             try? await Task.sleep(for: .seconds(10))
-            var info = task_vm_info_data_t()
-            var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
-            let result = withUnsafeMutablePointer(to: &info) { pointer in
-                pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                    task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
-                }
-            }
-            guard result == KERN_SUCCESS else { return print("snapshot: memory: task_info failed (\(result))") }
             let megabytes = { (bytes: UInt64) in String(format: "%.1f MB", Double(bytes) / 1_048_576) }
-            print("snapshot: memory: long.md open, idle 10 s: footprint \(megabytes(info.phys_footprint)), resident \(megabytes(info.resident_size))")
+            print("snapshot: memory: long.md open, idle 10 s: footprint \(megabytes(footprint()))")
         }
+    }
+
+    /// The memory the process uses, as Activity Monitor counts it.
+    private static func footprint() -> UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? info.phys_footprint : 0
     }
 
     // MARK: - Actions
