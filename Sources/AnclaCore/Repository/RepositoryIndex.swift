@@ -14,7 +14,7 @@ public struct RepositoryIndex: Sendable {
         public let parseTime: Duration
     }
 
-    public struct ResolvedLink: Sendable {
+    public struct ResolvedLink: Sendable, Equatable {
         public let source: String
         public let link: Link
         /// 1-based line where the link starts in its source note.
@@ -28,6 +28,13 @@ public struct RepositoryIndex: Sendable {
         public let column: Int
         /// The source line around the link.
         public let excerpt: LinkExcerpt
+
+        /// The same link with another problem.
+        func with(problem: LinkProblem?) -> ResolvedLink {
+            ResolvedLink(
+                source: source, link: link, line: line, resolution: resolution, problem: problem, context: context,
+                column: column, excerpt: excerpt)
+        }
     }
 
     /// Part of a source line around a link: the whole line when it is short, else a window of at most
@@ -142,63 +149,143 @@ public struct RepositoryIndex: Sendable {
         snapshot: RepositorySnapshot, maxFileSize: Int = defaultMaxFileSize, read: (String) throws -> Data
     ) -> RepositoryIndex {
         let parser = MarkdownParser()
-        let clock = ContinuousClock()
         let resolver = LinkResolver(snapshot: snapshot)
         var notes: [String: Note] = [:]
-        var contexts: [String: [LinkContext]] = [:]
-        var spaceContexts: [String: [LinkContext]] = [:]
+        var contexts: [String: NoteContexts] = [:]
         var unreadable: [UnreadableFile] = []
         for path in snapshot.files where LinkResolver.isMarkdown(path) {
-            let data: Data
-            do {
-                data = try read(path)
-            } catch is FileTooLarge {
-                unreadable.append(UnreadableFile(path: path, reason: .tooLarge))
-                continue
-            } catch {
-                unreadable.append(UnreadableFile(path: path, reason: .readFailed))
-                continue
+            switch readNote(path, maxFileSize: maxFileSize, parser: parser, read: read) {
+            case .success(let read):
+                notes[path] = read.note
+                contexts[path] = read.contexts
+            case .failure(let reason):
+                unreadable.append(UnreadableFile(path: path, reason: reason.reason))
             }
-            if data.count > maxFileSize {
-                unreadable.append(UnreadableFile(path: path, reason: .tooLarge))
-                continue
-            }
-            guard let string = decodeUTF8(data) else {
-                unreadable.append(UnreadableFile(path: path, reason: .notUTF8))
-                continue
-            }
-            let start = clock.now
-            let document = MarkdownDocument(text: SourceText(string), parser: parser)
-            notes[path] = Note(path: path, summary: document.summary, parseTime: clock.now - start)
-            contexts[path] = contextLines(of: document.links, in: document.text)
-            spaceContexts[path] = contextLines(of: document.summary.unescapedSpaces, in: document.text)
         }
         var links: [ResolvedLink] = []
         var unescapedSpaces: [ResolvedLink] = []
         for path in notes.keys.sorted() {
-            guard let summary = notes[path]?.summary else { continue }
-            let noteContexts = contexts[path] ?? []
-            for (position, link) in summary.links.enumerated() {
-                let resolution = resolver.resolve(link, from: path)
-                let context = noteContexts[position]
-                links.append(ResolvedLink(
-                    source: path, link: link, line: summary.line(ofByte: link.range.start),
-                    resolution: resolution, problem: problem(resolution, link: link, notes: notes),
-                    context: context.line, column: context.column, excerpt: context.excerpt))
-            }
-            let noteSpaceContexts = spaceContexts[path] ?? []
-            for (position, link) in summary.unescapedSpaces.enumerated() {
-                let context = noteSpaceContexts[position]
-                unescapedSpaces.append(ResolvedLink(
-                    source: path, link: link, line: summary.line(ofByte: link.range.start),
-                    resolution: resolver.resolve(link, from: path), problem: .unescapedSpace,
-                    context: context.line, column: context.column, excerpt: context.excerpt))
-            }
+            guard let note = notes[path], let noteContexts = contexts[path] else { continue }
+            let resolved = resolveLinks(of: note, contexts: noteContexts, resolver: resolver, notes: notes)
+            links += resolved.links
+            unescapedSpaces += resolved.unescapedSpaces
         }
         unreadable.sort { $0.path < $1.path }
         return RepositoryIndex(
             snapshot: snapshot, notes: notes, unreadable: unreadable, links: links, unescapedSpaces: unescapedSpaces,
             resolver: resolver)
+    }
+
+    /// The index with the notes at `paths` read again through `read`, equal to what `build` gives once their files
+    /// hold the new bytes and nothing else in the folder changed. Their links, headings and the problems of the links
+    /// that open them are found again; the snapshot is kept. Returns nil when a path is not an indexed note, or when
+    /// its file cannot be read, is too large or is not UTF-8: only a full build records that.
+    public func updating(
+        notes paths: some Collection<String>, maxFileSize: Int = defaultMaxFileSize, read: (String) throws -> Data
+    ) -> RepositoryIndex? {
+        let changed = Set(paths)
+        guard !changed.isEmpty else { return self }
+        let parser = MarkdownParser()
+        var notes = self.notes
+        var contexts: [String: NoteContexts] = [:]
+        for path in changed {
+            guard notes[path] != nil,
+                  case .success(let read) = Self.readNote(path, maxFileSize: maxFileSize, parser: parser, read: read)
+            else { return nil }
+            notes[path] = read.note
+            contexts[path] = read.contexts
+        }
+        // Links of unchanged notes keep their resolution, which depends only on the snapshot; those that open a
+        // changed note are checked again against its new headings.
+        var linksBySource: [String: [ResolvedLink]] = [:]
+        for link in links where !changed.contains(link.source) {
+            var link = link
+            if case .note(let target, _) = link.resolution, changed.contains(target) {
+                link = link.with(problem: Self.problem(link.resolution, link: link.link, notes: notes))
+            }
+            linksBySource[link.source, default: []].append(link)
+        }
+        var spacesBySource: [String: [ResolvedLink]] = [:]
+        for link in unescapedSpaces where !changed.contains(link.source) {
+            spacesBySource[link.source, default: []].append(link)
+        }
+        var links: [ResolvedLink] = []
+        var unescapedSpaces: [ResolvedLink] = []
+        links.reserveCapacity(self.links.count)
+        for path in notes.keys.sorted() {
+            if let noteContexts = contexts[path], let note = notes[path] {
+                let resolved = Self.resolveLinks(of: note, contexts: noteContexts, resolver: resolver, notes: notes)
+                links += resolved.links
+                unescapedSpaces += resolved.unescapedSpaces
+            } else {
+                links += linksBySource[path] ?? []
+                unescapedSpaces += spacesBySource[path] ?? []
+            }
+        }
+        return RepositoryIndex(
+            snapshot: snapshot, notes: notes, unreadable: unreadable, links: links, unescapedSpaces: unescapedSpaces,
+            resolver: resolver)
+    }
+
+    /// The contexts of a note's links and of its text shaped like links with unescaped spaces, in their order.
+    struct NoteContexts {
+        let links: [LinkContext]
+        let unescapedSpaces: [LinkContext]
+    }
+
+    /// Reads and parses the note at `path`, or says why it cannot be indexed.
+    private static func readNote(
+        _ path: String, maxFileSize: Int, parser: MarkdownParser, read: (String) throws -> Data
+    ) -> Result<(note: Note, contexts: NoteContexts), UnreadableReasonError> {
+        let data: Data
+        do {
+            data = try read(path)
+        } catch is FileTooLarge {
+            return .failure(UnreadableReasonError(reason: .tooLarge))
+        } catch {
+            return .failure(UnreadableReasonError(reason: .readFailed))
+        }
+        if data.count > maxFileSize { return .failure(UnreadableReasonError(reason: .tooLarge)) }
+        guard let string = decodeUTF8(data) else { return .failure(UnreadableReasonError(reason: .notUTF8)) }
+        let clock = ContinuousClock()
+        let start = clock.now
+        let document = MarkdownDocument(text: SourceText(string), parser: parser)
+        let note = Note(path: path, summary: document.summary, parseTime: clock.now - start)
+        let contexts = NoteContexts(
+            links: contextLines(of: document.links, in: document.text),
+            unescapedSpaces: contextLines(of: document.summary.unescapedSpaces, in: document.text))
+        return .success((note, contexts))
+    }
+
+    /// Why a note was left out, as a `Result` failure.
+    struct UnreadableReasonError: Error {
+        let reason: UnreadableReason
+    }
+
+    /// The links of `note` and its text shaped like links with unescaped spaces, resolved, in document order.
+    private static func resolveLinks(
+        of note: Note, contexts: NoteContexts, resolver: LinkResolver, notes: [String: Note]
+    ) -> (links: [ResolvedLink], unescapedSpaces: [ResolvedLink]) {
+        let path = note.path
+        let summary = note.summary
+        var links: [ResolvedLink] = []
+        var unescapedSpaces: [ResolvedLink] = []
+        for (position, link) in summary.links.enumerated() {
+            let resolution = resolver.resolve(link, from: path)
+            let context = contexts.links[position]
+            links.append(ResolvedLink(
+                source: path, link: link, line: summary.line(ofByte: link.range.start),
+                resolution: resolution, problem: problem(resolution, link: link, notes: notes),
+                context: context.line, column: context.column, excerpt: context.excerpt))
+        }
+        for (position, link) in summary.unescapedSpaces.enumerated() {
+            let context = contexts.unescapedSpaces[position]
+            unescapedSpaces.append(ResolvedLink(
+                source: path, link: link, line: summary.line(ofByte: link.range.start),
+                resolution: resolver.resolve(link, from: path), problem: .unescapedSpace,
+                context: context.line, column: context.column, excerpt: context.excerpt))
+        }
+        return (links, unescapedSpaces)
     }
 
     /// Resolves a link of a note's current text, which may differ from the indexed one, against the indexed notes.

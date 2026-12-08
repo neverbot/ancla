@@ -143,7 +143,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             if try withFolderLock({ try session.save(text: editor.textView.string) }), let workspace,
                 workspace.files?.root == session.files.root
             {
-                workspace.rebuildIndex()
+                workspace.noteWritten(session.path)
             }
             git?.noteSaved(session.path)
             return true

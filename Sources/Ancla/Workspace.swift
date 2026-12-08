@@ -32,6 +32,10 @@ final class Workspace {
     /// Bumped on every folder change, so a build of the previous folder is dropped when it finishes.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var needsAnotherBuild = false
+    /// Notes the app wrote since the index was last brought up to date, read again into it by the next update.
+    @ObservationIgnored private var writtenNotes: Set<String> = []
+    /// The work running now reads only written notes again, over the current index.
+    @ObservationIgnored private var isUpdatingNotes = false
     /// The build running now; cancelled when another folder opens.
     @ObservationIgnored private var buildTask: Task<Void, Never>?
     /// The folder was just opened: the first index built for it chooses the note to show.
@@ -459,12 +463,66 @@ final class Workspace {
             return
         }
         isIndexing = true
+        isUpdatingNotes = false
         needsAnotherBuild = false
+        // The full build reads every note, written ones included.
+        writtenNotes = []
         let generation = self.generation
         buildTask = Task.detached(priority: .utility) {
             let result = Result { try Self.buildIndex(files) }
             await self.finishBuild(result, generation: generation)
         }
+    }
+
+    /// The app wrote the note at `path` in the open folder. A note the index holds is read again into it alone;
+    /// anything else, or a write while a full build runs, rebuilds the whole index.
+    func noteWritten(_ path: String) {
+        guard files != nil else { return }
+        guard let index, index.notes[path] != nil else {
+            rebuildIndex()
+            return
+        }
+        writtenNotes.insert(path)
+        if isIndexing {
+            // An update running now is followed by another for this note; a full build, by another full build.
+            if !isUpdatingNotes { needsAnotherBuild = true }
+            return
+        }
+        updateWrittenNotes()
+    }
+
+    /// Reads the written notes again into the current index, off the main thread.
+    private func updateWrittenNotes() {
+        guard let files, let base = index, !isIndexing, !writtenNotes.isEmpty else { return }
+        let paths = writtenNotes
+        writtenNotes = []
+        isIndexing = true
+        isUpdatingNotes = true
+        needsAnotherBuild = false
+        let generation = self.generation
+        buildTask = Task.detached(priority: .utility) {
+            let result = Result { try Self.updateIndex(base, notes: paths, files: files) }
+            await self.finishBuild(result, generation: generation)
+        }
+    }
+
+    /// Thrown when written notes cannot be read into the index on their own.
+    private struct NeedsFullBuild: Error {}
+
+    private nonisolated static func updateIndex(
+        _ base: RepositoryIndex, notes paths: Set<String>, files: RepositoryFiles
+    ) throws -> RepositoryIndex {
+        let updated = base.updating(notes: paths) { path in
+            try Task.checkCancellation()
+            do {
+                return try files.read(path, maxSize: RepositoryIndex.defaultMaxFileSize)
+            } catch RepositoryFileError.tooLarge {
+                throw RepositoryIndex.FileTooLarge()
+            }
+        }
+        try Task.checkCancellation()
+        guard let updated else { throw NeedsFullBuild() }
+        return updated
     }
 
     /// Reads every note through `files`, so a symbolic link inside the folder is never followed. A cancelled build
@@ -485,7 +543,9 @@ final class Workspace {
     }
 
     private func finishBuild(_ result: Result<RepositoryIndex, any Error>, generation: Int) {
+        let wasUpdate = isUpdatingNotes
         isIndexing = false
+        isUpdatingNotes = false
         buildTask = nil
         if generation == self.generation {
             switch result {
@@ -506,6 +566,8 @@ final class Workspace {
                     showInitialNote(in: built.snapshot)
                 }
             case .failure:
+                // Notes that could not be read on their own are read by a full build.
+                if wasUpdate { needsAnotherBuild = true }
                 if choosesNoteAfterBuild {
                     choosesNoteAfterBuild = false
                     showWelcome(.unreadable)
@@ -514,7 +576,11 @@ final class Workspace {
         } else {
             needsAnotherBuild = true
         }
-        if needsAnotherBuild { rebuildIndex() }
+        if needsAnotherBuild {
+            rebuildIndex()
+        } else {
+            updateWrittenNotes()
+        }
     }
 
     // MARK: - Notes
