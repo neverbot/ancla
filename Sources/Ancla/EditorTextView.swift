@@ -65,9 +65,16 @@ final class EditorTextView: NSTextView {
 
     /// The link whose visible text lies under a point of this view; nil when there is none.
     var linkAt: ((NSPoint) -> LinkHit?)?
-    /// The caret's place in the source of a table cell drawn under a point of this view; nil when no table is drawn
-    /// there.
-    var tableCaretAt: ((NSPoint) -> Int?)?
+    /// Shows the table drawn as a grid under a point of this view as its rows, with the caret in the source of the
+    /// cell under the point, and returns where that source now sits in this view; nil when no grid is drawn there.
+    var revealTableAt: ((NSPoint) -> NSPoint?)?
+    /// A mouse selection started (true) or ended (false).
+    var onMouseSelection: ((Bool) -> Void)?
+    /// The last click in a grid, in window coordinates, and where it was sent: the clicks that follow it in a double
+    /// or triple click land on the rows that replaced the grid and are sent to the same place.
+    private var gridClick: (point: NSPoint, target: NSPoint)?
+    /// True while the mouse button is down on the text.
+    private(set) var isMouseSelecting = false
     /// Follows a link: the hit, and whether ⌘ was held.
     var followLink: ((LinkHit, Bool) -> Void)?
     /// The pointer moved over the text (nil when it left), with the modifier keys held.
@@ -83,11 +90,19 @@ final class EditorTextView: NSTextView {
 
     /// A click on a drawn task box flips it, as one undoable edit of its middle character, and leaves the selection
     /// where it was. A click on link text follows the link when its markup is hidden, and a ⌘-click always does.
-    /// A click in a table drawn as a grid puts the caret in the cell's source, which shows the table as its rows;
-    /// any other click goes to the text view.
+    /// A click in a table drawn as a grid shows the table as its rows with the caret in the source of the cell under
+    /// it: a drag from there selects from that place, and a double or triple click selects the word or the row's
+    /// line there. Any other click goes to the text view.
     override func mouseDown(with event: NSEvent) {
         onMouseDown?()
         let modifiers = event.modifierFlags.intersection([.shift, .command, .option, .control])
+        if event.clickCount > 1, let click = gridClick, modifiers.isEmpty,
+           hypot(event.locationInWindow.x - click.point.x, event.locationInWindow.y - click.point.y) <= Self.clickSlop {
+            // The rows replaced the grid under the pointer: the click selects at the place the first one went to.
+            select(at: click.target, granularity: event.clickCount == 2 ? .selectByWord : .selectByParagraph)
+            return
+        }
+        if event.clickCount == 1 { gridClick = nil }
         if event.clickCount == 1, !hasMarkedText() {
             let point = convert(event.locationInWindow, from: nil)
             if isEditable, modifiers.isEmpty {
@@ -103,16 +118,62 @@ final class EditorTextView: NSTextView {
                 followLink?(hit, command)
                 return
             }
-            // A click in a table drawn as a grid puts the caret in the source of the cell under it.
-            if modifiers.isEmpty, let caret = tableCaretAt?(point) {
+            if modifiers.isEmpty, let source = revealTableAt?(point) {
                 window?.makeFirstResponder(self)
-                setSelectedRange(NSRange(location: caret, length: 0))
-                // The rows shown in place of the grid may move the cell's text.
-                scrollRangeToVisible(selectedRange())
+                let target = convert(source, to: nil)
+                gridClick = (event.locationInWindow, target)
+                trackGridClick(event, target: target)
                 return
             }
         }
-        super.mouseDown(with: event)
+        selecting { super.mouseDown(with: event) }
+    }
+
+    /// Runs `body`, the text view's own tracking of a mouse selection, with the selection marked as made by the mouse.
+    private func selecting(_ body: () -> Void) {
+        isMouseSelecting = true
+        onMouseSelection?(true)
+        defer {
+            isMouseSelecting = false
+            onMouseSelection?(false)
+        }
+        body()
+    }
+
+    /// Follows the mouse after a click in a grid: the caret stays where the click put it unless the mouse drags
+    /// away, and then the text view selects from `target`, in window coordinates, to the pointer.
+    private func trackGridClick(_ event: NSEvent, target: NSPoint) {
+        guard let window else { return }
+        while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+            if next.type == .leftMouseUp { return }
+            let moved = hypot(next.locationInWindow.x - event.locationInWindow.x,
+                              next.locationInWindow.y - event.locationInWindow.y)
+            guard moved > Self.clickSlop else { continue }
+            window.postEvent(next, atStart: true)
+            gridClick = nil
+            selecting { super.mouseDown(with: Self.event(event, at: target)) }
+            return
+        }
+    }
+
+    /// Selects the word or paragraph holding the character at `point`, in window coordinates.
+    private func select(at point: NSPoint, granularity: NSSelectionGranularity) {
+        guard let window else { return }
+        let index = characterIndex(for: window.convertPoint(toScreen: point))
+        guard index != NSNotFound else { return }
+        let proposed = NSRange(location: index, length: 0)
+        setSelectedRange(selectionRange(forProposedRange: proposed, granularity: granularity))
+    }
+
+    /// How far, in points, the clicks of a double or triple click may stray from the first.
+    private static let clickSlop: CGFloat = 4
+
+    /// `event` moved to `location`, in window coordinates.
+    private static func event(_ event: NSEvent, at location: NSPoint) -> NSEvent {
+        NSEvent.mouseEvent(
+            with: event.type, location: location, modifierFlags: event.modifierFlags, timestamp: event.timestamp,
+            windowNumber: event.windowNumber, context: nil, eventNumber: event.eventNumber,
+            clickCount: event.clickCount, pressure: event.pressure) ?? event
     }
 
     private var hoverArea: NSTrackingArea?
@@ -219,6 +280,9 @@ struct LinkHit {
     let action: LinkAction?
     /// The link's markup shows, because the selection touches its line.
     let isRevealed: Bool
+    /// Where the link's first character is drawn, in text view coordinates, when it is not on a line of text: in a
+    /// table drawn as a grid.
+    var drawnRect: NSRect?
 
     /// True when a click (⌘-click when `command`) acts on the link rather than placing the caret.
     func follows(command: Bool) -> Bool {

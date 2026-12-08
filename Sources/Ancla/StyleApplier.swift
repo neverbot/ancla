@@ -8,7 +8,7 @@ final class StyleApplier {
     var theme: ThemeAttributes {
         didSet {
             codeBlockParagraph = Self.codeBlockParagraph(theme)
-            renderedTables.removeAll()
+            themeGeneration += 1
         }
     }
     private var codeBlockParagraph: NSParagraphStyle
@@ -55,7 +55,7 @@ final class StyleApplier {
             guard case .codeBlock = run.role, ranges.contains(where: { $0.intersects(run.range) }) else { continue }
             covered.append(run.range)
         }
-        for table in rendering.plan.tables where !revealed.intersects(Self.owner(of: table)) {
+        for table in rendering.plan.tables where !showsRows(table, revealed: revealed) {
             if ranges.contains(where: { $0.intersects(table.range) }) { covered.append(table.range) }
         }
         let paragraphs = ParagraphRanges.covering(covered, in: text)
@@ -65,6 +65,22 @@ final class StyleApplier {
             style(paragraph, rendering: rendering, revealed: revealed, text: text, storage: storage)
         }
         storage.endEditing()
+        keepShownTables(rendering, revealed: revealed, storage: storage)
+    }
+
+    /// While set, every table keeps the look it had: those starting at these locations show as their rows, the
+    /// others as grids. Set while the mouse selects, when the text does not change.
+    var heldTables: Set<Int>?
+
+    /// Whether `table` shows as its rows: while the selection touches it, or while it is held so.
+    private func showsRows(_ table: PlannedTable, revealed: RevealedLines) -> Bool {
+        if let heldTables { return heldTables.contains(table.range.location) }
+        return revealed.intersects(Self.owner(of: table))
+    }
+
+    /// The locations of the tables of `rendering` shown as their rows for `revealed`.
+    func tablesShownAsRows(in rendering: EditorRendering, revealed: RevealedLines) -> Set<Int> {
+        Set(rendering.plan.tables.filter { showsRows($0, revealed: revealed) }.map(\.range.location))
     }
 
     /// The range whose lines reveal a table when the selection touches them: the table without its last line break.
@@ -81,16 +97,21 @@ final class StyleApplier {
     /// The ranges of the markers whose look differs between two sets of revealed lines.
     func markersChanging(from old: RevealedLines, to new: RevealedLines) -> [UTF16Range] {
         guard let rendering else { return [] }
-        return Self.revealChanges(in: rendering, from: old, to: new)
+        return Self.revealChanges(in: rendering, from: old, to: new, heldTables: heldTables)
     }
 
     /// The ranges of `rendering`'s markers whose look differs between two sets of revealed lines, and of the images
     /// that may be drawn and the tables whose lines were revealed or hidden: an image shows as text while its line
-    /// is revealed, a table as its rows while the selection touches any of them.
+    /// is revealed, a table as its rows while the selection touches any of them, unless `heldTables` holds every
+    /// table's look. Markers inside tables are left out: a grid hides them and rows always show them.
     static func revealChanges(
-        in rendering: EditorRendering, from old: RevealedLines, to new: RevealedLines
+        in rendering: EditorRendering, from old: RevealedLines, to new: RevealedLines, heldTables: Set<Int>?
     ) -> [UTF16Range] {
-        var ranges = rendering.plan.markers.compactMap { marker in
+        let tables = rendering.plan.tables
+        var nextTable = 0
+        var ranges = rendering.plan.markers.compactMap { marker -> UTF16Range? in
+            while nextTable < tables.count, tables[nextTable].range.end <= marker.range.location { nextTable += 1 }
+            if nextTable < tables.count, tables[nextTable].range.location <= marker.range.location { return nil }
             let before = MarkerVisibility.visibility(of: marker, revealed: old)
             let after = MarkerVisibility.visibility(of: marker, revealed: new)
             return before == after ? nil : marker.range
@@ -99,7 +120,7 @@ final class StyleApplier {
         where image.isAlone && position < rendering.imagePaths.count && rendering.imagePaths[position] != nil {
             if old.intersects(image.range) != new.intersects(image.range) { ranges.append(image.range) }
         }
-        for table in rendering.plan.tables {
+        for table in tables where heldTables == nil {
             let owner = owner(of: table)
             if old.intersects(owner) != new.intersects(owner) { ranges.append(table.range) }
         }
@@ -160,7 +181,7 @@ final class StyleApplier {
         var sourceTables: [UTF16Range] = []
         var gridTables: [Int] = []
         for (index, table) in plan.tables.enumerated() where Self.clip(table.range, to: range) != nil {
-            if revealed.intersects(Self.owner(of: table)) {
+            if showsRows(table, revealed: revealed) {
                 sourceTables.append(table.range)
                 // Every line of the table in the code font, the delimiter row's included.
                 if let part = Self.clip(Self.lines(of: table.range, in: text), to: range) {
@@ -174,8 +195,15 @@ final class StyleApplier {
         var codeBlocks: [(run: UTF16Range, language: String?)] = []
         var taskBoxes: [Int: Bool] = [:]
         var images: [Int] = []
+        // A grid hides every character of its table: inside one only links are styled, for clicks in cells.
+        let grids = gridTables.map { plan.tables[$0].range }
+        let inGrid = { (inner: UTF16Range) in grids.contains { $0.location <= inner.location && inner.end <= $0.end } }
         for run in plan.runs {
             guard let part = Self.clip(run.range, to: range) else { continue }
+            if !grids.isEmpty, inGrid(run.range) {
+                if case .link = run.role { styleRun(run, part: part, rendering: rendering, storage: storage) }
+                continue
+            }
             switch run.role {
             case .listItem(let prefix):
                 listItems.append((prefix, part))
@@ -193,7 +221,7 @@ final class StyleApplier {
         var hidden: [NSRange] = []
         var replaced: [(marker: Marker, part: NSRange)] = []
         for marker in plan.markers {
-            guard let part = Self.clip(marker.range, to: range) else { continue }
+            guard let part = Self.clip(marker.range, to: range), grids.isEmpty || !inGrid(marker.range) else { continue }
             // A table shown as its rows shows all of its markup.
             let inSource = sourceTables.contains { $0.location <= marker.range.location && marker.range.end <= $0.end }
             switch inSource ? .dimmed : MarkerVisibility.visibility(of: marker, revealed: revealed) {
@@ -238,7 +266,7 @@ final class StyleApplier {
                               within: range, text: text, storage: storage)
         }
         for index in gridTables {
-            drawTable(plan.tables[index], rendering: rendering, text: text, storage: storage)
+            drawTable(plan.tables[index], at: index, rendering: rendering, text: text, storage: storage)
         }
         for (marker, part) in replaced {
             switch marker.kind {
@@ -345,15 +373,42 @@ final class StyleApplier {
 
     // MARK: Tables
 
-    /// Laid-out tables by their cells and the room they had: equal tables share one, and a table laid out again
-    /// for the same room costs a lookup.
-    private struct TableKey: Hashable {
-        let content: TableContent.LayoutKey
-        let available: CGFloat
+    /// The laid-out tables, by the table's position in the applied plan: those the text shows as grids, and the
+    /// last grid of a table shown as its rows. Decorations hold their tables weakly, so this keeps them alive.
+    private var renderedTables: [Int: RenderedTable] = [:]
+    /// Counts theme changes: a table laid out for an older theme is not reused.
+    private var themeGeneration = 0
+
+    /// The laid-out table for `key` in `available` points, for the table at `position` of the plan: the one already
+    /// kept there or elsewhere when its cells, room and theme are the same, otherwise a new one.
+    private func renderedTable(at position: Int, _ key: TableContent.LayoutKey, available: CGFloat) -> RenderedTable {
+        let hash = key.hashValue
+        let fits = { (grid: RenderedTable) in
+            grid.contentHash == hash && grid.available == available && grid.themeGeneration == self.themeGeneration
+                && grid.rows == key.rows && grid.alignments == key.alignments
+        }
+        if let grid = renderedTables[position], fits(grid) { return grid }
+        let grid = renderedTables.values.first(where: fits)
+            ?? RenderedTable(key, hash: hash, available: available, theme: theme, themeGeneration: themeGeneration)
+        renderedTables[position] = grid
+        return grid
     }
 
-    private var renderedTables: [TableKey: RenderedTable] = [:]
-    private static let renderedTableLimit = 64
+    /// Keeps, for each table of `rendering`, the grid the text shows for it, or its last grid while it shows as its
+    /// rows; every other grid is let go.
+    private func keepShownTables(_ rendering: EditorRendering, revealed: RevealedLines, storage: NSTextStorage) {
+        var kept: [Int: RenderedTable] = [:]
+        for (position, table) in rendering.plan.tables.enumerated() {
+            guard let first = table.rows.first, first.location < storage.length else { continue }
+            if let row = storage.attribute(.anclaBlock, at: first.location, effectiveRange: nil) as? TableRowDecoration,
+               let grid = row.table {
+                kept[position] = grid
+            } else if showsRows(table, revealed: revealed), let grid = renderedTables[position] {
+                kept[position] = grid
+            }
+        }
+        renderedTables = kept
+    }
 
     /// The whole lines `range` touches, line breaks included.
     private static func lines(of range: UTF16Range, in text: NSString) -> UTF16Range {
@@ -363,7 +418,9 @@ final class StyleApplier {
 
     /// Hides every character of `table` and draws it as a grid: each row's line takes no height of its own and
     /// leaves room above itself for its row of the grid; the delimiter row's line takes no room.
-    private func drawTable(_ table: PlannedTable, rendering: EditorRendering, text: NSString, storage: NSTextStorage) {
+    private func drawTable(
+        _ table: PlannedTable, at position: Int, rendering: EditorRendering, text: NSString, storage: NSTextStorage
+    ) {
         guard table.range.end <= text.length, !table.rows.isEmpty else { return }
         let lines = Self.lines(of: table.range, in: text).nsRange
         // The grid starts where the header's text started: after a quote's indent or a list item's blanks.
@@ -385,15 +442,7 @@ final class StyleApplier {
         PerfProbe.shared?.record("table content", clock.now - start)
         start = clock.now
         #endif
-        let key = TableKey(content: content.layoutKey, available: available)
-        let grid: RenderedTable
-        if let known = renderedTables[key] {
-            grid = known
-        } else {
-            if renderedTables.count >= Self.renderedTableLimit { renderedTables.removeAll() }
-            grid = RenderedTable(content.layoutKey, available: available, theme: theme)
-            renderedTables[key] = grid
-        }
+        let grid = renderedTable(at: position, content.layoutKey, available: available)
         #if ANCLA_DEVELOPMENT
         PerfProbe.shared?.record("table layout or lookup", clock.now - start)
         start = clock.now

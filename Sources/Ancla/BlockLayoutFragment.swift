@@ -42,7 +42,10 @@ final class CodeBlockDecoration: NSObject {
 /// One row of a table drawn as a grid, in the room its line leaves above itself (the line's spacing before). The
 /// row's characters are hidden; the grid shows the cells' text.
 final class TableRowDecoration: NSObject {
-    let table: RenderedTable
+    /// Held weakly: layout fragments that the text layout manager keeps after their paragraph changed hold their old
+    /// decorations, and must not keep old tables alive. The style applier keeps every table the text shows.
+    private(set) weak var table: RenderedTable?
+    private let tableID: ObjectIdentifier
     let row: Int
     /// Space above the row inside that room: the margin above the table, on its first row.
     let top: CGFloat
@@ -51,6 +54,7 @@ final class TableRowDecoration: NSObject {
 
     init(table: RenderedTable, row: Int, top: CGFloat, indent: CGFloat) {
         self.table = table
+        tableID = ObjectIdentifier(table)
         self.row = row
         self.top = top
         self.indent = indent
@@ -58,10 +62,10 @@ final class TableRowDecoration: NSObject {
 
     override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? TableRowDecoration else { return false }
-        return table === other.table && row == other.row && top == other.top && indent == other.indent
+        return tableID == other.tableID && row == other.row && top == other.top && indent == other.indent
     }
 
-    override var hash: Int { ObjectIdentifier(table).hashValue ^ row }
+    override var hash: Int { tableID.hashValue ^ row }
 }
 
 /// A thematic break drawn as a line.
@@ -214,7 +218,7 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
             drawCodeBlock(code, in: context)
         case let row as TableRowDecoration:
             let origin = tableRowOrigin(row)
-            row.table.drawRow(row.row, at: origin, limit: textColumnRect.maxX, in: context)
+            row.table?.drawRow(row.row, at: origin, limit: textColumnRect.maxX, in: context)
         case let image as ImageDecoration:
             drawImage(image, in: context)
         default:
@@ -274,7 +278,17 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
     func tableSource(at point: CGPoint) -> (caret: Int, character: Int?)? {
         guard let row = block as? TableRowDecoration else { return nil }
         let origin = tableRowOrigin(row)
-        return row.table.source(row: row.row, at: CGPoint(x: point.x - origin.x, y: point.y - origin.y))
+        return row.table?.source(row: row.row, at: CGPoint(x: point.x - origin.x, y: point.y - origin.y))
+    }
+
+    /// The rectangle, in this fragment's coordinates, where the table row drawn here shows the character at `offset`
+    /// from the start of the paragraph. Nil when no table row is drawn here or no cell shows that character.
+    func tableRect(source offset: Int) -> CGRect? {
+        guard let row = block as? TableRowDecoration,
+              let rect = row.table?.rect(row: row.row, source: offset)
+        else { return nil }
+        let origin = tableRowOrigin(row)
+        return rect.offsetBy(dx: origin.x, dy: origin.y)
     }
 
     private func drawImage(_ decoration: ImageDecoration, in context: CGContext) {

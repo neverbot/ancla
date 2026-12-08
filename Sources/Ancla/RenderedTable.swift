@@ -10,13 +10,25 @@ final class RenderedTable: @unchecked Sendable {
 
     let geometry: TableGeometry
     let rows: [[TableCell]]
+    let alignments: [ColumnAlignment]
     private let text: CellText
     let fill: NSColor
     let rule: NSColor
 
+    /// What the table was laid out from, to find it again: its cells' hash, the room it had, the theme's generation.
+    let contentHash: Int
+    let available: CGFloat
+    let themeGeneration: Int
+
     @MainActor
-    init(_ key: TableContent.LayoutKey, available: CGFloat, theme: ThemeAttributes) {
+    init(
+        _ key: TableContent.LayoutKey, hash: Int, available: CGFloat, theme: ThemeAttributes, themeGeneration: Int
+    ) {
+        contentHash = hash
+        self.available = available
+        self.themeGeneration = themeGeneration
         rows = key.rows
+        alignments = key.alignments
         let built = key.rows.map { row in
             row.enumerated().map { column, cell in
                 Self.attributed(cell, alignment: column < key.alignments.count ? key.alignments[column] : .left,
