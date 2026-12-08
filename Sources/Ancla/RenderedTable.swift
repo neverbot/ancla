@@ -10,9 +10,7 @@ final class RenderedTable: @unchecked Sendable {
 
     let geometry: TableGeometry
     let rows: [[TableCell]]
-    private let cells: [[NSAttributedString]]
-    private let widths: [[(minimum: Double, maximum: Double)]]
-    private let lineHeight: CGFloat
+    private let text: CellText
     let fill: NSColor
     let rule: NSColor
 
@@ -25,15 +23,13 @@ final class RenderedTable: @unchecked Sendable {
                                 theme: theme)
             }
         }
-        cells = built
-        let measure = Measure(cells: built, lineHeight: Self.lineHeight(theme))
-        lineHeight = measure.lineHeight
+        text = CellText(cells: built, alignments: key.alignments, theme: theme)
         let em = theme.em
         geometry = TableGeometry(
             rows: built.count, columns: key.alignments.count, available: Double(available),
             padding: TableGeometry.Padding(horizontal: Double((0.6 * em).rounded()), vertical: Double((0.25 * em).rounded())),
-            rule: 1, measuring: measure)
-        widths = measure.measured
+            rule: 1, measuring: text)
+        text.forgetUnusedLayouts(keeping: geometry)
         fill = theme.code
         rule = theme.rule
     }
@@ -46,18 +42,6 @@ final class RenderedTable: @unchecked Sendable {
     }
 
     var width: CGFloat { CGFloat(geometry.width) }
-
-    // MARK: Text
-
-    /// One line of body text, as string drawing lays it out.
-    @MainActor
-    private static func lineHeight(_ theme: ThemeAttributes) -> CGFloat {
-        let sample = NSAttributedString(string: "X", attributes: theme.base)
-        return sample.boundingRect(
-            with: NSSize(width: 1000, height: CGFloat.greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading]
-        ).height.rounded(.up)
-    }
 
     @MainActor
     static func attributed(_ cell: TableCell, alignment: ColumnAlignment, theme: ThemeAttributes) -> NSAttributedString {
@@ -101,85 +85,12 @@ final class RenderedTable: @unchecked Sendable {
         return text
     }
 
-    /// Widths from Core Text lines, heights from string drawing, which draws the cells.
-    private final class Measure: TableTextMeasuring {
-        let cells: [[NSAttributedString]]
-        let lineHeight: Double
-        var measured: [[(minimum: Double, maximum: Double)]] = []
-        /// Words measured once per table: cells repeat them.
-        private var words: [NSAttributedString: Double] = [:]
-
-        init(cells: [[NSAttributedString]], lineHeight: CGFloat) {
-            self.cells = cells
-            self.lineHeight = Double(lineHeight)
-            measured = cells.map { row in row.map { _ in (0, 0) } }
-        }
-
-        func widths(row: Int, column: Int) -> (minimum: Double, maximum: Double) {
-            let text = cells[row][column]
-            let maximum = Self.width(text)
-            var minimum = 0.0
-            let string = text.string as NSString
-            var start: Int?
-            for index in 0...string.length {
-                let blank = index == string.length || [32, 9].contains(string.character(at: index))
-                if blank, let first = start {
-                    let word = text.attributedSubstring(from: NSRange(location: first, length: index - first))
-                    let width = words[word] ?? Self.width(word)
-                    words[word] = width
-                    minimum = max(minimum, width)
-                    start = nil
-                } else if !blank, start == nil {
-                    start = index
-                }
-            }
-            let result = (min(minimum, maximum), maximum)
-            measured[row][column] = result
-            return result
-        }
-
-        func height(row: Int, column: Int, width: Double) -> Double {
-            Double(cells[row][column].boundingRect(
-                with: NSSize(width: width, height: CGFloat.greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin, .usesFontLeading]
-            ).height)
-        }
-
-        static func width(_ text: NSAttributedString) -> Double {
-            guard text.length > 0 else { return 0 }
-            let line = CTLineCreateWithAttributedString(text)
-            return CTLineGetTypographicBounds(line, nil, nil, nil)
-        }
-    }
-
     // MARK: Drawing
-
-    /// The rectangle of the text of cell (`row`, `column`) in a row block whose top-left corner is the origin:
-    /// inside its padding, centred vertically.
-    private func textRect(row: Int, column: Int) -> CGRect {
-        let padding = geometry.padding
-        let left = CGFloat(geometry.columnLeft(column) + padding.horizontal)
-        let width = max(1, CGFloat(geometry.columnWidths[column] - 2 * padding.horizontal))
-        let rowHeight = CGFloat(geometry.rowHeights[row] - 2 * padding.vertical)
-        let height = textHeight(row: row, column: column, width: width)
-        let top = CGFloat(geometry.rule + padding.vertical) + max(0, (rowHeight - height) / 2)
-        return CGRect(x: left, y: top.rounded(), width: width, height: height)
-    }
-
-    private func textHeight(row: Int, column: Int, width: CGFloat) -> CGFloat {
-        guard row < widths.count, column < widths[row].count, widths[row][column].maximum > Double(width) else {
-            return lineHeight
-        }
-        return cells[row][column].boundingRect(
-            with: NSSize(width: width, height: CGFloat.greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading]
-        ).height.rounded(.up)
-    }
 
     /// Draws row `row` with its top-left corner at `origin`, in flipped coordinates: the header on the code
     /// background, the rules around every cell, and the cells' text. Nothing is drawn right of `limit`.
     func drawRow(_ row: Int, at origin: CGPoint, limit: CGFloat, in context: CGContext) {
-        guard row < cells.count else { return }
+        guard row < rows.count else { return }
         let height = blockHeight(row)
         let ruleWidth = CGFloat(geometry.rule)
         let block = CGRect(x: origin.x, y: origin.y, width: width, height: height)
@@ -191,7 +102,7 @@ final class RenderedTable: @unchecked Sendable {
         }
         context.setFillColor(rule.cgColor)
         context.fill(CGRect(x: block.minX, y: block.minY, width: block.width, height: ruleWidth))
-        if row == cells.count - 1 {
+        if row == rows.count - 1 {
             context.fill(CGRect(x: block.minX, y: block.maxY - ruleWidth, width: block.width, height: ruleWidth))
         }
         for column in 0...geometry.columnWidths.count {
@@ -199,18 +110,15 @@ final class RenderedTable: @unchecked Sendable {
                 ? CGFloat(geometry.columnLeft(column)) - ruleWidth : width - ruleWidth
             context.fill(CGRect(x: block.minX + x, y: block.minY, width: ruleWidth, height: block.height))
         }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        for (column, text) in cells[row].enumerated() where text.length > 0 && column < geometry.columnWidths.count {
-            let rect = textRect(row: row, column: column).offsetBy(dx: origin.x, dy: origin.y)
+        for column in geometry.columnWidths.indices where column < rows[row].count && !rows[row][column].text.isEmpty {
+            let box = geometry.textBox(row: row, column: column).offsetBy(dx: origin.x, dy: origin.y)
             let cell = CGRect(x: origin.x + CGFloat(geometry.columnLeft(column)), y: origin.y + ruleWidth,
                               width: CGFloat(geometry.columnWidths[column]), height: CGFloat(geometry.rowHeights[row]))
             context.saveGState()
             context.clip(to: cell)
-            text.draw(with: rect, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+            text.draw(row: row, column: column, in: box, wraps: geometry.wraps(row: row, column: column), context: context)
             context.restoreGState()
         }
-        NSGraphicsContext.restoreGraphicsState()
         context.restoreGState()
     }
 
@@ -220,51 +128,254 @@ final class RenderedTable: @unchecked Sendable {
     /// when there is one, both as offsets from the start of the row's line. `point` is in the row block, whose
     /// top-left corner is the origin. A point outside every cell goes to the nearest one.
     func source(row: Int, at point: CGPoint) -> (caret: Int, character: Int?)? {
-        guard row < rows.count, !geometry.columnWidths.isEmpty else { return nil }
-        let column = geometry.column(at: Double(point.x))
-        guard column < rows[row].count else { return nil }
-        let cell = rows[row][column]
-        let offsets = cell.sourceOffsets
-        guard let end = offsets.last else { return nil }
-        let text = cells[row][column]
-        guard text.length > 0, offsets.count == text.length + 1 else { return (end, nil) }
-        let rect = textRect(row: row, column: column)
-        let local = CGPoint(x: point.x - rect.minX, y: point.y - rect.minY)
-        let (insertion, under) = Self.index(in: text, width: rect.width, at: local)
-        let clamped = min(max(insertion, 0), text.length)
-        return (offsets[clamped], under.map { offsets[$0] })
+        geometry.source(in: rows, row: row, at: point, locating: text)
     }
 
-    /// The caret index nearest to `point`, and the character whose glyphs hold it, laid out by Core Text in a
-    /// box `width` wide whose top-left corner is the origin.
-    private static func index(in text: NSAttributedString, width: CGFloat, at point: CGPoint) -> (Int, Int?) {
-        let tall: CGFloat = 100_000
-        let framesetter = CTFramesetterCreateWithAttributedString(text)
-        let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: tall), transform: nil)
-        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
-        let lines = CTFrameGetLines(frame) as? [CTLine] ?? []
-        guard !lines.isEmpty else { return (0, nil) }
-        var origins = [CGPoint](repeating: .zero, count: lines.count)
-        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
-        var chosen = lines.count - 1
-        for (index, line) in lines.enumerated() {
-            var descent: CGFloat = 0
-            CTLineGetTypographicBounds(line, nil, &descent, nil)
-            if point.y <= tall - origins[index].y + descent {
-                chosen = index
-                break
+    /// The rectangle of the character at `offset` from the start of row `row`'s line, in the row block; nil when no
+    /// cell shows it.
+    func rect(row: Int, source offset: Int) -> CGRect? {
+        guard row < rows.count else { return nil }
+        for (column, cell) in rows[row].enumerated() where column < geometry.columnWidths.count {
+            guard let index = cell.sourceOffsets.dropLast().firstIndex(of: offset) else { continue }
+            let box = geometry.textBox(row: row, column: column)
+            guard let local = text.rect(row: row, column: column, index: index, width: box.width,
+                                        wraps: geometry.wraps(row: row, column: column))
+            else { return nil }
+            return local.offsetBy(dx: box.minX, dy: box.minY)
+        }
+        return nil
+    }
+
+    /// Whether every cell laid out on one line also fits one line in the layout that draws wrapped cells.
+    func singleLinesAgree() -> Bool {
+        for row in rows.indices {
+            for column in geometry.columnWidths.indices where column < rows[row].count {
+                guard !geometry.wraps(row: row, column: column), !rows[row][column].text.isEmpty else { continue }
+                let width = geometry.textBox(row: row, column: column).width
+                if text.lineCount(row: row, column: column, width: width) != 1 { return false }
             }
         }
-        let line = lines[chosen]
-        let x = point.x - origins[chosen].x
-        let insertion = CTLineGetStringIndexForPosition(line, CGPoint(x: x, y: 0))
-        let range = CTLineGetStringRange(line)
+        return true
+    }
+}
+
+/// The cells' text: widths from Core Text lines, and the text of cells that take more than one line laid out once
+/// by TextKit for measuring, drawing and finding characters alike. Cells on one line are drawn and searched as
+/// single Core Text lines.
+private final class CellText: TableTextLocating {
+    let cells: [[NSAttributedString]]
+    let alignments: [ColumnAlignment]
+    let lineHeight: Double
+    /// Each cell on one line, as Core Text lays it out.
+    private var lines: [Int: CTLine] = [:]
+    /// The layouts of cells that take more than one line, by row and column.
+    private var layouts: [Int: CellLayout] = [:]
+    /// Words measured once per table: cells repeat them.
+    private var words: [NSAttributedString: Double] = [:]
+
+    @MainActor
+    init(cells: [[NSAttributedString]], alignments: [ColumnAlignment], theme: ThemeAttributes) {
+        self.cells = cells
+        self.alignments = alignments
+        let sample = NSAttributedString(string: "X", attributes: theme.base)
+        lineHeight = Double(CellLayout(sample, width: 1000).height.rounded(.up))
+    }
+
+    private func key(_ row: Int, _ column: Int) -> Int { row * max(alignments.count, 1) + column }
+
+    func widths(row: Int, column: Int) -> (minimum: Double, maximum: Double) {
+        let text = cells[row][column]
+        let maximum = Self.width(text)
+        var minimum = 0.0
+        let string = text.string as NSString
+        var start: Int?
+        for index in 0...string.length {
+            let blank = index == string.length || [32, 9].contains(string.character(at: index))
+            if blank, let first = start {
+                let word = text.attributedSubstring(from: NSRange(location: first, length: index - first))
+                let width = words[word] ?? Self.width(word)
+                words[word] = width
+                minimum = max(minimum, width)
+                start = nil
+            } else if !blank, start == nil {
+                start = index
+            }
+        }
+        return (min(minimum, maximum), maximum)
+    }
+
+    func height(row: Int, column: Int, width: Double) -> Double {
+        Double(layout(row: row, column: column, width: CGFloat(width)).height.rounded(.up))
+    }
+
+    /// Words are no longer needed once the grid is laid out, nor layouts made for widths the grid did not keep.
+    func forgetUnusedLayouts(keeping geometry: TableGeometry) {
+        words = [:]
+        layouts = layouts.filter { key, layout in
+            let row = key / max(alignments.count, 1)
+            let column = key % max(alignments.count, 1)
+            return geometry.wraps(row: row, column: column)
+                && layout.width == geometry.textBox(row: row, column: column).width
+        }
+    }
+
+    private func layout(row: Int, column: Int, width: CGFloat) -> CellLayout {
+        if let known = layouts[key(row, column)], known.width == width { return known }
+        let made = CellLayout(cells[row][column], width: width)
+        layouts[key(row, column)] = made
+        return made
+    }
+
+    private func line(row: Int, column: Int) -> CTLine {
+        if let known = lines[key(row, column)] { return known }
+        let made = CTLineCreateWithAttributedString(cells[row][column])
+        lines[key(row, column)] = made
+        return made
+    }
+
+    /// Where a single line starts in a box `width` wide, by its column's alignment.
+    private func lineLeft(row: Int, column: Int, width: CGFloat) -> CGFloat {
+        let free = max(0, width - CGFloat(CTLineGetTypographicBounds(line(row: row, column: column), nil, nil, nil)))
+        switch column < alignments.count ? alignments[column] : .left {
+        case .left: return 0
+        case .center: return (free / 2).rounded()
+        case .right: return free
+        }
+    }
+
+    func location(row: Int, column: Int, width: Double, at point: CGPoint) -> (caret: Int, character: Int?) {
+        if let layout = layouts[key(row, column)], layout.width == CGFloat(width) {
+            return layout.location(at: point)
+        }
+        let line = line(row: row, column: column)
+        let x = point.x - lineLeft(row: row, column: column, width: CGFloat(width))
+        var caret = CTLineGetStringIndexForPosition(line, CGPoint(x: x, y: 0))
+        if caret == kCFNotFound { caret = 0 }
         var under: Int?
-        for candidate in [insertion - 1, insertion] where candidate >= range.location && candidate < range.location + range.length {
+        let length = cells[row][column].length
+        for candidate in [caret - 1, caret] where candidate >= 0 && candidate < length {
             let start = CTLineGetOffsetForStringIndex(line, candidate, nil)
             let end = CTLineGetOffsetForStringIndex(line, candidate + 1, nil)
             if x >= min(start, end), x <= max(start, end) { under = candidate }
         }
-        return (insertion == kCFNotFound ? 0 : insertion, under)
+        return (caret, under)
+    }
+
+    func rect(row: Int, column: Int, index: Int, width: CGFloat, wraps: Bool) -> CGRect? {
+        if wraps { return layout(row: row, column: column, width: width).rect(of: index) }
+        let line = line(row: row, column: column)
+        let left = lineLeft(row: row, column: column, width: width)
+        let start = CTLineGetOffsetForStringIndex(line, index, nil)
+        let end = CTLineGetOffsetForStringIndex(line, index + 1, nil)
+        return CGRect(x: left + start, y: 0, width: max(end - start, 1), height: CGFloat(lineHeight))
+    }
+
+    func lineCount(row: Int, column: Int, width: CGFloat) -> Int {
+        CellLayout(cells[row][column], width: width).lineCount
+    }
+
+    func draw(row: Int, column: Int, in box: CGRect, wraps: Bool, context: CGContext) {
+        if wraps {
+            layout(row: row, column: column, width: box.width).draw(at: box.origin, in: context)
+            return
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        cells[row][column].draw(at: CGPoint(x: box.minX + lineLeft(row: row, column: column, width: box.width), y: box.minY))
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    static func width(_ text: NSAttributedString) -> Double {
+        guard text.length > 0 else { return 0 }
+        return CTLineGetTypographicBounds(CTLineCreateWithAttributedString(text), nil, nil, nil)
+    }
+}
+
+/// One cell's text laid out by TextKit in a box of a fixed width, with no padding.
+private final class CellLayout {
+    let width: CGFloat
+    private let storage = NSTextContentStorage()
+    private let manager = NSTextLayoutManager()
+
+    init(_ text: NSAttributedString, width: CGFloat) {
+        self.width = width
+        let container = NSTextContainer(size: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        manager.textContainer = container
+        storage.addTextLayoutManager(manager)
+        storage.attributedString = text
+        manager.ensureLayout(for: manager.documentRange)
+    }
+
+    var height: CGFloat { manager.usageBoundsForTextContainer.height }
+
+    private var fragments: [NSTextLayoutFragment] {
+        var found: [NSTextLayoutFragment] = []
+        manager.enumerateTextLayoutFragments(from: manager.documentRange.location, options: [.ensuresLayout]) {
+            found.append($0)
+            return true
+        }
+        return found
+    }
+
+    var lineCount: Int { fragments.reduce(0) { $0 + $1.textLineFragments.count } }
+
+    func draw(at origin: CGPoint, in context: CGContext) {
+        for fragment in fragments {
+            let frame = fragment.layoutFragmentFrame
+            fragment.draw(at: CGPoint(x: origin.x + frame.minX, y: origin.y + frame.minY), in: context)
+        }
+    }
+
+    /// The offset of the paragraph that `fragment` lays out, in the cell's text.
+    private func start(of fragment: NSTextLayoutFragment) -> Int {
+        guard let location = fragment.textElement?.elementRange?.location else { return 0 }
+        return storage.offset(from: storage.documentRange.location, to: location)
+    }
+
+    func location(at point: CGPoint) -> (caret: Int, character: Int?) {
+        let all = fragments
+        guard let fragment = all.first(where: { point.y < $0.layoutFragmentFrame.maxY }) ?? all.last else {
+            return (0, nil)
+        }
+        let frame = fragment.layoutFragmentFrame
+        let lines = fragment.textLineFragments
+        let y = point.y - frame.minY
+        guard let line = lines.first(where: { y < $0.typographicBounds.maxY }) ?? lines.last else { return (0, nil) }
+        let bounds = line.typographicBounds
+        let local = CGPoint(x: point.x - frame.minX - bounds.minX, y: y - bounds.minY)
+        let base = start(of: fragment)
+        let range = line.characterRange
+        var caret = line.characterIndex(for: local)
+        // Past the end of a line that breaks at a blank, the caret goes before the blank.
+        let text = storage.attributedString?.string as NSString?
+        var end = NSMaxRange(range)
+        while end > range.location, let text, [32, 9, 10].contains(text.character(at: base + end - 1)) { end -= 1 }
+        caret = min(max(caret, range.location), end)
+        var under: Int?
+        for candidate in [caret - 1, caret] where candidate >= range.location && candidate < end {
+            let x0 = line.locationForCharacter(at: candidate).x
+            let x1 = line.locationForCharacter(at: candidate + 1).x
+            if local.x >= min(x0, x1), local.x <= max(x0, x1) { under = candidate }
+        }
+        return (base + caret, under.map { base + $0 })
+    }
+
+    func rect(of index: Int) -> CGRect? {
+        for fragment in fragments {
+            let base = start(of: fragment)
+            for line in fragment.textLineFragments {
+                let range = line.characterRange
+                guard index >= base + range.location, index < base + NSMaxRange(range) else { continue }
+                let local = index - base
+                let frame = fragment.layoutFragmentFrame
+                let bounds = line.typographicBounds
+                let x0 = line.locationForCharacter(at: local).x
+                let x1 = line.locationForCharacter(at: local + 1).x
+                return CGRect(x: frame.minX + bounds.minX + min(x0, x1), y: frame.minY + bounds.minY,
+                              width: max(abs(x1 - x0), 1), height: bounds.height)
+            }
+        }
+        return nil
     }
 }
