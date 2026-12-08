@@ -1737,12 +1737,14 @@ enum SnapshotMode {
             editor.textView.displayIfNeeded()
             pages.append(clock.now - start)
         }
-        // Ten widths, each laid out and drawn, then the memory the process keeps.
+        // Ten widths twice, each laid out and drawn, and the memory the process keeps after each round.
         let before = footprint()
+        var tenWidths: UInt64 = 0
         if let window = controller.window {
             let frame = window.frame
-            for step in 1...10 {
-                window.setFrame(NSRect(x: frame.minX, y: frame.minY, width: frame.width - CGFloat(step * 30),
+            for step in 1...20 {
+                if step == 11 { tenWidths = footprint() }
+                window.setFrame(NSRect(x: frame.minX, y: frame.minY, width: frame.width - CGFloat((step - 1) % 10 * 30 + 30),
                                        height: frame.height), display: true)
                 await settle(editor)
                 editor.textView.displayIfNeeded()
@@ -1754,7 +1756,7 @@ enum SnapshotMode {
         let megabytes = { (bytes: UInt64) in String(format: "%.1f MB", Double(bytes) / 1_048_576) }
         let report = "table-3000 scroll:\n" + PerfProbe().report([], extra: [
             ("render and style the whole note", [restyle]), ("page scroll + display", pages),
-        ]) + "\nfootprint before ten widths \(megabytes(before)), after \(megabytes(after))\n"
+        ]) + "\nfootprint before resizing \(megabytes(before)), after ten widths \(megabytes(tenWidths)), after the same ten again \(megabytes(after))\n"
         print(report)
         fflush(stdout)
         try? Data(report.utf8).write(to: output.appendingPathComponent("perf-table-3000-scroll.txt"))
