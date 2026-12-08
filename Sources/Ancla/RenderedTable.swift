@@ -35,10 +35,10 @@ final class RenderedTable: @unchecked Sendable {
         self.themeGeneration = themeGeneration
         rows = key.rows
         alignments = key.alignments
-        let built = key.rows.map { row in
+        let built = key.rows.enumerated().map { index, row in
             row.enumerated().map { column, cell in
                 Self.attributed(cell, alignment: column < key.alignments.count ? key.alignments[column] : .left,
-                                theme: theme)
+                                isHeader: index == 0, theme: theme)
             }
         }
         text = CellText(cells: built, alignments: key.alignments, theme: theme)
@@ -62,7 +62,10 @@ final class RenderedTable: @unchecked Sendable {
     var width: CGFloat { CGFloat(geometry.width) }
 
     @MainActor
-    static func attributed(_ cell: TableCell, alignment: ColumnAlignment, theme: ThemeAttributes) -> NSAttributedString {
+    /// The cell's text with its styles; the header's text is bold throughout, so its columns are measured bold.
+    static func attributed(
+        _ cell: TableCell, alignment: ColumnAlignment, isHeader: Bool = false, theme: ThemeAttributes
+    ) -> NSAttributedString {
         let paragraph = theme.bodyParagraph.mutableCopy() as! NSMutableParagraphStyle
         paragraph.lineBreakMode = .byWordWrapping
         switch alignment {
@@ -88,6 +91,12 @@ final class RenderedTable: @unchecked Sendable {
                 text.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: trait), range: part)
             }
         }
+        if isHeader, length > 0 {
+            text.enumerateAttribute(.font, in: NSRange(location: 0, length: length)) { value, part, _ in
+                guard let font = value as? NSFont else { return }
+                text.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), range: part)
+            }
+        }
         each({ $0 == .strikethrough }) { range, _ in
             text.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
         }
@@ -105,7 +114,7 @@ final class RenderedTable: @unchecked Sendable {
 
     // MARK: Drawing
 
-    /// Draws row `row` with its top-left corner at `origin`, in flipped coordinates: the header on the code
+    /// Draws row `row` with its top-left corner at `origin`, in flipped coordinates: the header in bold on the code
     /// background, the rules around every cell, and the cells' text. Nothing is drawn right of `limit`.
     func drawRow(_ row: Int, at origin: CGPoint, limit: CGFloat, in context: CGContext) {
         dispatchPrecondition(condition: .onQueue(.main))

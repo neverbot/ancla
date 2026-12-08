@@ -76,6 +76,22 @@ private struct CharacterMeasure: TableTextLocating {
     }
 }
 
+/// Measures the first row twice as wide, as a bolder face would.
+private struct WideHeaderMeasure: TableTextMeasuring {
+    let base: CharacterMeasure
+    var lineHeight: Double { base.lineHeight }
+
+    func widths(row: Int, column: Int) -> (minimum: Double, maximum: Double) {
+        let widths = base.widths(row: row, column: column)
+        let scale = row == 0 ? 2.0 : 1.0
+        return (widths.minimum * scale, widths.maximum * scale)
+    }
+
+    func height(row: Int, column: Int, width: Double) -> Double {
+        base.height(row: row, column: column, width: row == 0 ? width / 2 : width)
+    }
+}
+
 @Suite struct TableGeometryTests {
     let padding = TableGeometry.Padding(horizontal: 2, vertical: 1)
 
@@ -91,6 +107,18 @@ private struct CharacterMeasure: TableTextLocating {
         // Two columns and three rules.
         #expect(table.width == 17)
         #expect(table.rowHeights == [12, 12])
+    }
+
+    @Test func aWiderHeaderFaceWidensItsColumn() {
+        let cells = [["ab", "x"], ["abc", "y"]]
+        let plain = geometry(cells, available: 100)
+        let bold = TableGeometry(rows: 2, columns: 2, available: 100, padding: padding, rule: 1,
+                                 measuring: WideHeaderMeasure(base: CharacterMeasure(cells: cells)))
+        // Plain, the body's three characters set the width; bold, the header's two take four points.
+        let plainFirst = plain.columnWidths[0]
+        let boldFirst = bold.columnWidths[0]
+        #expect(plainFirst == 7)
+        #expect(boldFirst == 8)
     }
 
     @Test func aTableThatFitsIsNotStretched() {
