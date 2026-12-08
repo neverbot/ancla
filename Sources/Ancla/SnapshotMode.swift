@@ -1557,7 +1557,9 @@ enum SnapshotMode {
                 ("table-3000-after", "table-3000", "The en", false, false),
                 ("table-3000-inside", "table-3000", "| 1500", true, false),
             ]
-            for run in runs {
+            // `ANCLA_PERF=tables` skips the typing runs.
+            let typing = ProcessInfo.processInfo.environment["ANCLA_PERF"] != "tables"
+            for run in runs where typing {
                 workspace.openNote(path: "\(run.note).md")
                 guard let editor = workspace.windows["\(run.note).md"]?.editor else { continue }
                 editor.setMode(run.source ? .source : .styled)
@@ -1592,6 +1594,9 @@ enum SnapshotMode {
         let inside = text.range(of: "| 20 |").location + 2
         let outside = text.range(of: "The end").location + 2
         await show(controller, from: "| 10 |", caret: nil)
+        let probe = PerfProbe()
+        PerfProbe.shared = probe
+        defer { PerfProbe.shared = nil }
         let clock = ContinuousClock()
         var entering: [Duration] = []
         var leaving: [Duration] = []
@@ -1617,12 +1622,12 @@ enum SnapshotMode {
             textView.displayIfNeeded()
             if edits { leavingEdited.append(clock.now - start) } else { leaving.append(clock.now - start) }
         }
-        let probe = PerfProbe()
-        let report = "\(note) caret:\n" + probe.report([], extra: [
+        let report = "\(note) caret:\n" + probe.report(["table content", "table layout or lookup", "table attributes"], extra: [
             ("caret into the table + display", entering), ("caret out of the table + display", leaving),
             ("caret out after typing in it + display", leavingEdited),
         ]) + "\n"
         print(report)
+        fflush(stdout)
         try? Data(report.utf8).write(to: output.appendingPathComponent("perf-\(note)-caret.txt"))
     }
 
@@ -1636,10 +1641,13 @@ enum SnapshotMode {
         let editor = controller.editor
         await settle(editor)
         let clock = ContinuousClock()
+        var applied = false
+        editor.onApply = { _ in applied = true }
         let full = clock.now
         editor.renderAll()
-        await settle(editor)
+        await waitUntil(seconds: 10) { applied }
         let restyle = clock.now - full
+        editor.onApply = nil
         let clip = scrollView.contentView
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: -scrollView.contentInsets.top))
         scrollView.reflectScrolledClipView(clip)
@@ -1655,6 +1663,7 @@ enum SnapshotMode {
             ("render and style the whole note", [restyle]), ("page scroll + display", pages),
         ]) + "\n"
         print(report)
+        fflush(stdout)
         try? Data(report.utf8).write(to: output.appendingPathComponent("perf-table-3000-scroll.txt"))
     }
 

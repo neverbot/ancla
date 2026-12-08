@@ -2,12 +2,13 @@
 import AppKit
 
 /// Development aid: with `ANCLA_PERF=1` in snapshot mode, types into the middle of a long note, a long table and a
-/// long code block, and writes how long each part of a keystroke takes to `<snapshot dir>/perf-<note>.txt`. Timings
+/// long code block, and writes how long each part of a keystroke takes to `<snapshot dir>/perf-<note>.txt`, then
+/// times the caret entering and leaving tables and scrolling a long one; `ANCLA_PERF=tables` times only those. Timings
 /// come from an optimised build with the development aids compiled in:
 /// `scripts/build.sh -c release --product Ancla -Xswiftc -DANCLA_DEVELOPMENT`.
 @MainActor
 final class PerfProbe {
-    nonisolated static var isRequested: Bool { ProcessInfo.processInfo.environment["ANCLA_PERF"] == "1" }
+    nonisolated static var isRequested: Bool { ["1", "tables"].contains(ProcessInfo.processInfo.environment["ANCLA_PERF"]) }
 
     /// Set while the probe runs.
     static var shared: PerfProbe?

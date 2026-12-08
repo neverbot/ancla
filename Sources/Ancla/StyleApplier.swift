@@ -374,9 +374,17 @@ final class StyleApplier {
             + (prefix.length > 0 ? storage.attributedSubstring(from: prefix).size().width : 0)
         let available = max(1, columnWidth - indent)
         let checks = rendering.linkChecks
+        #if ANCLA_DEVELOPMENT
+        let clock = ContinuousClock()
+        var start = clock.now
+        #endif
         let content = TableContent(table, plan: rendering.plan, text: text) { index in
             index < checks.count && checks[index]?.problem != nil
         }
+        #if ANCLA_DEVELOPMENT
+        PerfProbe.shared?.record("table content", clock.now - start)
+        start = clock.now
+        #endif
         let key = TableKey(content: content.layoutKey, available: available)
         let grid: RenderedTable
         if let known = renderedTables[key] {
@@ -386,26 +394,54 @@ final class StyleApplier {
             grid = RenderedTable(content.layoutKey, available: available, theme: theme)
             renderedTables[key] = grid
         }
-        storage.addAttributes(
-            [.font: theme.hiddenFont, .foregroundColor: NSColor.clear, .paragraphStyle: theme.collapsedParagraph],
-            range: lines)
-        // Lines and backgrounds would still be drawn under the hidden characters; links stay for clicks in cells.
-        for key in [NSAttributedString.Key.underlineStyle, .strikethroughStyle, .anclaCodeSpan] {
-            storage.removeAttribute(key, range: lines)
+        #if ANCLA_DEVELOPMENT
+        PerfProbe.shared?.record("table layout or lookup", clock.now - start)
+        start = clock.now
+        defer { PerfProbe.shared?.record("table attributes", clock.now - start) }
+        #endif
+        // Every line is set whole, in one write: hidden characters, no lines or backgrounds drawn under them. Links
+        // are written back for clicks in cells.
+        var links: [(range: NSRange, index: Any)] = []
+        storage.enumerateAttribute(.anclaLink, in: lines) { value, range, _ in
+            if let value { links.append((range, value)) }
         }
-        for (row, start) in content.rowLines.enumerated() where start < text.length {
-            let line = text.paragraphRange(for: NSRange(location: start, length: 0))
-            let isFirst = row == 0
-            let isLast = row == content.rowLines.count - 1
-            let top = isFirst ? RenderedTable.margin : 0
-            let paragraph = theme.collapsedParagraph.mutableCopy() as! NSMutableParagraphStyle
-            paragraph.paragraphSpacingBefore = top + grid.blockHeight(row)
-            if isLast { paragraph.paragraphSpacing = RenderedTable.margin }
-            storage.addAttributes([
-                .paragraphStyle: paragraph,
-                .anclaBlock: TableRowDecoration(table: grid, row: row, top: top, indent: indent),
-            ], range: line)
+        let hidden: [NSAttributedString.Key: Any] = [.font: theme.hiddenFont, .foregroundColor: NSColor.clear]
+        var styles: [CGFloat: NSParagraphStyle] = [:]
+        var rows = content.rowLines.makeIterator()
+        var nextRow = rows.next()
+        var row = 0
+        var location = lines.location
+        while location < NSMaxRange(lines) {
+            let line = text.paragraphRange(for: NSRange(location: location, length: 0))
+            var attributes = hidden
+            if let start = nextRow, start >= line.location, start < NSMaxRange(line) {
+                let isFirst = row == 0
+                let isLast = row == content.rowLines.count - 1
+                let top = isFirst ? RenderedTable.margin : 0
+                let before = top + grid.blockHeight(row)
+                if isLast {
+                    let paragraph = theme.collapsedParagraph.mutableCopy() as! NSMutableParagraphStyle
+                    paragraph.paragraphSpacingBefore = before
+                    paragraph.paragraphSpacing = RenderedTable.margin
+                    attributes[.paragraphStyle] = paragraph
+                } else if let known = styles[before] {
+                    attributes[.paragraphStyle] = known
+                } else {
+                    let paragraph = theme.collapsedParagraph.mutableCopy() as! NSMutableParagraphStyle
+                    paragraph.paragraphSpacingBefore = before
+                    styles[before] = paragraph
+                    attributes[.paragraphStyle] = paragraph
+                }
+                attributes[.anclaBlock] = TableRowDecoration(table: grid, row: row, top: top, indent: indent)
+                row += 1
+                nextRow = rows.next()
+            } else {
+                attributes[.paragraphStyle] = theme.collapsedParagraph
+            }
+            storage.setAttributes(attributes, range: line)
+            location = NSMaxRange(line)
         }
+        for link in links { storage.addAttribute(.anclaLink, value: link.index, range: link.range) }
     }
 
     private func styleRun(_ run: StyleRun, part: NSRange, rendering: EditorRendering, storage: NSTextStorage) {
