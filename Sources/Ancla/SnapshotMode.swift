@@ -362,7 +362,17 @@ enum SnapshotMode {
                     check(frames == count, "frame-\(place)-\(name)", "\(count) frame(s) drawn, found \(frames)")
                 }
             }
-        }
+        } + [
+            // Select All shows every block as markdown and frames none of them.
+            note("frame-select-all", "frames.md") { controller in
+                caret(in: controller, after: "Roses", offset: 2)
+                await settle(controller.editor)
+                controller.editor.textView.selectAll(nil)
+                await settle(controller.editor)
+                let frames = controller.editor.textView.editingFrames.count
+                check(frames == 0, "frame-select-all", "no frame drawn, found \(frames)")
+            },
+        ]
     }
 
     private static var tables: [Step] {

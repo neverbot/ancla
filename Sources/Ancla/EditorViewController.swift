@@ -1346,7 +1346,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     static let editingFrameSides: CGFloat = 6
     static let editingFrameEnds: CGFloat = 4
 
-    /// Frames the blocks that show as their markdown because the selection is in them, from the applied rendering.
+    /// Frames the block that shows as its markdown because the selection is in it, from the applied rendering: only
+    /// when the whole selection lies in that one block (a selection across blocks, such as Select All, frames none).
     /// Kept as they are while a newer rendering is pending; none in the source view.
     private func updateEditingFrame() {
         guard mode == .styled, !showsSource, let storage = textView.textStorage else {
@@ -1357,9 +1358,11 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
               rendering.utf16Length == storage.length
         else { return }
         let paths = rendering.imagePaths
-        let blocks = EditingFrame.blocks(
-            in: rendering.plan, text: storage.string as NSString, revealed: RevealedLines(appliedRevealed),
+        let text = storage.string as NSString
+        let shown = EditingFrame.blocks(
+            in: rendering.plan, text: text, revealed: RevealedLines(appliedRevealed),
             heldTables: applier.heldTables, isDrawn: { $0 < paths.count && paths[$0] != nil })
+        let blocks = EditingFrame.editing(shown, selected: appliedRevealed, text: text)
         let theme = applier.theme
         let fill = theme.paper.blended(withFraction: 0.4, of: theme.code) ?? theme.code
         textView.setEditingFrames(blocks.compactMap { block in

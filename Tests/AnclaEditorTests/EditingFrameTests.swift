@@ -89,4 +89,49 @@ import Testing
         let kinds = blocks.map(\.kind)
         #expect(kinds == [.table])
     }
+
+    /// The blocks framed for a selection of `selected`, ranges of `markdown`, as `updateEditingFrame` asks for them.
+    func editing(_ markdown: String, selected: [NSRange]) -> [String] {
+        let text = markdown as NSString
+        let lines = selected.map { UTF16Range(text.lineRange(for: $0)) }
+        let shown = EditingFrame.blocks(
+            in: plan(markdown), text: text, revealed: RevealedLines(lines), isDrawn: { _ in true })
+        return EditingFrame.editing(shown, selected: lines, text: text).map { text.substring(with: $0.lines.nsRange) }
+    }
+
+    let twoBlocks = "intro\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\ncode\n\nmore\n```\n\nafter\n"
+
+    @Test func aSelectionOverEveryBlockFramesNone() {
+        let all = NSRange(location: 0, length: (twoBlocks as NSString).length)
+        let framed = editing(twoBlocks, selected: [all])
+        #expect(framed.isEmpty)
+    }
+
+    @Test func aSelectionFromABlockIntoTheTextAroundItFramesNone() {
+        let text = twoBlocks as NSString
+        let start = text.range(of: "| 1").location
+        let end = text.range(of: "after").location
+        let framed = editing(twoBlocks, selected: [NSRange(location: start, length: end - start)])
+        #expect(framed.isEmpty)
+    }
+
+    @Test func aSelectionInsideOneBlockFramesIt() {
+        let text = twoBlocks as NSString
+        let start = text.range(of: "code").location
+        let end = NSMaxRange(text.range(of: "more"))
+        let framed = editing(twoBlocks, selected: [NSRange(location: start, length: end - start)])
+        #expect(framed == ["```\ncode\n\nmore\n```"])
+    }
+
+    @Test func aCaretFramesTheBlockItIsIn() {
+        let text = twoBlocks as NSString
+        let table = editing(twoBlocks, selected: [NSRange(location: text.range(of: "| 1").location, length: 0)])
+        #expect(table == ["| a | b |\n|---|---|\n| 1 | 2 |"])
+        // The empty line inside the code block.
+        let blank = NSMaxRange(text.range(of: "code\n"))
+        let code = editing(twoBlocks, selected: [NSRange(location: blank, length: 0)])
+        #expect(code == ["```\ncode\n\nmore\n```"])
+        let outside = editing(twoBlocks, selected: [NSRange(location: text.range(of: "after").location, length: 0)])
+        #expect(outside.isEmpty)
+    }
 }

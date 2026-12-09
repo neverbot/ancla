@@ -59,6 +59,22 @@ public enum EditingFrame {
         return found.sorted { $0.lines.location < $1.lines.location }
     }
 
+    /// The block of `blocks` that holds every line of `selected`, the selection's line ranges (line breaks
+    /// included); none when the selection reaches past one block, into another block or the text around it.
+    public static func editing(_ blocks: [FramedBlock], selected: [UTF16Range], text: NSString) -> [FramedBlock] {
+        guard !selected.isEmpty else { return [] }
+        let lineBreak: (unichar) -> Bool = { $0 == 10 || $0 == 13 }
+        let spans = selected.map { range -> UTF16Range in
+            var end = min(range.end, text.length)
+            while end > range.location, lineBreak(text.character(at: end - 1)) { end -= 1 }
+            return UTF16Range(location: range.location, length: max(end - range.location, 0))
+        }
+        let holding = blocks.first { block in
+            spans.allSatisfy { $0.location >= block.lines.location && $0.end <= block.lines.end }
+        }
+        return holding.map { [$0] } ?? []
+    }
+
     /// Whether the math span `range` opens with `$$` and has its lines to itself.
     static func isDisplayMath(_ range: UTF16Range, in text: NSString) -> Bool {
         guard range.length >= 4, range.end <= text.length else { return false }
