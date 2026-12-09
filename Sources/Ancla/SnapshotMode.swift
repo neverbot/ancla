@@ -372,6 +372,22 @@ enum SnapshotMode {
                 let frames = controller.editor.textView.editingFrames.count
                 check(frames == 0, "frame-select-all", "no frame drawn, found \(frames)")
             },
+            // A line break typed in a code block grows its frame before the new text's rendering lands.
+            note("frame-code-return", "frames.md") { controller in
+                let editor = controller.editor
+                let line = "for bed in beds { water(bed, litres: 4) }"
+                caret(in: controller, after: line, offset: (line as NSString).length)
+                await settle(editor)
+                let before = editor.textView.editingFrames.first?.rect.height ?? 0
+                editor.textView.insertNewline(nil)
+                editor.textView.displayIfNeeded()
+                let typed = editor.textView.editingFrames.first?.rect.height ?? 0
+                await settle(editor)
+                let rendered = editor.textView.editingFrames.first?.rect.height ?? 0
+                print("snapshot: frame-code-return: frame \(before) high, \(typed) once typed, \(rendered) rendered")
+                check(typed > before && abs(typed - rendered) < 0.5, "frame-code-return",
+                      "the frame grows with the line break")
+            },
         ]
     }
 

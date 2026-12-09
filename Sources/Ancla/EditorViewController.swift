@@ -86,6 +86,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.onMarkedTextEnded = { [weak self] in self?.markedTextEnded() }
         textView.revealTableAt = { [weak self] point in self?.revealTable(at: point) }
         textView.onMouseSelection = { [weak self] began in self?.mouseSelection(began: began) }
+        textView.onWillDraw = { [weak self] in self?.editingFramesFollowEdit() }
         session.onNoticeBarChange = { [weak self] in self?.showNoticeBar() }
         textView.linkAt = { [weak self] point in self?.link(at: point) }
         textView.followLink = { [weak self] hit, command in self?.follow(hit, newWindow: command) }
@@ -1294,6 +1295,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let moved = pendingEdits?.adjusted(forEdit: edited, delta: delta)
         pendingEdits = moved?.union(edited) ?? edited
         appliedRevealed = appliedRevealed.map { $0.adjusted(forEdit: edited, delta: delta) }
+        if !framedBlocks.isEmpty {
+            framedBlocks = EditingFrame.adjusted(framedBlocks, forEdit: edited, delta: delta)
+            framesNeedEdit = true
+        }
         if let line = pendingTopLine, line > edited.location {
             pendingTopLine = line >= edited.end - delta ? line + delta : edited.location
         }
@@ -1346,11 +1351,18 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     static let editingFrameSides: CGFloat = 6
     static let editingFrameEnds: CGFloat = 4
 
+    /// The blocks framed, moved by the edits made since the rendering they were found in.
+    private var framedBlocks: [FramedBlock] = []
+    /// An edit moved `framedBlocks` since their frames were drawn.
+    private var framesNeedEdit = false
+
     /// Frames the block that shows as its markdown because the selection is in it, from the applied rendering: only
     /// when the whole selection lies in that one block (a selection across blocks, such as Select All, frames none).
     /// Kept as they are while a newer rendering is pending; none in the source view.
     private func updateEditingFrame() {
         guard mode == .styled, !showsSource, let storage = textView.textStorage else {
+            framedBlocks = []
+            framesNeedEdit = false
             textView.setEditingFrames([])
             return
         }
@@ -1362,10 +1374,28 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let shown = EditingFrame.blocks(
             in: rendering.plan, text: text, revealed: RevealedLines(appliedRevealed),
             heldTables: applier.heldTables, isDrawn: { $0 < paths.count && paths[$0] != nil })
-        let blocks = EditingFrame.editing(shown, selected: appliedRevealed, text: text)
+        framedBlocks = EditingFrame.editing(shown, selected: appliedRevealed, text: text)
+        framesNeedEdit = false
+        drawEditingFrames()
+    }
+
+    /// Draws the frames of the framed blocks moved by an edit, before the page shows the edit: a line break typed in
+    /// a block grows its frame at once, ahead of the rendering of the new text.
+    private func editingFramesFollowEdit() {
+        guard framesNeedEdit else { return }
+        framesNeedEdit = false
+        guard mode == .styled, !showsSource, let storage = textView.textStorage,
+              framedBlocks.allSatisfy({ $0.lines.end <= storage.length })
+        else { return }
+        // The lines after the edit take their new places in the viewport's layout.
+        textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
+        drawEditingFrames()
+    }
+
+    private func drawEditingFrames() {
         let theme = applier.theme
         let fill = theme.paper.blended(withFraction: 0.4, of: theme.code) ?? theme.code
-        textView.setEditingFrames(blocks.compactMap { block in
+        textView.setEditingFrames(framedBlocks.compactMap { block in
             guard let rect = editingFrameRect(block) else { return nil }
             return EditorTextView.EditingFrameLook(
                 rect: rect, fill: block.kind == .code ? nil : fill, border: theme.muted)

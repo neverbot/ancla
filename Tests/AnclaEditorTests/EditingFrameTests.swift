@@ -134,4 +134,28 @@ import Testing
         let outside = editing(twoBlocks, selected: [NSRange(location: text.range(of: "after").location, length: 0)])
         #expect(outside.isEmpty)
     }
+
+    @Test func aReturnInsideABlockGrowsItsFrameAndMovesTheOnesAfter() {
+        let blocks = [
+            FramedBlock(lines: UTF16Range(location: 0, length: 10), kind: .code),
+            FramedBlock(lines: UTF16Range(location: 20, length: 5), kind: .table),
+        ]
+        // A line break typed at offset 4.
+        let typed = EditingFrame.adjusted(blocks, forEdit: UTF16Range(location: 4, length: 1), delta: 1)
+        let lines = typed.map(\.lines)
+        #expect(lines == [UTF16Range(location: 0, length: 11), UTF16Range(location: 21, length: 5)])
+    }
+
+    @Test func aLineBreakTypedAfterABlockLeavesItsFrame() {
+        let blocks = [FramedBlock(lines: UTF16Range(location: 0, length: 10), kind: .code)]
+        let typed = EditingFrame.adjusted(blocks, forEdit: UTF16Range(location: 10, length: 1), delta: 1)
+        let lines = typed.map(\.lines)
+        #expect(lines == [UTF16Range(location: 0, length: 10)])
+    }
+
+    @Test func aBlockTheEditRemovesIsDropped() {
+        let blocks = [FramedBlock(lines: UTF16Range(location: 5, length: 10), kind: .table)]
+        let deleted = EditingFrame.adjusted(blocks, forEdit: UTF16Range(location: 2, length: 0), delta: -15)
+        #expect(deleted.isEmpty)
+    }
 }

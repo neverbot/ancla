@@ -75,6 +75,16 @@ public enum EditingFrame {
         return holding.map { [$0] } ?? []
     }
 
+    /// `blocks` moved by an edit that replaced the characters now at `edited`, changing the text's length by
+    /// `delta`: blocks after it move, a block the edit falls in grows or shrinks with it, and a block the edit
+    /// removed is dropped.
+    public static func adjusted(_ blocks: [FramedBlock], forEdit edited: UTF16Range, delta: Int) -> [FramedBlock] {
+        blocks.compactMap { block in
+            let lines = block.lines.adjusted(forEdit: edited, delta: delta)
+            return lines.length > 0 ? FramedBlock(lines: lines, kind: block.kind) : nil
+        }
+    }
+
     /// Whether the math span `range` opens with `$$` and has its lines to itself.
     static func isDisplayMath(_ range: UTF16Range, in text: NSString) -> Bool {
         guard range.length >= 4, range.end <= text.length else { return false }

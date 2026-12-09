@@ -85,6 +85,8 @@ final class EditorTextView: NSTextView {
     var onTextChange: (() -> Void)?
     /// The mouse went down in the text, before the click is handled.
     var onMouseDown: (() -> Void)?
+    /// The view is about to draw: the last moment to move what it draws behind the text.
+    var onWillDraw: (() -> Void)?
     /// Escape was pressed; returns true when it was used, and the text view then ignores it.
     var onEscape: (() -> Bool)?
 
@@ -261,6 +263,11 @@ final class EditorTextView: NSTextView {
         let wasMarked = hasMarkedText()
         super.insertText(string, replacementRange: replacementRange)
         if wasMarked, !hasMarkedText() { onMarkedTextEnded?() }
+    }
+
+    override func viewWillDraw() {
+        onWillDraw?()
+        super.viewWillDraw()
     }
 
     override func didChangeText() {
