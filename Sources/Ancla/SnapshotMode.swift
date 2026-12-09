@@ -64,7 +64,7 @@ enum SnapshotMode {
         start + editing + blocks + frames + tables + scrolling + source + links + panels + quickOpen + watching + encodings + looks + git + gitAccount
             + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
-            + (ProcessInfo.processInfo.environment["ANCLA_MEMORY"] == "1" ? [memory] : [])
+            + (memoryNote != nil ? [memory] : [])
     }
 
     private static var start: [Step] { [
@@ -434,6 +434,20 @@ enum SnapshotMode {
                 },
             ]
         } + [
+            // A long table of wrapped cells drawn after every page of it was drawn once: its cells come back as they
+            // were first drawn.
+            note("tables-wide-scrolled", "wide-table.md") { controller in
+                await scrollThrough(controller)
+                await show(controller, from: "| 250 |", caret: nil)
+                let storage = controller.editor.textView.textStorage
+                let row = (controller.editor.textView.string as NSString).range(of: "| 250 |").location
+                let decoration = row == NSNotFound ? nil
+                    : storage?.attribute(.anclaBlock, at: row, effectiveRange: nil) as? TableRowDecoration
+                let kept = decoration?.table?.keptCells
+                print("snapshot: tables-wide-scrolled: cells kept \(kept.map { "\($0.texts) texts, \($0.layouts) layouts" } ?? "none")")
+                check(kept.map { $0.texts <= 512 && $0.layouts <= 256 } ?? false, "tables-wide-scrolled",
+                      "a table keeps only its cells drawn lately")
+            },
             // A click in a drawn cell puts the caret in that cell's source and shows the table as its rows; the
             // caret leaving draws the grid again.
             note("tables-cell-clicked", "tables.md") { controller in
@@ -2081,13 +2095,52 @@ enum SnapshotMode {
         try? Data(report.utf8).write(to: output.appendingPathComponent("perf-table-3000-scroll.txt"))
     }
 
-    /// With `ANCLA_MEMORY=1`: the long note open and left alone for ten seconds, then the memory the process uses.
+    /// The note the memory step opens: `ANCLA_MEMORY=1` opens the long note, `ANCLA_MEMORY=<name>` the fixture
+    /// `<name>.md` (`table-3000`, `wide-table-3000`, each also with `-plain`), and `ANCLA_MEMORY=<name>:source`
+    /// shows it as plain markdown.
+    nonisolated static var memoryNote: (path: String, source: Bool)? {
+        guard let value = ProcessInfo.processInfo.environment["ANCLA_MEMORY"], !value.isEmpty else { return nil }
+        if value == "1" { return ("long.md", false) }
+        let source = value.hasSuffix(":source")
+        return ((source ? String(value.dropLast(7)) : value) + ".md", source)
+    }
+
+    /// With `ANCLA_MEMORY` set: a note open and left alone for ten seconds, then the memory the process uses.
     private static var memory: Step {
-        note("memory", "long.md", snaps: false) { _ in
+        let (path, source) = memoryNote ?? ("long.md", false)
+        return note("memory", path, snaps: false) { controller in
+            if source { controller.editor.setMode(.source) }
+            await settle(controller.editor)
+            let opened = footprint()
+            await scrollThrough(controller)
+            let scrolled = footprint()
+            print("snapshot: memory: idle for 10 s")
+            fflush(stdout)
             try? await Task.sleep(for: .seconds(10))
             let megabytes = { (bytes: UInt64) in String(format: "%.1f MB", Double(bytes) / 1_048_576) }
-            print("snapshot: memory: long.md open, idle 10 s: footprint \(megabytes(footprint()))")
+            var heap = malloc_statistics_t()
+            malloc_zone_statistics(nil, &heap)
+            print("snapshot: memory: \(path)\(source ? " as source" : "") open: footprint \(megabytes(opened)), "
+                  + "scrolled through: \(megabytes(scrolled)), idle 10 s: \(megabytes(footprint())), "
+                  + "heap in use \(megabytes(UInt64(heap.size_in_use)))")
+            fflush(stdout)
         }
+    }
+
+    /// Draws every page of the note once, from the top down, then goes back to the top.
+    private static func scrollThrough(_ controller: NoteWindowController) async {
+        guard let scrollView = controller.editor.textView.enclosingScrollView else { return }
+        let clip = scrollView.contentView
+        let top = -scrollView.contentInsets.top
+        while clip.bounds.maxY < controller.editor.textView.frame.maxY {
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + clip.bounds.height))
+            scrollView.reflectScrolledClipView(clip)
+            controller.editor.textView.displayIfNeeded()
+        }
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: top))
+        scrollView.reflectScrolledClipView(clip)
+        controller.editor.textView.displayIfNeeded()
+        await settle(controller.editor)
     }
 
     /// The memory the process uses, as Activity Monitor counts it.

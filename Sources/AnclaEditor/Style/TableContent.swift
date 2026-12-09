@@ -20,7 +20,46 @@ public struct TableCell: Hashable, Sendable {
     public let spans: [Span]
     /// For each UTF-16 offset of `text`, and for its end, the offset of that character in the source counted from
     /// the start of the row's line.
-    public let sourceOffsets: [Int]
+    public let sourceOffsets: SourceOffsets
+}
+
+/// Offsets that mostly count up by one, as a cell's characters do in its source: kept as the first offset and the
+/// places where the count jumps, so a cell whose characters all follow each other allocates nothing.
+public struct SourceOffsets: RandomAccessCollection, Hashable, Sendable {
+    /// From index `index` on, offsets count up from `offset`.
+    private struct Jump: Hashable, Sendable {
+        let index: Int
+        let offset: Int
+    }
+
+    private let first: Int
+    private let jumps: [Jump]
+    public let endIndex: Int
+    public var startIndex: Int { 0 }
+
+    public init(_ offsets: [Int]) {
+        first = offsets.first ?? 0
+        endIndex = offsets.count
+        var jumps: [Jump] = []
+        for index in offsets.indices.dropFirst() where offsets[index] != offsets[index - 1] + 1 {
+            jumps.append(Jump(index: index, offset: offsets[index]))
+        }
+        self.jumps = jumps
+    }
+
+    public subscript(position: Int) -> Int {
+        precondition(position >= 0 && position < endIndex, "offset index out of range")
+        // The last jump at or before `position`.
+        var low = 0
+        var high = jumps.count
+        while low < high {
+            let middle = (low + high) / 2
+            if jumps[middle].index <= position { low = middle + 1 } else { high = middle }
+        }
+        guard low > 0 else { return first + position }
+        let jump = jumps[low - 1]
+        return jump.offset + position - jump.index
+    }
 }
 
 /// A table's cells as the grid shows them: one row per header or body row, each with one cell per column of the
@@ -65,7 +104,7 @@ public struct TableContent: Sendable {
             lines.append(line)
             rows.append((0..<columns).map { column in
                 guard column < cells.count else {
-                    return TableCell(text: "", spans: [], sourceOffsets: [max(rowEnd - line, 0)])
+                    return TableCell(text: "", spans: [], sourceOffsets: SourceOffsets([max(rowEnd - line, 0)]))
                 }
                 return Self.cell(cells[column], line: line, text: text, markers: markers, styled: styled)
             })
@@ -177,6 +216,6 @@ public struct TableContent: Sendable {
         }
         return TableCell(
             text: String(utf16CodeUnits: kept, count: kept.count), spans: spans,
-            sourceOffsets: sources.map { $0 - line })
+            sourceOffsets: SourceOffsets(sources.map { $0 - line }))
     }
 }

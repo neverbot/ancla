@@ -43,8 +43,8 @@ public struct TableGeometry: Equatable, Sendable {
     public let columnWidths: [Double]
     /// Each row's height, padding included, rules excluded.
     public let rowHeights: [Double]
-    /// The height of each cell's text, by row and column.
-    public let textHeights: [[Double]]
+    /// The height of each cell's text, row after row.
+    private let textHeights: [Double]
     /// One line of text.
     public let lineHeight: Double
     public let padding: Padding
@@ -89,20 +89,18 @@ public struct TableGeometry: Equatable, Sendable {
 
         lineHeight = measuring.lineHeight
         var heights: [Double] = []
-        var texts: [[Double]] = []
+        var texts = [Double](repeating: measuring.lineHeight, count: rows * columns)
         heights.reserveCapacity(rows)
-        texts.reserveCapacity(rows)
         for row in 0..<rows {
             var tallest = measuring.lineHeight
-            var line = [Double](repeating: measuring.lineHeight, count: columns)
             for column in 0..<columns {
                 let text = max(1, widths[column] - sides)
                 // A cell that fits on one line needs no breaking.
                 guard measured[row][column].maximum > text else { continue }
-                line[column] = measuring.height(row: row, column: column, width: text)
-                tallest = max(tallest, line[column])
+                let height = measuring.height(row: row, column: column, width: text)
+                texts[row * columns + column] = height
+                tallest = max(tallest, height)
             }
-            texts.append(line)
             heights.append((tallest + 2 * padding.vertical).rounded(.up))
         }
         rowHeights = heights
@@ -143,9 +141,14 @@ public struct TableGeometry: Equatable, Sendable {
         return max(0, columnWidths.count - 1)
     }
 
+    /// The height of the cell's text.
+    public func textHeight(row: Int, column: Int) -> Double {
+        textHeights[row * columnWidths.count + column]
+    }
+
     /// Whether the cell's text takes more than one line.
     public func wraps(row: Int, column: Int) -> Bool {
-        textHeights[row][column] > lineHeight
+        textHeight(row: row, column: column) > lineHeight
     }
 
     /// Where the text of a cell sits in its row, inside the padding and centred vertically. The row's top rule is at
@@ -153,7 +156,7 @@ public struct TableGeometry: Equatable, Sendable {
     public func textBox(row: Int, column: Int) -> CGRect {
         let left = columnLeft(column) + padding.horizontal
         let width = max(1, columnWidths[column] - 2 * padding.horizontal)
-        let height = textHeights[row][column]
+        let height = textHeight(row: row, column: column)
         let room = rowHeights[row] - 2 * padding.vertical
         let top = rule + padding.vertical + max(0, (room - height) / 2)
         return CGRect(x: left, y: top, width: width, height: height)
@@ -165,7 +168,7 @@ public struct TableGeometry: Equatable, Sendable {
     public func source(
         in rows: [[TableCell]], row: Int, at point: CGPoint, locating: some TableTextLocating
     ) -> (caret: Int, character: Int?)? {
-        guard row < rows.count, row < textHeights.count, !columnWidths.isEmpty else { return nil }
+        guard row < rows.count, row < rowHeights.count, !columnWidths.isEmpty else { return nil }
         let column = self.column(at: Double(point.x))
         guard column < rows[row].count else { return nil }
         let offsets = rows[row][column].sourceOffsets

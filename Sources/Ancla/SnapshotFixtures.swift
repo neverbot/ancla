@@ -7,8 +7,12 @@ enum SnapshotFixtures {
     /// Writes a small notes folder at `<directory>/fixture`, replacing any earlier one, and returns it.
     static func makeFolder(in directory: URL) throws -> URL {
         // The performance run also types into a note of a megabyte.
-        let huge = PerfProbe.isRequested
-            ? ["huge.md": longNote(kilobytes: 1024), "table-3000.md": longTable(rows: 3000)] : [:]
+        // The memory run opens the long table, the same lines with no delimiter row, or the long note.
+        let huge = PerfProbe.isRequested || SnapshotMode.memoryNote != nil
+            ? ["huge.md": longNote(kilobytes: 1024), "table-3000.md": longTable(rows: 3000),
+               "table-3000-plain.md": longTable(rows: 3000, delimited: false),
+               "wide-table-3000.md": wideTable(rows: 3000),
+               "wide-table-3000-plain.md": wideTable(rows: 3000, delimited: false)] : [:]
         _ = try make(at: directory.appendingPathComponent("fixture", isDirectory: true), notes: huge.merging([
             "readme.md": """
                 ---
@@ -334,9 +338,10 @@ enum SnapshotFixtures {
             """ + "\n" + filler.joined(separator: "\n\n") + "\n"
     }
 
-    /// A note holding one table of `rows` body rows nearly as wide as the column.
-    static func wideTable(rows: Int) -> String {
-        var text = "# Wide table\n\n| Row | Notes | Litres |\n|:----|:------|------:|\n"
+    /// A note holding one table of `rows` body rows nearly as wide as the column; without its delimiter row, the
+    /// same lines are a paragraph.
+    static func wideTable(rows: Int, delimited: Bool = true) -> String {
+        var text = "# Wide table\n\n| Row | Notes | Litres |\n" + (delimited ? "|:----|:------|------:|\n" : "")
         for row in 1...rows {
             let notes = "water the bed by the wall early, then rake the path and turn"
             text += "| \(row) | \(notes) | \(row * 3) |\n"
@@ -344,9 +349,10 @@ enum SnapshotFixtures {
         return text + "\nThe end.\n"
     }
 
-    /// A note holding one table of `rows` body rows and three columns.
-    static func longTable(rows: Int) -> String {
-        var text = "# Table\n\n| Row | Name | Value |\n|:----|:-----:|------:|\n"
+    /// A note holding one table of `rows` body rows and three columns; without its delimiter row, the same lines
+    /// are a paragraph.
+    static func longTable(rows: Int, delimited: Bool = true) -> String {
+        var text = "# Table\n\n| Row | Name | Value |\n" + (delimited ? "|:----|:-----:|------:|\n" : "")
         for row in 1...rows {
             text += "| \(row) | bed \(row % 7) | \(row * 3) |\n"
         }

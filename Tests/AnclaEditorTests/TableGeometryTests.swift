@@ -221,6 +221,10 @@ private struct WideHeaderMeasure: TableTextMeasuring {
         // After the rule and the padding; one line centred in a row of three.
         #expect(table.textBox(row: 1, column: 1) == CGRect(x: 9, y: 2, width: 8, height: 30))
         #expect(table.textBox(row: 1, column: 0) == CGRect(x: 3, y: 12, width: 1, height: 10))
+        let wrapped = table.textHeight(row: 1, column: 1)
+        let header = table.textHeight(row: 0, column: 1)
+        #expect(wrapped == 30)
+        #expect(header == 10)
     }
 
     @Test func aClickInAWrappedCellFindsItsSourceCharacter() throws {

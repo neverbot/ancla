@@ -3,8 +3,9 @@ import AppKit
 import CoreText
 
 /// A table drawn as a grid for one width: each cell's text in the theme's body font with its inline styles, and the
-/// grid's layout. Built, drawn and searched on the main thread only: its cells' lines and layouts are cached as they
-/// are first needed. Layout fragments draw on the main thread, which `drawRow` checks.
+/// grid's layout. Built, drawn and searched on the main thread only: its cells' styled texts, lines and layouts are
+/// made as they are needed and only those of the cells drawn lately are kept. Layout fragments draw on the main
+/// thread, which `drawRow` checks.
 final class RenderedTable: @unchecked Sendable {
     /// Space between the grid and the text above and below it.
     static let margin: CGFloat = 6
@@ -35,19 +36,13 @@ final class RenderedTable: @unchecked Sendable {
         self.themeGeneration = themeGeneration
         rows = key.rows
         alignments = key.alignments
-        let built = key.rows.enumerated().map { index, row in
-            row.enumerated().map { column, cell in
-                Self.attributed(cell, alignment: column < key.alignments.count ? key.alignments[column] : .left,
-                                isHeader: index == 0, theme: theme)
-            }
-        }
-        text = CellText(cells: built, alignments: key.alignments, theme: theme)
+        text = CellText(rows: key.rows, alignments: key.alignments, theme: theme)
         let em = theme.em
         geometry = TableGeometry(
-            rows: built.count, columns: key.alignments.count, available: Double(available),
+            rows: key.rows.count, columns: key.alignments.count, available: Double(available),
             padding: TableGeometry.Padding(horizontal: Double((0.6 * em).rounded()), vertical: Double((0.25 * em).rounded())),
             rule: 1, measuring: text)
-        text.forgetUnusedLayouts(keeping: geometry)
+        text.laidOut(as: geometry)
         fill = theme.code
         rule = theme.rule
     }
@@ -60,57 +55,6 @@ final class RenderedTable: @unchecked Sendable {
     }
 
     var width: CGFloat { CGFloat(geometry.width) }
-
-    @MainActor
-    /// The cell's text with its styles; the header's text is bold throughout, so its columns are measured bold.
-    static func attributed(
-        _ cell: TableCell, alignment: ColumnAlignment, isHeader: Bool = false, theme: ThemeAttributes
-    ) -> NSAttributedString {
-        let paragraph = theme.bodyParagraph.mutableCopy() as! NSMutableParagraphStyle
-        paragraph.lineBreakMode = .byWordWrapping
-        switch alignment {
-        case .left: paragraph.alignment = .left
-        case .center: paragraph.alignment = .center
-        case .right: paragraph.alignment = .right
-        }
-        let text = NSMutableAttributedString(string: cell.text, attributes: [
-            .font: theme.bodyFont, .foregroundColor: theme.ink, .paragraphStyle: paragraph,
-        ])
-        let length = text.length
-        func each(_ wanted: (TableCell.Style) -> Bool, _ body: (NSRange, TableCell.Style) -> Void) {
-            for span in cell.spans where wanted(span.style) && span.range.end <= length { body(span.range.nsRange, span.style) }
-        }
-        // Fonts first, so the bold and italic faces apply to the code font too.
-        each({ $0 == .code }) { range, _ in
-            text.addAttributes([.font: theme.codeFont, .backgroundColor: theme.code], range: range)
-        }
-        each({ $0 == .emphasis || $0 == .strong }) { range, style in
-            let trait: NSFontTraitMask = style == .strong ? .boldFontMask : .italicFontMask
-            text.enumerateAttribute(.font, in: range) { value, part, _ in
-                guard let font = value as? NSFont else { return }
-                text.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: trait), range: part)
-            }
-        }
-        if isHeader, length > 0 {
-            text.enumerateAttribute(.font, in: NSRange(location: 0, length: length)) { value, part, _ in
-                guard let font = value as? NSFont else { return }
-                text.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), range: part)
-            }
-        }
-        each({ $0 == .strikethrough }) { range, _ in
-            text.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
-        }
-        each({ if case .link = $0 { true } else { false } }) { range, style in
-            let broken = style == .link(broken: true)
-            let pattern: NSUnderlineStyle = broken ? [.single, .patternDot] : .single
-            text.addAttributes(
-                [.underlineStyle: pattern.rawValue, .underlineColor: broken ? theme.amber : theme.muted], range: range)
-        }
-        each({ $0 == .muted }) { range, _ in
-            text.addAttribute(.foregroundColor, value: theme.muted, range: range)
-        }
-        return text
-    }
 
     // MARK: Drawing
 
@@ -174,6 +118,9 @@ final class RenderedTable: @unchecked Sendable {
         return nil
     }
 
+    /// How many cells' styled texts and layouts the table keeps.
+    var keptCells: (texts: Int, layouts: Int) { text.kept }
+
     /// Whether every cell laid out on one line also fits one line in the layout that draws wrapped cells.
     func singleLinesAgree() -> Bool {
         for row in rows.indices {
@@ -187,33 +134,49 @@ final class RenderedTable: @unchecked Sendable {
     }
 }
 
-/// The cells' text: widths from Core Text lines, and the text of cells that take more than one line laid out once
-/// by TextKit for measuring, drawing and finding characters alike. Cells on one line are drawn and searched as
-/// single Core Text lines.
+/// The cells' text: widths from Core Text lines, and the text of cells that take more than one line laid out by
+/// TextKit for measuring, drawing and finding characters alike. Cells on one line are drawn and searched as single
+/// Core Text lines. A cell's styled text, line and layout are made when first needed and only those of the cells
+/// drawn or searched lately are kept, so a long table holds little more than its cells' plain text.
 private final class CellText: TableTextLocating {
-    let cells: [[NSAttributedString]]
+    let rows: [[TableCell]]
     let alignments: [ColumnAlignment]
     let lineHeight: Double
-    /// Cells on one line, as Core Text lays them out: those drawn or searched lately, at most `lineLimit` of them.
-    private var lines: [Int: CTLine] = [:]
-    private static let lineLimit = 512
-    /// The layouts of cells that take more than one line, by row and column.
-    private var layouts: [Int: CellLayout] = [:]
+    private let style: CellStyle
+    /// The grid, once laid out: which cells take more than one line.
+    private var geometry: TableGeometry?
+    /// The styled texts and lines of the cells drawn or searched lately: more than a screen holds.
+    private var texts = RecentValues<Int, NSAttributedString>(limit: 512)
+    private var lines = RecentValues<Int, CTLine>(limit: 512)
+    /// The layouts of cells that take more than one line, by row and column. Each holds a text layout manager, so
+    /// fewer are kept, still more than a screen's rows of wrapped cells.
+    private var layouts = RecentValues<Int, CellLayout>(limit: 256)
     /// Words measured once per table: cells repeat them.
     private var words: [NSAttributedString: Double] = [:]
 
     @MainActor
-    init(cells: [[NSAttributedString]], alignments: [ColumnAlignment], theme: ThemeAttributes) {
-        self.cells = cells
+    init(rows: [[TableCell]], alignments: [ColumnAlignment], theme: ThemeAttributes) {
+        self.rows = rows
         self.alignments = alignments
+        style = CellStyle(theme: theme)
         let sample = NSAttributedString(string: "X", attributes: theme.base)
         lineHeight = Double(CellLayout(sample, width: 1000).height.rounded(.up))
     }
 
     private func key(_ row: Int, _ column: Int) -> Int { row * max(alignments.count, 1) + column }
 
+    /// The cell's text with its styles.
+    private func text(row: Int, column: Int) -> NSAttributedString {
+        if let known = texts[key(row, column)] { return known }
+        guard row < rows.count, column < rows[row].count else { return NSAttributedString() }
+        let made = style.attributed(rows[row][column], alignment: column < alignments.count ? alignments[column] : .left,
+                                    isHeader: row == 0)
+        texts.keep(made, for: key(row, column))
+        return made
+    }
+
     func widths(row: Int, column: Int) -> (minimum: Double, maximum: Double) {
-        let text = cells[row][column]
+        let text = text(row: row, column: column)
         let maximum = Self.width(text)
         var minimum = 0.0
         let string = text.string as NSString
@@ -238,9 +201,10 @@ private final class CellText: TableTextLocating {
     }
 
     /// Words are no longer needed once the grid is laid out, nor layouts made for widths the grid did not keep.
-    func forgetUnusedLayouts(keeping geometry: TableGeometry) {
+    func laidOut(as geometry: TableGeometry) {
+        self.geometry = geometry
         words = [:]
-        layouts = layouts.filter { key, layout in
+        layouts.keep { key, layout in
             let row = key / max(alignments.count, 1)
             let column = key % max(alignments.count, 1)
             return geometry.wraps(row: row, column: column)
@@ -250,17 +214,15 @@ private final class CellText: TableTextLocating {
 
     private func layout(row: Int, column: Int, width: CGFloat) -> CellLayout {
         if let known = layouts[key(row, column)], known.width == width { return known }
-        let made = CellLayout(cells[row][column], width: width)
-        layouts[key(row, column)] = made
+        let made = CellLayout(text(row: row, column: column), width: width)
+        layouts.keep(made, for: key(row, column))
         return made
     }
 
     private func line(row: Int, column: Int) -> CTLine {
         if let known = lines[key(row, column)] { return known }
-        let made = CTLineCreateWithAttributedString(cells[row][column])
-        // Lines are cheap to make again: the cache only spares the rows on the screen being redrawn.
-        if lines.count >= Self.lineLimit { lines.removeAll(keepingCapacity: true) }
-        lines[key(row, column)] = made
+        let made = CTLineCreateWithAttributedString(text(row: row, column: column))
+        lines.keep(made, for: key(row, column))
         return made
     }
 
@@ -275,15 +237,15 @@ private final class CellText: TableTextLocating {
     }
 
     func location(row: Int, column: Int, width: Double, at point: CGPoint) -> (caret: Int, character: Int?) {
-        if let layout = layouts[key(row, column)], layout.width == CGFloat(width) {
-            return layout.location(at: point)
+        if geometry?.wraps(row: row, column: column) == true {
+            return layout(row: row, column: column, width: CGFloat(width)).location(at: point)
         }
         let line = line(row: row, column: column)
         let x = point.x - lineLeft(row: row, column: column, width: CGFloat(width))
         var caret = CTLineGetStringIndexForPosition(line, CGPoint(x: x, y: 0))
         if caret == kCFNotFound { caret = 0 }
         var under: Int?
-        let length = cells[row][column].length
+        let length = text(row: row, column: column).length
         for candidate in [caret - 1, caret] where candidate >= 0 && candidate < length {
             let start = CTLineGetOffsetForStringIndex(line, candidate, nil)
             let end = CTLineGetOffsetForStringIndex(line, candidate + 1, nil)
@@ -302,7 +264,7 @@ private final class CellText: TableTextLocating {
     }
 
     func lineCount(row: Int, column: Int, width: CGFloat) -> Int {
-        CellLayout(cells[row][column], width: width).lineCount
+        CellLayout(text(row: row, column: column), width: width).lineCount
     }
 
     func draw(row: Int, column: Int, in box: CGRect, wraps: Bool, context: CGContext) {
@@ -310,15 +272,102 @@ private final class CellText: TableTextLocating {
             layout(row: row, column: column, width: box.width).draw(at: box.origin, in: context)
             return
         }
+        let text = text(row: row, column: column)
+        let left = lineLeft(row: row, column: column, width: box.width)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        cells[row][column].draw(at: CGPoint(x: box.minX + lineLeft(row: row, column: column, width: box.width), y: box.minY))
+        text.draw(at: CGPoint(x: box.minX + left, y: box.minY))
         NSGraphicsContext.restoreGraphicsState()
     }
+
+    /// How many cells' styled texts and layouts are kept.
+    var kept: (texts: Int, layouts: Int) { (texts.count, layouts.count) }
 
     static func width(_ text: NSAttributedString) -> Double {
         guard text.length > 0 else { return 0 }
         return CTLineGetTypographicBounds(CTLineCreateWithAttributedString(text), nil, nil, nil)
+    }
+}
+
+/// The theme's look of cells' text: fonts, colours, a paragraph style per alignment, and the bold and italic faces
+/// of every font a cell can use, found once on the main thread so cells are styled anywhere.
+private final class CellStyle: @unchecked Sendable {
+    private let bodyFont: NSFont
+    private let codeFont: NSFont
+    private let ink: NSColor
+    private let muted: NSColor
+    private let amber: NSColor
+    private let code: NSColor
+    private let paragraphs: [ColumnAlignment: NSParagraphStyle]
+    /// For each font a cell can use, its face with a trait added, as the font manager converts it.
+    private let faces: [NSFont: (bold: NSFont, italic: NSFont)]
+
+    @MainActor
+    init(theme: ThemeAttributes) {
+        bodyFont = theme.bodyFont
+        codeFont = theme.codeFont
+        ink = theme.ink
+        muted = theme.muted
+        amber = theme.amber
+        code = theme.code
+        var paragraphs: [ColumnAlignment: NSParagraphStyle] = [:]
+        for alignment in [ColumnAlignment.left, .center, .right] {
+            let paragraph = theme.bodyParagraph.mutableCopy() as! NSMutableParagraphStyle
+            paragraph.lineBreakMode = .byWordWrapping
+            switch alignment {
+            case .left: paragraph.alignment = .left
+            case .center: paragraph.alignment = .center
+            case .right: paragraph.alignment = .right
+            }
+            paragraphs[alignment] = paragraph
+        }
+        self.paragraphs = paragraphs
+        // Every face reachable from the body and code fonts by adding bold or italic, however often.
+        var faces: [NSFont: (bold: NSFont, italic: NSFont)] = [:]
+        var pending = [theme.bodyFont, theme.codeFont]
+        while let font = pending.popLast() {
+            guard faces[font] == nil else { continue }
+            let bold = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
+            let italic = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+            faces[font] = (bold, italic)
+            pending += [bold, italic]
+        }
+        self.faces = faces
+    }
+
+    /// The cell's text with its styles; the header's text is bold throughout, so its columns are measured bold.
+    func attributed(_ cell: TableCell, alignment: ColumnAlignment, isHeader: Bool) -> NSAttributedString {
+        let text = NSMutableAttributedString(string: cell.text, attributes: [
+            .font: bodyFont, .foregroundColor: ink, .paragraphStyle: paragraphs[alignment] ?? NSParagraphStyle.default,
+        ])
+        let length = text.length
+        func each(_ wanted: (TableCell.Style) -> Bool, _ body: (NSRange, TableCell.Style) -> Void) {
+            for span in cell.spans where wanted(span.style) && span.range.end <= length { body(span.range.nsRange, span.style) }
+        }
+        func convert(_ range: NSRange, bold: Bool) {
+            text.enumerateAttribute(.font, in: range) { value, part, _ in
+                guard let font = value as? NSFont, let face = faces[font] else { return }
+                text.addAttribute(.font, value: bold ? face.bold : face.italic, range: part)
+            }
+        }
+        // Fonts first, so the bold and italic faces apply to the code font too.
+        each({ $0 == .code }) { range, _ in
+            text.addAttributes([.font: codeFont, .backgroundColor: code], range: range)
+        }
+        each({ $0 == .emphasis || $0 == .strong }) { range, style in convert(range, bold: style == .strong) }
+        if isHeader, length > 0 { convert(NSRange(location: 0, length: length), bold: true) }
+        each({ $0 == .strikethrough }) { range, _ in
+            text.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+        }
+        each({ if case .link = $0 { true } else { false } }) { range, style in
+            let broken = style == .link(broken: true)
+            let pattern: NSUnderlineStyle = broken ? [.single, .patternDot] : .single
+            text.addAttributes([.underlineStyle: pattern.rawValue, .underlineColor: broken ? amber : muted], range: range)
+        }
+        each({ $0 == .muted }) { range, _ in
+            text.addAttribute(.foregroundColor, value: muted, range: range)
+        }
+        return text
     }
 }
 

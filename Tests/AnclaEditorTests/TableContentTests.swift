@@ -196,4 +196,38 @@ import Testing
         let code = cell.spans.filter { $0.style == .code }.map { text.substring(with: $0.range.nsRange) }
         #expect(code == ["x | y"])
     }
+
+    @Test func offsetsThatFollowEachOtherAreReadBackAsGiven() {
+        let given = [3, 4, 5, 9, 10, 14, 20, 21, 22]
+        let offsets = SourceOffsets(given)
+        #expect(Array(offsets) == given)
+        #expect(offsets.count == 9)
+        #expect(offsets[5] == 14)
+        #expect(offsets.firstIndex(of: 10) == 4)
+    }
+
+    @Test func offsetsWithNoJumpsAndNoOffsetsAreReadBack() {
+        let straight = SourceOffsets([7, 8, 9, 10])
+        #expect(Array(straight) == [7, 8, 9, 10])
+        let one = SourceOffsets([2])
+        #expect(Array(one) == [2])
+        let none = SourceOffsets([])
+        #expect(none.isEmpty)
+    }
+
+    @Test func equalOffsetsAreEqualCells() {
+        let first = SourceOffsets([1, 2, 5])
+        let second = SourceOffsets([1, 2, 5])
+        let other = SourceOffsets([1, 2, 6])
+        #expect(first == second)
+        #expect(first != other)
+    }
+
+    @Test func aCellWithHiddenMarkupJumpsOverIt() {
+        let markdown = "| a |\n|---|\n| x **ab** y |\n"
+        let (table, _) = content(markdown)
+        let offsets = Array(table.rows[1][0].sourceOffsets)
+        // "x ab y" and its end: the two asterisks on each side of "ab" are skipped.
+        #expect(offsets == [2, 3, 6, 7, 10, 11, 12])
+    }
 }
