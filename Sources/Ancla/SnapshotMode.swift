@@ -2104,6 +2104,11 @@ enum SnapshotMode {
                 ("table-3000-after", "table-3000", "The en", false, false),
                 ("table-3000-inside", "table-3000", "| 1500", true, false),
             ]
+            // The app never comes to the front here: without this, the system may throttle it as a background app
+            // part way through a run, and keys then take several times longer than in the frontmost app.
+            let activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .latencyCritical], reason: "Timing keystrokes")
+            defer { ProcessInfo.processInfo.endActivity(activity) }
             // `ANCLA_PERF=tables` skips the typing runs.
             let typing = ProcessInfo.processInfo.environment["ANCLA_PERF"] != "tables"
             for run in runs where typing {
