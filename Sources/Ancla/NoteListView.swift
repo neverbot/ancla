@@ -49,6 +49,8 @@ struct NoteListView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(isCurrent ? RoundedRectangle(cornerRadius: Self.currentCornerRadius).fill(colors.code) : nil)
         .contentShape(Rectangle())
+        // Long names end in an ellipsis; the pointer resting on the row shows the whole path.
+        .help(Text(verbatim: node.path))
         .onTapGesture {
             defer { model.onInteraction?() }
             if node.isFolder {
