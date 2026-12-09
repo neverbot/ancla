@@ -117,6 +117,22 @@ enum SnapshotMode {
                   "text typed after the indent is code")
             await show(controller, from: "> A garden", caret: "rake --bed")
         },
+        // Fenced and indented code start at the same x.
+        note("code-starts") { controller in
+            await show(controller, from: "> A garden", caret: nil)
+            let textView = controller.editor.textView
+            let fenced = left(textView, of: "water --bed")
+            let indented = left(textView, of: "rake --bed")
+            print("snapshot: code-starts: fenced code at x \(fenced), indented code at x \(indented)")
+            check(abs(fenced - indented) < 0.5, "code-starts", "fenced and indented code start at the same x")
+        },
+        // At twice the text size in a narrow window, code wraps inside its block and no line runs past it.
+        note("code-200-narrow") { controller in
+            await look(scale: 2)
+            await narrow(controller)
+            await show(controller, from: "> A garden", caret: nil)
+            checkCodeFits(controller.editor, "code-200-narrow")
+        },
         note("note-end") { controller in
             controller.editor.textView.scrollToEndOfDocument(nil)
             try? await Task.sleep(for: .milliseconds(300))
@@ -447,6 +463,11 @@ enum SnapshotMode {
                 note("tables-200-\(name)", "tables.md") { controller in
                     await look(appearance: appearance, scale: 2)
                     checkGrids(controller.editor, "tables-200-\(name)", count: 3)
+                },
+                note("tables-200-narrow-\(name)", "tables.md") { controller in
+                    await look(appearance: appearance, scale: 2)
+                    await narrow(controller)
+                    checkGrids(controller.editor, "tables-200-narrow-\(name)", count: 3)
                 },
                 note("tables-narrow-\(name)", "tables.md") { controller in
                     await look(appearance: appearance)
@@ -2401,6 +2422,51 @@ enum SnapshotMode {
         if let appearance { preferences.appearance = appearance }
         if let scale { preferences.textScale = scale }
         await restyled()
+    }
+
+    /// Narrows the window to 420 points and waits for the page to settle.
+    private static func narrow(_ controller: NoteWindowController) async {
+        guard let window = controller.window else { return }
+        window.setContentSize(NSSize(width: 420, height: window.contentLayoutRect.height))
+        window.contentView?.layoutSubtreeIfNeeded()
+        await passEvent()
+        await settle(controller.editor)
+    }
+
+    /// The left edge of the first character of `text`, in the text view's coordinates.
+    private static func left(_ textView: NSTextView, of text: String) -> CGFloat {
+        guard let window = textView.window else { return -1 }
+        let range = (textView.string as NSString).range(of: text)
+        guard range.location != NSNotFound else { return -1 }
+        let screenRect = textView.firstRect(forCharacterRange: NSRange(location: range.location, length: 1), actualRange: nil)
+        return textView.convert(window.convertFromScreen(screenRect), from: nil).minX
+    }
+
+    /// Checks that every line of every code block ends inside the column, short of the block's right padding.
+    private static func checkCodeFits(_ editor: EditorViewController, _ step: String) {
+        guard let rendering = editor.applier.rendering, let layout = editor.textView.textLayoutManager,
+              let content = layout.textContentManager, let container = layout.textContainer
+        else { return check(false, step, "the page is laid out") }
+        var widest: CGFloat = 0
+        var blocks = 0
+        for run in rendering.plan.runs {
+            guard case .codeBlock = run.role,
+                  let start = content.location(content.documentRange.location, offsetBy: run.range.location),
+                  let end = content.location(content.documentRange.location, offsetBy: run.range.end)
+            else { continue }
+            blocks += 1
+            layout.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+                guard fragment.rangeInElement.location.compare(end) == .orderedAscending else { return false }
+                for line in fragment.textLineFragments {
+                    widest = max(widest, fragment.layoutFragmentFrame.minX + line.typographicBounds.minX
+                                 + line.typographicBounds.width)
+                }
+                return true
+            }
+        }
+        let limit = container.size.width - container.lineFragmentPadding
+        print("snapshot: \(step): \(blocks) code blocks, widest line reaches \(widest) of \(limit)")
+        check(blocks > 0 && widest <= limit + 0.5, step, "every code line ends inside the column")
     }
 
     /// The middle of the first occurrence of `text`, in the text view's coordinates.
