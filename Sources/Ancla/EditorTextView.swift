@@ -289,6 +289,14 @@ final class EditorTextView: NSTextView {
         super.viewWillDraw()
     }
 
+    /// The view's layout pass ran since this was last set to false. That pass lays out the lines in the viewport.
+    var laidOut = false
+
+    override func layout() {
+        super.layout()
+        laidOut = true
+    }
+
     override func didChangeText() {
         super.didChangeText()
         session?.isEdited = true

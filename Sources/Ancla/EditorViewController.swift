@@ -1305,6 +1305,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         if !framedBlocks.isEmpty {
             framedBlocks = EditingFrame.adjusted(framedBlocks, forEdit: edited, delta: delta)
             framesNeedEdit = true
+            textView.laidOut = false
         }
         if let line = pendingTopLine, line > edited.location {
             pendingTopLine = line >= edited.end - delta ? line + delta : edited.location
@@ -1397,8 +1398,9 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         guard mode == .styled, !showsSource, let storage = textView.textStorage,
               framedBlocks.allSatisfy({ $0.lines.end <= storage.length })
         else { return }
-        // The lines after the edit take their new places in the viewport's layout.
-        textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
+        // The lines after the edit take their new places in the viewport's layout, which the text view's layout
+        // pass has already done when it ran since the edit.
+        if !textView.laidOut { textView.textLayoutManager?.textViewportLayoutController.layoutViewport() }
         drawEditingFrames()
     }
 
