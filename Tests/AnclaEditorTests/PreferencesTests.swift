@@ -150,4 +150,27 @@ import Testing
         let left = store.object(forKey: "autoSaveQuietSeconds")
         #expect(left == nil)
     }
+
+    @Test func panelWidthsDefaultAndPersist() {
+        let store = defaults()
+        let first = Preferences(defaults: store)
+        #expect(first.leftPanelWidth == 280)
+        #expect(first.rightPanelWidth == 280)
+        first.leftPanelWidth = 350
+        first.rightPanelWidth = 230
+        let second = Preferences(defaults: store)
+        #expect(second.leftPanelWidth == 350)
+        #expect(second.rightPanelWidth == 230)
+    }
+
+    @Test func panelWidthsAreClamped() {
+        let store = defaults()
+        store.set(5000.0, forKey: "leftPanelWidth")
+        let preferences = Preferences(defaults: store)
+        #expect(preferences.leftPanelWidth == 480)
+        preferences.rightPanelWidth = 10
+        #expect(preferences.rightPanelWidth == 200)
+        let reread = Preferences(defaults: store)
+        #expect(reread.rightPanelWidth == 200)
+    }
 }

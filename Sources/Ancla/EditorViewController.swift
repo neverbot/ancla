@@ -524,6 +524,13 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             scrollView.contentInsets = NSEdgeInsets(top: top, left: 0, bottom: Self.bottomSpace, right: 0)
         }
         let width = scrollView.contentSize.width
+        // The text view is exactly as wide as the visible page, so the page never scrolls sideways. Its width
+        // follows the page through its autoresizing mask, which loses the difference when the page starts at no
+        // width.
+        if textView.frame.width != width { textView.setFrameSize(NSSize(width: width, height: textView.frame.height)) }
+        if scrollView.contentView.bounds.minX != 0 {
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: scrollView.contentView.bounds.minY))
+        }
         let font = showsSource ? applier.theme.sourceFont : applier.theme.bodyFont
         let digit = ("0" as NSString).size(withAttributes: [.font: font]).width
         var column = max(80, min((Self.columnCharacters * digit).rounded(), width - 2 * Self.minimumMargin))
@@ -592,6 +599,12 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     @objc private func windowDidEndLiveResize(_ notification: Notification) {
         guard notification.object as? NSWindow === view.window else { return }
+        finishColumnChange()
+    }
+
+    /// A drag that resized the page inside the window ended: images, tables and the top line are set again for the
+    /// new column, as at the end of a window's live resize, which such a drag does not send.
+    func pageResizeDidEnd() {
         finishColumnChange()
     }
 

@@ -78,6 +78,8 @@ final class PanelModel {
 
     /// A note was clicked in a panel: its path, the line to show (nil for the top) and whether ⌘ was held.
     @ObservationIgnored var onOpen: ((String, Int?, Bool) -> Void)?
+    /// A pinned panel was resized by dragging its edge; its width is already in the preferences.
+    @ObservationIgnored var onResize: ((PanelSide) -> Void)?
     /// The pin button of a panel was clicked.
     @ObservationIgnored var onTogglePin: ((PanelSide) -> Void)?
     /// Something in a panel was clicked; the text keeps the keyboard.
@@ -95,6 +97,18 @@ final class PanelModel {
 
     func isPinned(_ side: PanelSide) -> Bool {
         side == .left ? preferences.leftPanelPinned : preferences.rightPanelPinned
+    }
+
+    /// The panel's width, shared by every window and kept in the preferences.
+    func width(_ side: PanelSide) -> CGFloat {
+        CGFloat(side == .left ? preferences.leftPanelWidth : preferences.rightPanelWidth)
+    }
+
+    func setWidth(_ side: PanelSide, _ width: CGFloat) {
+        switch side {
+        case .left: preferences.leftPanelWidth = Double(width)
+        case .right: preferences.rightPanelWidth = Double(width)
+        }
     }
 
     func isVisible(_ side: PanelSide) -> Bool {

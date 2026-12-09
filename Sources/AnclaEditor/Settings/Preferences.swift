@@ -18,6 +18,8 @@ public final class Preferences {
         static let textScale = "textScale"
         static let leftPanelPinned = "leftPanelPinned"
         static let rightPanelPinned = "rightPanelPinned"
+        static let leftPanelWidth = "leftPanelWidth"
+        static let rightPanelWidth = "rightPanelWidth"
         static let commitName = "commitName"
         static let commitEmail = "commitEmail"
         static let initialBranch = "initialBranch"
@@ -72,6 +74,27 @@ public final class Preferences {
         didSet { store(rightPanelPinned, for: Key.rightPanelPinned) }
     }
 
+    /// The width of the note list, in points, always inside the range `PanelFit` allows.
+    public var leftPanelWidth: Double {
+        get { leftWidth }
+        set {
+            leftWidth = PanelFit.clampedWidth(newValue)
+            store(leftWidth, for: Key.leftPanelWidth)
+        }
+    }
+
+    /// The width of the backlinks panel, in points, always inside the range `PanelFit` allows.
+    public var rightPanelWidth: Double {
+        get { rightWidth }
+        set {
+            rightWidth = PanelFit.clampedWidth(newValue)
+            store(rightWidth, for: Key.rightPanelWidth)
+        }
+    }
+
+    private var leftWidth: Double
+    private var rightWidth: Double
+
     /// The name commits are signed with when the repository has none of its own.
     public var commitName: String? {
         didSet { store(commitName, for: Key.commitName) }
@@ -123,6 +146,10 @@ public final class Preferences {
         clampedTextScale = TextScale.clamped(storedScale ?? TextScale.standard)
         leftPanelPinned = defaults.bool(forKey: Key.leftPanelPinned)
         rightPanelPinned = defaults.bool(forKey: Key.rightPanelPinned)
+        leftWidth = PanelFit.clampedWidth(
+            defaults.object(forKey: Key.leftPanelWidth) as? Double ?? PanelFit.defaultPanelWidth)
+        rightWidth = PanelFit.clampedWidth(
+            defaults.object(forKey: Key.rightPanelWidth) as? Double ?? PanelFit.defaultPanelWidth)
         commitName = defaults.string(forKey: Key.commitName)
         commitEmail = defaults.string(forKey: Key.commitEmail)
         initialBranch = defaults.string(forKey: Key.initialBranch)

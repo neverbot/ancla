@@ -664,8 +664,8 @@ final class Workspace {
         return QuickOpenList.paths(notes: QuickOpenList.notes(in: index.snapshot), recent: recentPaths, current: current)
     }
 
-    /// A panel was pinned or let float: every window moves its panels.
-    func panelPinningDidChange() {
+    /// A panel was pinned, let float or resized: every window moves its panels.
+    func panelPreferencesDidChange() {
         for controller in windows.values { controller.panels.update(animated: false) }
     }
 

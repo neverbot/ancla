@@ -81,6 +81,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             self?.open(path, scrollingTo: line.map { .line($0) }, newWindow: newWindow)
         }
         model.onTogglePin = { [weak self] side in self?.togglePin(side) }
+        model.onResize = { [weak self] _ in self?.workspace?.panelPreferencesDidChange() }
         // Floating panels close when typing resumes, on a click in the page and on Escape.
         editor.textView.onTextChange = { [weak self] in
             self?.panels.closeFloating()
@@ -473,7 +474,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         case .right: preferences.rightPanelPinned.toggle()
         }
         panels.update(animated: true)
-        workspace?.panelPinningDidChange()
+        workspace?.panelPreferencesDidChange()
     }
 
     /// The folder's index was built again.

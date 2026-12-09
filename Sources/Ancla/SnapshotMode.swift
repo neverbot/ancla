@@ -811,6 +811,69 @@ enum SnapshotMode {
             await settle(controller.editor)
             print("snapshot: panels-pinned-minimum: content size \(window.contentLayoutRect.size)")
         },
+        note("panels-pinned-dragged", "guides/setup.md") { controller in
+            await pinPanels(controller)
+            controller.window?.setContentSize(NSSize(width: 1200, height: 760))
+            try? await Task.sleep(for: .milliseconds(200))
+            let panels = controller.panels
+            let preferences = panels.model.preferences
+            check(panels.edgesHitSplitView, "panels-pinned-dragged", "the pinned panels' edges can be dragged")
+            await dragPanelEdge(controller, .left, by: 80)
+            await dragPanelEdge(controller, .right, by: -40)
+            print("snapshot: panels-pinned-dragged: \(panels.layoutSummary)")
+            check(panels.pinnedWidth(.left) == 360 && panels.pinnedWidth(.right) == 320, "panels-pinned-dragged",
+                  "dragging the inner edges resizes both panels")
+            check(preferences.leftPanelWidth == 360 && preferences.rightPanelWidth == 320, "panels-pinned-dragged",
+                  "the widths are kept in the preferences")
+            await dragPanelEdge(controller, .left, by: -400)
+            check(panels.pinnedWidth(.left) == 200 && panels.model.isVisible(.left), "panels-pinned-dragged",
+                  "dragging toward the window edge stops at the minimum and never closes the panel")
+            await dragPanelEdge(controller, .left, by: 800)
+            let page = panels.pageWidth
+            check(panels.pinnedWidth(.left) == 480 && page >= 360, "panels-pinned-dragged",
+                  "dragging toward the page stops at the maximum (page \(page))")
+            controller.window?.setContentSize(NSSize(width: 1300, height: 760))
+            try? await Task.sleep(for: .milliseconds(200))
+            check(panels.pinnedWidth(.left) == 480 && panels.pinnedWidth(.right) == 320, "panels-pinned-dragged",
+                  "a window resize leaves the panels' widths and changes the page")
+            guard let window = controller.window else { return }
+            let minimum = window.contentMinSize.width
+            check(minimum == 480 + 320 + 360, "panels-pinned-dragged",
+                  "the window's minimum holds the page beside both panels (\(minimum))")
+            window.setContentSize(NSSize(width: 1200, height: 760))
+            try? await Task.sleep(for: .milliseconds(200))
+            await dragPanelEdge(controller, .left, by: -160)
+            print("snapshot: panels-pinned-dragged: \(panels.layoutSummary)")
+            await settle(controller.editor)
+        },
+        note("panels-pinned-wide-new-window", "guides/setup.md") { controller in
+            let preferences = controller.panels.model.preferences
+            preferences.leftPanelWidth = 420
+            await pinPanels(controller, sides: [.left])
+            check(controller.panels.pinnedWidth(.left) == 420, "panels-pinned-wide-new-window",
+                  "a pinned panel opens at the kept width")
+        },
+        note("panels-floating-wide", "guides/setup.md") { controller in
+            let preferences = controller.panels.model.preferences
+            preferences.leftPanelWidth = 420
+            openPanels(controller, sides: [.left])
+            try? await Task.sleep(for: .milliseconds(400))
+            let hits = controller.panels.edgesHitSplitView
+            check(controller.panels.floatingWidth(.left) == 420, "panels-floating-wide",
+                  "a floating panel takes the kept width")
+            check(!hits, "panels-floating-wide", "no edge resizes while the panels float or are closed")
+        },
+        note("panels-long-name", "guides/setup.md") { controller in
+            let path = "guides/a very long note name about planting the spring beds in the far corner.md"
+            do { try workspace?.files?.write(Data("# Spring\n\nSee [setup](setup.md).\n".utf8), to: path) } catch {
+                print("snapshot: \(error)")
+            }
+            await waitUntil { controller.panels.model.rows.contains { $0.node.path == path } }
+            await pinPanels(controller)
+            try? await Task.sleep(for: .milliseconds(400))
+            let listed = controller.panels.model.rows.contains { $0.node.path == path }
+            check(listed, "panels-long-name", "the note with a long name is listed")
+        },
         note("panels-unpinned-left", "guides/setup.md") { controller in
             await pinPanels(controller)
             controller.panels.model.onTogglePin?(.left)
@@ -2076,6 +2139,27 @@ enum SnapshotMode {
         try? await Task.sleep(for: .milliseconds(300))
     }
 
+    /// Drags the inner edge of `side`'s panel `dx` points with mouse events, as the pointer would.
+    private static func dragPanelEdge(_ controller: NoteWindowController, _ side: PanelSide, by dx: CGFloat) async {
+        guard let window = controller.window, let edge = controller.panels.innerEdgeInWindow(side) else { return }
+        let start = NSPoint(x: edge.x + (side == .left ? -1 : 1), y: edge.y)
+        func event(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent? {
+            NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                pressure: type == .leftMouseUp ? 0 : 1)
+        }
+        for step in 1...8 {
+            let point = NSPoint(x: start.x + dx * CGFloat(step) / 8, y: start.y)
+            if let drag = event(.leftMouseDragged, point) { NSApp.postEvent(drag, atStart: false) }
+        }
+        if let up = event(.leftMouseUp, NSPoint(x: start.x + dx, y: start.y)) { NSApp.postEvent(up, atStart: false) }
+        let hit = window.contentView?.hitTest(window.contentView!.convert(start, from: nil))
+        print("snapshot: drag \(side) edge at \(start) hits \(hit.map { String(describing: Swift.type(of: $0)) } ?? "nothing")")
+        if let down = event(.leftMouseDown, start) { window.sendEvent(down) }
+        try? await Task.sleep(for: .milliseconds(300))
+    }
+
     /// Pins both panels and closes them, so the next open places them as pinned panels.
     private static func pinPanelsClosed(_ controller: NoteWindowController) async {
         await pinPanels(controller)
@@ -2343,6 +2427,8 @@ enum SnapshotMode {
         let preferences = workspace.preferences
         preferences.leftPanelPinned = false
         preferences.rightPanelPinned = false
+        preferences.leftPanelWidth = PanelFit.defaultPanelWidth
+        preferences.rightPanelWidth = PanelFit.defaultPanelWidth
         preferences.commitName = nil
         preferences.commitEmail = nil
         await look(theme: .typewriter, appearance: .day, scale: TextScale.standard)
