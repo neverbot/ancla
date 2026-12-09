@@ -291,6 +291,13 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         CGPoint(x: textColumnRect.minX + row.indent, y: row.top)
     }
 
+    /// The block of the table row drawn here, rule above it included, in this fragment's coordinates; nil when no
+    /// table row is drawn here.
+    var tableRowRect: CGRect? {
+        guard let row = block as? TableRowDecoration, let table = row.table else { return nil }
+        return CGRect(origin: tableRowOrigin(row), size: CGSize(width: table.width, height: table.blockHeight(row.row)))
+    }
+
     /// The top of the table row's grid drawn here, in this fragment's coordinates; nil when no table row is drawn
     /// here.
     var tableRowTop: CGFloat? {

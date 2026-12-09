@@ -545,7 +545,77 @@ enum SnapshotMode {
                 let anchor = hit?.drawnRect ?? .zero
                 check(abs(anchor.midY - point.y) < 20, "tables-link-in-cell", "the link's label is placed by its cell")
             },
+            // Assistive apps find each drawn table as a table of rows and cells holding the cells' text, placed where
+            // the grid draws them; a table shown as its rows is text.
+            note("tables-accessibility", "tables.md", snaps: false) { controller in
+                checkTableAccessibility(controller.editor, "tables-accessibility")
+                caret(in: controller, after: "Tulips", offset: 2)
+                await settle(controller.editor)
+                let shown = accessibleTables(controller.editor).count
+                check(shown == 2, "tables-accessibility", "a table shown as its rows is no table element")
+            },
         ]
+    }
+
+    /// The table elements the text view offers assistive apps.
+    private static func accessibleTables(_ editor: EditorViewController) -> [NSAccessibilityElement] {
+        (editor.textView.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+            .filter { $0.accessibilityRole() == .table }
+    }
+
+    /// Checks the table elements of `tables.md` with every table drawn as a grid: their rows, cells, texts, headers
+    /// and places.
+    private static func checkTableAccessibility(_ editor: EditorViewController, _ step: String) {
+        let tables = accessibleTables(editor)
+        check(tables.count == 3, step, "3 table elements")
+        guard let table = tables.first else { return }
+        let rows = (table.accessibilityRows() ?? []).compactMap { $0 as? NSAccessibilityElement }
+        let texts: [[String]] = rows.map { row in
+            (row.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }.map { cell in
+                let text = (cell.accessibilityChildren() ?? []).first as? NSAccessibilityElement
+                return text?.accessibilityValue() as? String ?? "?"
+            }
+        }
+        print("snapshot: \(step): first table \(table.accessibilityRowCount()) rows, "
+              + "\(table.accessibilityColumnCount()) columns: \(texts)")
+        check(table.accessibilityRowCount() == 6 && table.accessibilityColumnCount() == 4 && rows.count == 6, step,
+              "the first table has 6 rows of 4 columns")
+        check(texts.first == ["Bed", "Plants", "Litres", "Notes"], step, "the header row reads the header cells")
+        let first = texts.count > 1 ? texts[1] : []
+        check(first == ["North", "Roses and a long row of lavender by the wall, with thyme between them", "4",
+                        "Water early, see the setup guide"], step, "cells read their text without markup")
+        let east = texts.count > 3 ? texts[3] : []
+        check(east == ["East", "Beans | peas", "7", ""], step, "an escaped pipe reads as a pipe, a missing cell as empty")
+        let west = texts.count > 4 ? texts[4] : []
+        check(west == ["West", "Herbs", "2", "Mint"], step, "cells past the header's columns are left out")
+
+        let roles = rows.first.map { row -> [NSAccessibility.Role?] in
+            let cell = (row.accessibilityChildren() ?? []).first as? NSAccessibilityElement
+            let text = (cell?.accessibilityChildren() ?? []).first as? NSAccessibilityElement
+            return [table.accessibilityRole(), row.accessibilityRole(), cell?.accessibilityRole(), text?.accessibilityRole()]
+        } ?? []
+        check(roles == [.table, .row, .cell, .staticText], step, "table, row, cell and text roles")
+        let south = rows.count > 2 ? (rows[2].accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement } : []
+        let plants = south.count > 1 ? south[1] : nil
+        let header = (plants?.accessibilityColumnHeaderUIElements()?.first as? NSAccessibilityElement)
+            .flatMap { ($0.accessibilityChildren()?.first as? NSAccessibilityElement)?.accessibilityValue() as? String }
+        let place = plants.map { ($0.accessibilityRowIndexRange(), $0.accessibilityColumnIndexRange()) }
+        check(header == "Plants" && place?.0 == NSRange(location: 2, length: 1)
+              && place?.1 == NSRange(location: 1, length: 1), step, "a cell knows its row, column and header")
+
+        // The cell element sits where the grid draws the cell, and the text view finds it under a point there.
+        let textView = editor.textView
+        guard let window = textView.window, let plants,
+              let drawn = tableCellPoint(editor, row: "| South", column: 1)
+        else { return check(false, step, "the cell is drawn") }
+        let screen = window.convertPoint(toScreen: textView.convert(drawn, to: nil))
+        let frame = plants.accessibilityFrame()
+        print("snapshot: \(step): Tulips drawn at \(screen) on the screen, cell element at \(frame)")
+        check(frame.contains(screen), step, "the cell element covers the drawn cell")
+        let tableFrame = table.accessibilityFrame()
+        check(tableFrame.contains(frame), step, "the table element holds its cells")
+        let hit = textView.accessibilityHitTest(screen) as? NSAccessibilityElement
+        check(hit?.accessibilityValue() as? String == "Tulips", step, "the text under a drawn cell is the cell's text")
     }
 
     /// Blocks that change height when the caret enters or leaves them leave the caret's line in place on the page.

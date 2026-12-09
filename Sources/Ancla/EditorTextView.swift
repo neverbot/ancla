@@ -215,6 +215,25 @@ final class EditorTextView: NSTextView {
 
     static let escapeKeyCode: UInt16 = 53
 
+    // MARK: Accessibility
+
+    private lazy var tableAccessibility = TableAccessibility(textView: self)
+
+    /// The text's own elements, then one table element per table drawn as a grid.
+    override func accessibilityChildren() -> [Any]? {
+        let tables = MainActor.assumeIsolated { tableAccessibility.elements() }
+        return (super.accessibilityChildren() ?? []) + tables
+    }
+
+    /// Over a grid, the text of the cell under the point.
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        let cell = MainActor.assumeIsolated { () -> AccessibleCellText? in
+            guard let window else { return nil }
+            return tableAccessibility.element(at: convert(window.convertPoint(fromScreen: point), from: nil))
+        }
+        return cell ?? super.accessibilityHitTest(point)
+    }
+
     /// How far outside the drawn square a click still toggles the box, in points.
     static let taskHitSlop: CGFloat = 2
 
