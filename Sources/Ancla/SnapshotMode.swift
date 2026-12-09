@@ -388,6 +388,51 @@ enum SnapshotMode {
                 check(typed > before && abs(typed - rendered) < 0.5, "frame-code-return",
                       "the frame grows with the line break")
             },
+            // The frame of a table longer than the page is laid out only near the page, and follows it down to the
+            // table's last row, photographed there.
+            note("frame-long-table", "table.md") { controller in
+                let editor = controller.editor
+                let textView = editor.textView
+                guard let scrollView = textView.enclosingScrollView else { return }
+                caret(in: controller, after: "| 2 |", offset: 2)
+                await settle(editor)
+                let last = (textView.string as NSString).range(of: "\n| 300 |").location + 1
+                // The last row's paragraph in text view coordinates.
+                let lastRow = {
+                    guard let layout = textView.textLayoutManager, let content = layout.textContentManager,
+                          let location = content.location(content.documentRange.location, offsetBy: last),
+                          let fragment = layout.textLayoutFragment(for: location)
+                    else { return NSRect.zero }
+                    let origin = textView.textContainerOrigin
+                    return fragment.layoutFragmentFrame.offsetBy(dx: origin.x, dy: origin.y)
+                }
+                let clip = scrollView.contentView
+                var spans = true
+                var pages = 0
+                while clip.bounds.maxY < textView.frame.maxY, pages < 200 {
+                    clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + clip.bounds.height))
+                    scrollView.reflectScrolledClipView(clip)
+                    textView.displayIfNeeded()
+                    pages += 1
+                    let visible = textView.visibleRect
+                    let frame = textView.editingFrames.first?.rect ?? .zero
+                    // Until the last row shows, the frame runs past both edges of the page; that row is laid out once
+                    // it shows.
+                    let runsPast = frame.minY < visible.minY && frame.maxY > visible.maxY
+                    let lastShows = visible.contains(NSPoint(x: visible.midX, y: lastRow().midY))
+                    if !lastShows, !runsPast {
+                        print("snapshot: frame-long-table: page \(pages) at \(visible.minY)–\(visible.maxY), frame \(frame.minY)–\(frame.maxY)")
+                        spans = false
+                    }
+                }
+                check(spans, "frame-long-table", "the frame spans every page inside the table")
+                let frames = textView.editingFrames
+                let bottom = frames.first?.rect.maxY ?? 0
+                let below = bottom - lastRow().maxY
+                print("snapshot: frame-long-table: \(pages) pages, frame bottom \(bottom), \(below) below the last row")
+                check(frames.count == 1 && below > 0 && below < 20, "frame-long-table",
+                      "the frame ends just below the table's last row")
+            },
         ]
     }
 

@@ -1080,6 +1080,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     @objc private func clipViewDidScroll(_ notification: Notification) {
         if !hoverLabel.isHidden || hoverTask != nil { hideHoverLabel() }
+        editingFramesFollowScroll()
     }
 
     // MARK: - Tables
@@ -1404,45 +1405,85 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     private func drawEditingFrames() {
         let theme = applier.theme
         let fill = theme.paper.blended(withFraction: 0.4, of: theme.code) ?? theme.code
+        var cut = false
         textView.setEditingFrames(framedBlocks.compactMap { block in
-            guard let rect = editingFrameRect(block) else { return nil }
+            guard let found = editingFrameRect(block) else { return nil }
+            if found.cut { cut = true }
+            guard let rect = found.rect else { return nil }
             return EditorTextView.EditingFrameLook(
                 rect: rect, fill: block.kind == .code ? nil : fill, border: theme.muted)
         })
+        editingFramesCut = cut
+    }
+
+    /// A framed block reaches past the lines laid out around the page: its frame is drawn again as the page scrolls.
+    private var editingFramesCut = false
+
+    /// Draws again the frames cut at the edges of the lines around the page, for the page scrolled to.
+    private func editingFramesFollowScroll() {
+        guard editingFramesCut, !framedBlocks.isEmpty, mode == .styled, !showsSource,
+              let storage = textView.textStorage, framedBlocks.allSatisfy({ $0.lines.end <= storage.length })
+        else { return }
+        drawEditingFrames()
     }
 
     /// The frame of `block` in text view coordinates: around a code block's fill, else around its lines of text
-    /// with room at the sides and above and below, across the whole column.
-    private func editingFrameRect(_ block: FramedBlock) -> NSRect? {
+    /// with room at the sides and above and below, across the whole column. Only the lines of the block from half a
+    /// page above the visible part to half a page below it are laid out: a block reaching past them is `cut` there,
+    /// its frame ending out of sight, and a block lying wholly past them has no rect.
+    private func editingFrameRect(_ block: FramedBlock) -> (rect: NSRect?, cut: Bool)? {
         guard let layout = textView.textLayoutManager, let content = layout.textContentManager,
               let container = layout.textContainer,
               let start = content.location(content.documentRange.location, offsetBy: block.lines.location),
-              let end = content.location(content.documentRange.location, offsetBy: block.lines.end),
-              let range = NSTextRange(location: start, end: end)
+              let end = content.location(content.documentRange.location, offsetBy: block.lines.end)
         else { return nil }
-        layout.ensureLayout(for: range)
-        var fragments: [NSTextLayoutFragment] = []
-        layout.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
-            if !fragments.isEmpty, fragment.rangeInElement.location.compare(end) != .orderedAscending { return false }
-            fragments.append(fragment)
+        let origin = textView.textContainerOrigin
+        let visible = textView.visibleRect
+        let reachTop = max(0, visible.minY - origin.y - visible.height / 2)
+        let reachBottom = visible.maxY - origin.y + visible.height / 2
+        // A block that starts above the reach is walked from the line at its top.
+        var from = start
+        var cutTop = false
+        if let atTop = layout.textLayoutFragment(for: CGPoint(x: 0, y: reachTop)),
+           atTop.rangeInElement.location.compare(start) == .orderedDescending {
+            guard atTop.rangeInElement.location.compare(end) == .orderedAscending else { return (nil, true) }
+            from = atTop.rangeInElement.location
+            cutTop = true
+        }
+        var first: NSTextLayoutFragment?
+        var last: NSTextLayoutFragment?
+        var cutBottom = false
+        layout.enumerateTextLayoutFragments(from: from, options: [.ensuresLayout]) { fragment in
+            if first != nil, fragment.rangeInElement.location.compare(end) != .orderedAscending { return false }
+            if fragment.layoutFragmentFrame.minY > reachBottom {
+                cutBottom = true
+                return false
+            }
+            if first == nil { first = fragment }
+            last = fragment
             return true
         }
-        guard let first = fragments.first, let last = fragments.last else { return nil }
+        guard let first, let last else { return (nil, cutTop || cutBottom) }
         let padding = container.lineFragmentPadding
-        let origin = textView.textContainerOrigin
         let left = origin.x + padding
         let width = container.size.width - 2 * padding
+        let rect: NSRect
         if block.kind == .code {
             let top = first.layoutFragmentFrame.minY
             let bottom = last.layoutFragmentFrame.maxY
             // The border sits just outside the block's fill.
-            return NSRect(x: left, y: origin.y + top, width: width, height: bottom - top).insetBy(dx: -1, dy: -1)
+            rect = NSRect(x: left, y: origin.y + top, width: width, height: bottom - top).insetBy(dx: -1, dy: -1)
+        } else {
+            let top = first.layoutFragmentFrame.minY + (first.textLineFragments.first?.typographicBounds.minY ?? 0)
+            let bottom = last.layoutFragmentFrame.minY
+                + (last.textLineFragments.last?.typographicBounds.maxY ?? last.layoutFragmentFrame.height)
+            rect = NSRect(x: left, y: origin.y + top, width: width, height: bottom - top)
+                .insetBy(dx: -Self.editingFrameSides, dy: -Self.editingFrameEnds)
         }
-        let top = first.layoutFragmentFrame.minY + (first.textLineFragments.first?.typographicBounds.minY ?? 0)
-        let bottom = last.layoutFragmentFrame.minY
-            + (last.textLineFragments.last?.typographicBounds.maxY ?? last.layoutFragmentFrame.height)
-        return NSRect(x: left, y: origin.y + top, width: width, height: bottom - top)
-            .insetBy(dx: -Self.editingFrameSides, dy: -Self.editingFrameEnds)
+        // A cut edge goes past the reach, out of sight.
+        let top = cutTop ? min(rect.minY, origin.y + reachTop - Self.editingFrameEnds) : rect.minY
+        let bottom = cutBottom ? max(rect.maxY, origin.y + reachBottom + Self.editingFrameEnds) : rect.maxY
+        return (NSRect(x: rect.minX, y: top, width: rect.width, height: bottom - top), cutTop || cutBottom)
     }
 
     /// The smallest range holding every range of `ranges`; nil when there is none.
