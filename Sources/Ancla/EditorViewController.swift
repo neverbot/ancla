@@ -133,8 +133,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     /// grid, fences that show or hide) then move what is above it, never the line itself.
     /// `restyle` may return the characters it changed; nothing is scrolled when they all sit below the kept line,
     /// and the lines from the first of them to the kept line are laid out again, else every line from the start.
-    private func keepingLineInPlace(at caret: Int? = nil, _ restyle: () -> NSRange?) {
-        let anchor = caret.flatMap { visibleLine(at: $0) } ?? firstVisibleLine()
+    /// With `clicked`, a caret put in a row of a grid by a click keeps the line of the cell under the pointer in
+    /// place, else the top of its row.
+    private func keepingLineInPlace(at caret: Int? = nil, clicked: Bool = false, _ restyle: () -> NSRange?) {
+        let anchor = caret.flatMap { visibleLine(at: $0, clicked: clicked) } ?? firstVisibleLine()
         let changed = restyle()
         guard let anchor, let layout = textView.textLayoutManager, let content = layout.textContentManager else {
             relayOutViewport()
@@ -174,15 +176,16 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         /// The top of the line of text holding the character, or of its row of a grid.
         case lineTop
         /// The middle of the line of text holding the character, or of the line of the grid's cell that shows it.
-        /// A row of a grid is taller than its line of markdown, and a click puts the caret anywhere in it: the
-        /// markdown line takes the place of the cell's line under the pointer.
+        /// A row of a grid is taller than its line of markdown, and a click lands anywhere in it: the markdown line
+        /// takes the place of the cell's line under the pointer.
         case lineMiddle
     }
 
     /// The line holding the character at `offset`, when it is laid out and at least partly on the page. A line
     /// that takes no height (a hidden fence the caret just reached) gives the nearest line above it that does, so
-    /// the text the user was looking at stays while the hidden line opens below it.
-    private func visibleLine(at offset: Int, tries: Int = 8) -> KeptLine? {
+    /// the text the user was looking at stays while the hidden line opens below it. With `clicked`, a row of a
+    /// grid is measured by the line of the cell holding the character.
+    private func visibleLine(at offset: Int, clicked: Bool = false, tries: Int = 8) -> KeptLine? {
         guard let layout = textView.textLayoutManager, let content = layout.textContentManager,
               offset <= (textView.string as NSString).length,
               let location = content.location(content.documentRange.location, offsetBy: offset),
@@ -190,9 +193,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         else { return nil }
         if fragment.layoutFragmentFrame.height < 1 {
             let start = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
-            return start > 0 && tries > 0 ? visibleLine(at: start - 1, tries: tries - 1) : nil
+            return start > 0 && tries > 0 ? visibleLine(at: start - 1, clicked: clicked, tries: tries - 1) : nil
         }
-        let measure: LineMeasure = (fragment as? BlockLayoutFragment)?.tableRowTop == nil ? .lineTop : .lineMiddle
+        let inGrid = (fragment as? BlockLayoutFragment)?.tableRowTop != nil
+        let measure: LineMeasure = clicked && inGrid ? .lineMiddle : .lineTop
         guard let top = lineTop(at: offset, measure: measure) else { return nil }
         let clip = scrollView.contentView.bounds
         let origin = textView.textContainerOrigin.y
@@ -1120,7 +1124,9 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     /// side where the caret went. Nil when no grid is drawn under `point`.
     func revealTable(at point: NSPoint) -> NSPoint? {
         guard let found = tableSource(at: point) else { return nil }
+        selectionByGridClick = true
         textView.setSelectedRange(NSRange(location: found.caret, length: 0))
+        selectionByGridClick = false
         let character = found.character.map { NSRange(location: $0, length: 1) }
         guard let rect = segmentRect(character ?? NSRange(location: found.caret, length: 0)) else { return nil }
         textView.scrollToVisible(rect)
@@ -1316,6 +1322,9 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     // MARK: - NSTextViewDelegate
 
+    /// True while a click in a table drawn as a grid puts the caret in the source of the cell under the pointer.
+    private var selectionByGridClick = false
+
     /// Markup shows where the selection is: markers whose element touches a selected line are restyled at once
     /// when the applied rendering still matches the text; otherwise the pending rendering does it.
     /// Typing attributes follow the caret at once, even while a rendering is pending, so text typed after hidden
@@ -1337,7 +1346,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let changed = applier.markersChanging(from: RevealedLines(appliedRevealed), to: revealed)
         appliedRevealed = revealedRanges
         if !changed.isEmpty {
-            keepingLineInPlace(at: textView.selectedRange().location) {
+            keepingLineInPlace(at: textView.selectedRange().location, clicked: selectionByGridClick) {
                 applier.apply(rendering, revealed: revealed, ranges: changed, to: storage)
                 return Self.union(changed)
             }
