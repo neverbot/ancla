@@ -30,20 +30,10 @@ struct BacklinksView: View {
         let name = ((group.source as NSString).lastPathComponent as NSString).deletingPathExtension
         let folder = (group.source as NSString).deletingLastPathComponent
         return VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(verbatim: name)
-                    .font(fonts.name)
-                    .foregroundStyle(colors.ink)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .layoutPriority(1)
-                if !folder.isEmpty {
-                    Text(verbatim: folder)
-                        .font(fonts.small)
-                        .foregroundStyle(colors.muted)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                }
+            // Whole when both fit; otherwise the name gives way first and the folder keeps a readable width.
+            ViewThatFits(in: .horizontal) {
+                titleRow(name: name, folder: folder, fonts: fonts, colors: colors, isWhole: true)
+                titleRow(name: name, folder: folder, fonts: fonts, colors: colors, isWhole: false)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -70,6 +60,30 @@ struct BacklinksView: View {
                     .contentShape(Rectangle())
                     .onTapGesture { open(group.source, line: next) }
                     .accessibilityAddTraits(.isButton)
+            }
+        }
+    }
+
+    /// A note's name with its folder beside it, both at their full width when `isWhole`.
+    private func titleRow(
+        name: String, folder: String, fonts: PanelFonts, colors: PanelColors, isWhole: Bool
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(verbatim: name)
+                .font(fonts.name)
+                .foregroundStyle(colors.ink)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .fixedSize(horizontal: isWhole, vertical: false)
+                .layoutPriority(1)
+            if !folder.isEmpty {
+                Text(verbatim: folder)
+                    .font(fonts.small)
+                    .foregroundStyle(colors.muted)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .fixedSize(horizontal: isWhole, vertical: false)
+                    .frame(minWidth: isWhole ? nil : fonts.type.folderMinimumWidth, alignment: .leading)
             }
         }
     }

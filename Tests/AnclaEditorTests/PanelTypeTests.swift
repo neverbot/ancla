@@ -7,6 +7,7 @@ import Testing
         #expect(type.size == 13.6)
         #expect(type.smallSize == 12.2)
         #expect(type.headerSize == 11)
+        #expect(type.folderMinimumWidth == 73)
     }
 
     @Test func scalesWithTheText() {
@@ -16,6 +17,7 @@ import Testing
         #expect(bigger.size == 25.5)
         #expect(bigger.rowHeight > normal.rowHeight)
         #expect(bigger.indent > normal.indent)
+        #expect(bigger.folderMinimumWidth > normal.folderMinimumWidth)
     }
 
     @Test func rowsHoldTheirText() {

@@ -21,6 +21,8 @@ public struct PanelType: Equatable, Sendable {
     public let chevronWidth: Double
     /// Size of the disclosure arrow's symbol.
     public let chevronSize: Double
+    /// Least width of the folder beside a backlink's note name when the name is cut to fit the row.
+    public let folderMinimumWidth: Double
 
     /// `bodySize` is the theme's body size at scale 1.
     public init(bodySize: Double, scale: Double) {
@@ -32,6 +34,7 @@ public struct PanelType: Equatable, Sendable {
         indent = (size * 1.1).rounded()
         chevronWidth = (size * 1.1).rounded()
         chevronSize = (size * 0.72 * 10).rounded() / 10
+        folderMinimumWidth = (smallSize * 6).rounded()
     }
 
     /// Letterspacing of a header, in points.
