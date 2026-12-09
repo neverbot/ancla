@@ -68,6 +68,8 @@ public struct DocumentSummary: Sendable {
     public let tasks: [TaskItem]
     public let codeBlocks: [CodeBlock]
     public let math: [MathSpan]
+    /// Pipe tables, from the header row to the last row, in document order.
+    public let tables: [ByteRange]
 
     /// The 1-based number of the line containing byte `offset`, as `SourceText.line(ofByte:)` counts it.
     public func line(ofByte offset: Int) -> Int {
@@ -103,7 +105,8 @@ public struct MarkdownDocument: Sendable {
         self.summary = DocumentSummary(
             byteCount: text.bytes.count, lines: text.lines, hasSyntaxErrors: tree.hasError,
             isTruncated: tree.isTruncated, frontMatter: builder.frontMatter, headings: builder.headings,
-            links: builder.finishLinks(), unescapedSpaces: builder.unescapedSpaces, tasks: builder.tasks, codeBlocks: builder.codeBlocks, math: builder.math)
+            links: builder.finishLinks(), unescapedSpaces: builder.unescapedSpaces, tasks: builder.tasks, codeBlocks: builder.codeBlocks, math: builder.math,
+            tables: builder.tables)
     }
 
     public init(_ string: String) {
@@ -118,6 +121,7 @@ struct DocumentBuilder {
     var tasks: [TaskItem] = []
     var codeBlocks: [CodeBlock] = []
     var math: [MathSpan] = []
+    var tables: [ByteRange] = []
     var unescapedSpaces: [Link] = []
     private var links: [Link] = []
     private var references: [(label: String, range: ByteRange, kind: Link.Kind)] = []
@@ -209,6 +213,8 @@ struct DocumentBuilder {
                 }
             }
             return node.kind != "html_block"
+        case "pipe_table":
+            tables.append(node.range)
         case "latex_block":
             math.append(MathSpan(isDisplay: text.substring(node.range).hasPrefix("$$"), range: node.range))
         case "inline", "pipe_table_cell":

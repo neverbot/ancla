@@ -280,6 +280,17 @@ import Testing
         #expect(contexts == ["[x](b.md) one", "[y](b.md)", "> [z](b.md)"])
     }
 
+    @Test func excerptsCarryTheLinksOfTheirLineAndTableRows() {
+        let text = "| a | [x](b.md) [y](c.md) |\n|---|---|\n\n[z](b.md) [w][r] [y](c.md)\n\n[r]: c.md\n"
+        let snapshot = RepositorySnapshot(files: ["a.md", "b.md", "c.md"], directories: [])
+        let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "a.md" ? text : "").utf8) }
+        let toB = index.backlinks(to: "b.md").map(\.excerpt)
+        let rows = toB.map(\.isTableRow)
+        let links = toB.map(\.links)
+        #expect(rows == [true, false])
+        #expect(links == [[6..<15, 16..<25], [0..<9, 10..<16, 17..<26]])
+    }
+
     @Test func longContextLinesAreCut() {
         let line = String(repeating: "word ", count: 100) + "[x](b.md)"
         let snapshot = RepositorySnapshot(files: ["a.md", "b.md"], directories: [])

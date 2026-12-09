@@ -26,6 +26,23 @@ import Testing
         #expect(contexts == ["see the target here"])
     }
 
+    @Test func contextsReadAsThePageShowsThem() {
+        let text = """
+            | Bed | Plants |
+            |-----|--------|
+            | South | [Tulips](t.md) \\| *bulbs* |
+
+            See the [log][t] and [other][o].
+
+            [t]: t.md
+            [o]: o.md
+
+            """
+        let built = index(["t.md": "# T\n", "o.md": "# O\n", "z.md": text])
+        let contexts = BacklinkGroups.build(built, target: "t.md").flatMap { $0.entries.map(\.context.text) }
+        #expect(contexts == ["South · Tulips | bulbs", "See the log and other."])
+    }
+
     @Test func linksToItselfAreLeftOut() {
         let built = index(["t.md": "# T\n\n[up](#t) and [me](t.md)\n", "z.md": "[t](t.md)\n"])
         let sources = BacklinkGroups.build(built, target: "t.md").map(\.source)

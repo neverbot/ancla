@@ -48,12 +48,21 @@ public struct RepositoryIndex: Sendable {
         public let isCutBefore: Bool
         /// The line goes on after `text`.
         public let isCutAfter: Bool
+        /// Every link of the note that lies whole in `text`, `link` among them, in UTF-16 offsets and in order.
+        public let links: [Range<Int>]
+        /// The line is a row of a pipe table.
+        public let isTableRow: Bool
 
-        public init(text: String, link: Range<Int>, isCutBefore: Bool, isCutAfter: Bool) {
+        public init(
+            text: String, link: Range<Int>, isCutBefore: Bool, isCutAfter: Bool, links: [Range<Int>] = [],
+            isTableRow: Bool = false
+        ) {
             self.text = text
             self.link = link
             self.isCutBefore = isCutBefore
             self.isCutAfter = isCutAfter
+            self.links = links
+            self.isTableRow = isTableRow
         }
     }
 
@@ -252,8 +261,11 @@ public struct RepositoryIndex: Sendable {
         let document = MarkdownDocument(text: SourceText(string), parser: parser)
         let note = Note(path: path, summary: document.summary, parseTime: clock.now - start)
         let contexts = NoteContexts(
-            links: contextLines(of: document.links, in: document.text),
-            unescapedSpaces: contextLines(of: document.summary.unescapedSpaces, in: document.text))
+            links: contextLines(
+                of: document.links, in: document.text, among: document.links, tables: document.summary.tables),
+            unescapedSpaces: contextLines(
+                of: document.summary.unescapedSpaces, in: document.text, among: document.links,
+                tables: document.summary.tables))
         return .success((note, contexts))
     }
 
@@ -307,9 +319,14 @@ public struct RepositoryIndex: Sendable {
 
     /// The context of each of `links`, found in `text`, in their order: its line, its column and an excerpt
     /// around it. Each line is read once, however many links start on it, and columns are counted forward from the
-    /// previous link of the same line when it starts earlier.
-    static func contextLines(of links: [Link], in text: SourceText) -> [LinkContext] {
+    /// previous link of the same line when it starts earlier. Each excerpt carries the links of `among` (sorted by
+    /// start) that lie in it, and says whether its line is a row of one of `tables` (sorted, apart).
+    static func contextLines(
+        of links: [Link], in text: SourceText, among: [Link] = [], tables: [ByteRange] = []
+    ) -> [LinkContext] {
         let bytes = text.bytes
+        let starts = among.map(\.range.start)
+        let tableStarts = tables.map(\.start)
         var byLine: [Int: (start: Int, end: Int, context: String)] = [:]
         var lastColumn: [Int: (byte: Int, column: Int)] = [:]
         return links.map { link in
@@ -331,14 +348,38 @@ public struct RepositoryIndex: Sendable {
             if let last = lastColumn[lineNumber], last.byte <= link.range.start { from = last }
             let column = from.column + utf16Count(bytes[from.byte..<link.range.start])
             lastColumn[lineNumber] = (link.range.start, column)
+            let first = lowerBound(of: line.start, in: starts)
+            var onLine: [ByteRange] = []
+            for index in first..<starts.count {
+                guard starts[index] < line.end else { break }
+                onLine.append(among[index].range)
+            }
+            let table = lowerBound(of: link.range.start + 1, in: tableStarts) - 1
+            let isTableRow = table >= 0 && link.range.start < tables[table].end
             return LinkContext(
                 line: line.context, column: column,
-                excerpt: excerpt(of: link.range, in: bytes, lineStart: line.start, lineEnd: line.end))
+                excerpt: excerpt(
+                    of: link.range, in: bytes, lineStart: line.start, lineEnd: line.end, others: onLine,
+                    isTableRow: isTableRow))
         }
     }
 
-    /// The window of the line `lineStart..<lineEnd` around `link`, cut on character boundaries.
-    static func excerpt(of link: ByteRange, in bytes: [UInt8], lineStart: Int, lineEnd: Int) -> LinkExcerpt {
+    /// The first index of sorted `values` holding a value of at least `value`.
+    private static func lowerBound(of value: Int, in values: [Int]) -> Int {
+        var low = 0, high = values.count
+        while low < high {
+            let middle = (low + high) / 2
+            if values[middle] < value { low = middle + 1 } else { high = middle }
+        }
+        return low
+    }
+
+    /// The window of the line `lineStart..<lineEnd` around `link`, cut on character boundaries, with those of
+    /// `others` that lie whole in it.
+    static func excerpt(
+        of link: ByteRange, in bytes: [UInt8], lineStart: Int, lineEnd: Int, others: [ByteRange] = [],
+        isTableRow: Bool = false
+    ) -> LinkExcerpt {
         let linkEnd = min(link.end, lineEnd, link.start + excerptRadius)
         var start = max(lineStart, link.start - excerptRadius)
         while start < link.start, isContinuation(bytes[start]) { start += 1 }
@@ -348,9 +389,13 @@ public struct RepositoryIndex: Sendable {
         while cutLinkEnd > link.start, cutLinkEnd < lineEnd, isContinuation(bytes[cutLinkEnd]) { cutLinkEnd -= 1 }
         let lower = utf16Count(bytes[start..<link.start])
         let upper = lower + utf16Count(bytes[link.start..<cutLinkEnd])
+        let links = others.filter { start <= $0.start && $0.end <= end }.map { other in
+            let otherLower = utf16Count(bytes[start..<other.start])
+            return otherLower..<otherLower + utf16Count(bytes[other.start..<other.end])
+        }
         return LinkExcerpt(
             text: String(decoding: bytes[start..<end], as: UTF8.self), link: lower..<upper,
-            isCutBefore: start > lineStart, isCutAfter: end < lineEnd)
+            isCutBefore: start > lineStart, isCutAfter: end < lineEnd, links: links, isTableRow: isTableRow)
     }
 
     private static func isContinuation(_ byte: UInt8) -> Bool {
