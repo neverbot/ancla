@@ -56,6 +56,7 @@ extension Fixture {
     static let date = Date(timeIntervalSince1970: 1_700_000_000)
 
     /// Runs `body` with the repository at `root` opened through the C API.
+    @discardableResult
     static func withRepository<T>(_ root: URL, _ body: (OpaquePointer?) throws -> T) throws -> T {
         try GitRuntime.start()
         var repo: OpaquePointer?

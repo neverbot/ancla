@@ -266,7 +266,7 @@ import Testing
         let listLocations = list.markers.filter { $0.kind == .codeIndent }.map(\.range.location)
         #expect(listMarks == ["    ", "    "])
         #expect(listLocations == [10, 21])
-        let (quote, quoteText) = plan("> q\n>\n>     code\n>     more\n")
+        let (quote, _) = plan("> q\n>\n>     code\n>     more\n")
         let quoteIndents = quote.markers.filter { $0.kind == .codeIndent }
         let quoteLocations = quoteIndents.map(\.range.location)
         let quoteLengths = quoteIndents.map(\.range.length)

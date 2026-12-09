@@ -16,10 +16,10 @@ import Testing
     @Test func clampsOutOfRange() {
         let high = TextScale.clamped(5)
         let low = TextScale.clamped(0.1)
-        let nan = TextScale.clamped(.nan)
+        let fromNaN = TextScale.clamped(.nan)
         #expect(high == 2.0)
         #expect(low == 0.8)
-        #expect(nan == 1.0)
+        #expect(fromNaN == 1.0)
     }
 
     @Test func stepsLandOnTenths() {

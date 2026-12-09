@@ -93,19 +93,14 @@ import Testing
 private struct ThrowawayKeychain {
     let reference: SecKeychain
 
-    @available(macOS, deprecated: 10.10, message: "Creates a file-based keychain for tests only.")
     init(in folder: URL) throws {
-        let path = folder.appendingPathComponent("test.keychain-db").path
-        let password = "test-password"
-        var created: SecKeychain?
-        let status = SecKeychainCreate(path, UInt32(password.utf8.count), password, false, nil, &created)
-        guard status == errSecSuccess, let created else { throw KeychainSecretStore.error(status) }
-        reference = created
+        let files: any KeychainFiles = FileKeychains()
+        reference = try files.create(at: folder.appendingPathComponent("test.keychain-db").path)
     }
 
-    @available(macOS, deprecated: 10.10, message: "Deletes the test keychain file.")
     func delete() {
-        SecKeychainDelete(reference)
+        let files: any KeychainFiles = FileKeychains()
+        files.delete(reference)
     }
 
     func attributes(service: String, account: String) -> [String: Any]? {
@@ -120,5 +115,28 @@ private struct ThrowawayKeychain {
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
         return result as? [String: Any]
+    }
+}
+
+/// Creates and deletes keychain files. Only the file-based keychain calls make one, and the system marks them
+/// deprecated; reaching them through this protocol keeps that notice to their one use here.
+private protocol KeychainFiles {
+    func create(at path: String) throws -> SecKeychain
+    func delete(_ keychain: SecKeychain)
+}
+
+private struct FileKeychains: KeychainFiles {
+    @available(macOS, deprecated: 10.10)
+    func create(at path: String) throws -> SecKeychain {
+        let password = "test-password"
+        var created: SecKeychain?
+        let status = SecKeychainCreate(path, UInt32(password.utf8.count), password, false, nil, &created)
+        guard status == errSecSuccess, let created else { throw KeychainSecretStore.error(status) }
+        return created
+    }
+
+    @available(macOS, deprecated: 10.10)
+    func delete(_ keychain: SecKeychain) {
+        SecKeychainDelete(keychain)
     }
 }

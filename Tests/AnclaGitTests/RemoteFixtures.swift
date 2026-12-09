@@ -145,7 +145,7 @@ extension Fixture {
                     try GitError.call { git_oid_fromstr(&id, hex) }
                 } else {
                     let data = entry.data
-                    try data.withUnsafeBytes { bytes in
+                    _ = try data.withUnsafeBytes { bytes in
                         try GitError.call { git_blob_create_from_buffer(&id, repo, bytes.baseAddress, data.count) }
                     }
                 }
@@ -162,7 +162,7 @@ extension Fixture {
             withUnsafeBytes(of: &row.id.id) { raw.append(contentsOf: $0.prefix(20)) }
         }
         var id = git_oid()
-        try raw.withUnsafeBytes { bytes in
+        _ = try raw.withUnsafeBytes { bytes in
             try GitError.call { git_odb_write(&id, odb, bytes.baseAddress, raw.count, GIT_OBJECT_TREE) }
         }
         return id
