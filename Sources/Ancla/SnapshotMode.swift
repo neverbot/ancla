@@ -602,8 +602,8 @@ enum SnapshotMode {
             let row = lineTop(editor, at: index(editor, of: "| South")) ?? 0
             let height = editor.applier.theme.codeFont.boundingRectForFont.height
             print("snapshot: scrolling-table-clicked: pointer at \(pointer), row's line top at \(row)")
-            check(row >= pointer - 0.5 && row - height <= pointer + 0.5 + 2 * height, "scrolling-table-clicked",
-                  "the clicked row shows near the pointer")
+            let below = row - height
+            check(row >= pointer && below <= pointer, "scrolling-table-clicked", "the clicked row shows under the pointer")
             checkSource(editor, "scrolling-table-clicked", table: "| Bed |")
             checkFences(editor, "scrolling-table-clicked", shown: false)
         },

@@ -297,6 +297,17 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         (block as? TableRowDecoration).map { tableRowOrigin($0).y }
     }
 
+    /// The middle, in this fragment's coordinates, of the line of the drawn row's cell that shows the caret at
+    /// `offset` from the start of the paragraph: the line of the character after it, else of the one before it
+    /// (a caret at the end of a cell's text), else the middle of the row. Nil when no table row is drawn here.
+    func tableLineMiddle(caret offset: Int) -> CGFloat? {
+        guard let row = block as? TableRowDecoration, let table = row.table else { return nil }
+        if let rect = tableRect(source: offset) ?? (offset > 0 ? tableRect(source: offset - 1) : nil) {
+            return rect.midY
+        }
+        return tableRowOrigin(row).y + table.blockHeight(row.row) / 2
+    }
+
     /// Where `point`, in this fragment's coordinates, falls in the source of the table row drawn here: offsets from
     /// the start of the paragraph. Nil when no table row is drawn here.
     func tableSource(at point: CGPoint) -> (caret: Int, character: Int?)? {

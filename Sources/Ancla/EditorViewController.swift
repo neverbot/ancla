@@ -147,7 +147,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         // Lines above the anchor are laid out so its new place is exact.
         let from = changed.flatMap { content.location(documentStart, offsetBy: min($0.location, anchor.offset)) }
         layout.ensureLayout(for: NSTextRange(location: from ?? documentStart, end: anchor.end) ?? layout.documentRange)
-        if let top = lineTop(at: anchor.offset, byLine: anchor.byLine), top != anchor.top {
+        if let top = lineTop(at: anchor.offset, measure: anchor.measure), top != anchor.top {
             let clip = scrollView.contentView
             let y = max(clip.bounds.minY + top - anchor.top, -scrollView.contentInsets.top)
             clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
@@ -156,15 +156,26 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         relayOutViewport()
     }
 
-    /// A line kept in place by `keepingLineInPlace`: the character it holds, the end of its paragraph, its top in
-    /// the text container, whether that is the top of the line's text or of its paragraph, and the offset from
-    /// which changes cannot move it.
+    /// A line kept in place by `keepingLineInPlace`: the character it holds, the end of its paragraph, where it is
+    /// in the text container, how that place is measured, and the offset from which changes cannot move it.
     private struct KeptLine {
         let offset: Int
         let end: NSTextLocation
         let top: CGFloat
-        let byLine: Bool
+        let measure: LineMeasure
         let unaffectedFrom: Int
+    }
+
+    /// What the place of a kept line is.
+    private enum LineMeasure {
+        /// The top of its paragraph.
+        case paragraph
+        /// The top of the line of text holding the character, or of its row of a grid.
+        case lineTop
+        /// The middle of the line of text holding the character, or of the line of the grid's cell that shows it.
+        /// A row of a grid is taller than its line of markdown, and a click puts the caret anywhere in it: the
+        /// markdown line takes the place of the cell's line under the pointer.
+        case lineMiddle
     }
 
     /// The line holding the character at `offset`, when it is laid out and at least partly on the page. A line
@@ -180,7 +191,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             let start = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
             return start > 0 && tries > 0 ? visibleLine(at: start - 1, tries: tries - 1) : nil
         }
-        guard let top = lineTop(at: offset, byLine: true) else { return nil }
+        let measure: LineMeasure = (fragment as? BlockLayoutFragment)?.tableRowTop == nil ? .lineTop : .lineMiddle
+        guard let top = lineTop(at: offset, measure: measure) else { return nil }
         let clip = scrollView.contentView.bounds
         let origin = textView.textContainerOrigin.y
         let pageTop = clip.minY + scrollView.contentInsets.top - origin
@@ -188,7 +200,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         guard top < pageBottom, fragment.layoutFragmentFrame.maxY > pageTop else { return nil }
         let end = fragment.rangeInElement.endLocation
         let unaffected = content.offset(from: content.documentRange.location, to: end)
-        return KeptLine(offset: offset, end: end, top: top, byLine: true, unaffectedFrom: unaffected)
+        return KeptLine(offset: offset, end: end, top: top, measure: measure, unaffectedFrom: unaffected)
     }
 
     /// The first line at least partly below the top of the page, with its paragraph's top in the text container;
@@ -203,23 +215,26 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let offset = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
         return KeptLine(
             offset: offset, end: fragment.rangeInElement.endLocation, top: fragment.layoutFragmentFrame.minY,
-            byLine: false, unaffectedFrom: offset)
+            measure: .paragraph, unaffectedFrom: offset)
     }
 
-    /// The top, in the text container, of the paragraph holding the character at `offset`, or with `byLine` of the
-    /// line of text holding it: for a table row drawn as a grid, the top of its row of the grid.
-    private func lineTop(at offset: Int, byLine: Bool) -> CGFloat? {
+    /// Where, in the text container, `measure` places the paragraph or line holding the character at `offset`.
+    private func lineTop(at offset: Int, measure: LineMeasure) -> CGFloat? {
         guard let layout = textView.textLayoutManager, let content = layout.textContentManager,
               let location = content.location(content.documentRange.location, offsetBy: offset),
               let fragment = layout.textLayoutFragment(for: location)
         else { return nil }
         let frame = fragment.layoutFragmentFrame
-        guard byLine else { return frame.minY }
-        if let row = (fragment as? BlockLayoutFragment)?.tableRowTop { return frame.minY + row }
+        if measure == .paragraph { return frame.minY }
         let inParagraph = offset - content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
+        if let grid = fragment as? BlockLayoutFragment, let row = grid.tableRowTop {
+            guard measure == .lineMiddle, let middle = grid.tableLineMiddle(caret: inParagraph) else { return frame.minY + row }
+            return frame.minY + middle
+        }
         let lines = fragment.textLineFragments
         let line = lines.first { inParagraph < NSMaxRange($0.characterRange) } ?? lines.last
-        return frame.minY + (line?.typographicBounds.minY ?? 0)
+        let bounds = line?.typographicBounds ?? .zero
+        return frame.minY + (measure == .lineMiddle ? bounds.midY : bounds.minY)
     }
 
     /// Lays out the visible fragments again at once. An attribute change made outside an edit (an image that
