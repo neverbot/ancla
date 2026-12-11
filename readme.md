@@ -7,9 +7,9 @@ Ancla is a macOS app for writing notes as plain markdown files in a folder. Each
 ## The app
 
 - **A folder of notes.** File ▸ Open Folder… picks the folder, and the app opens it again at the next launch. Notes are the `.md` and `.markdown` files inside it, in any subfolder.
-- **Markdown styled as you type.** Headings, emphasis, links, quotes, lists, tasks, code blocks, tables and rules take their look on the page. The markup shows on the lines being edited and fades or hides on the others. Clicking a task box ticks it. Local images show inline.
+- **Markdown styled as you type.** Headings, emphasis, links, quotes, lists, tasks, code blocks, tables and rules take their look on the page. The page shows the styled text without its markup; the markup appears, dimmed, on the lines being edited. A table, code block or image being edited shows as markdown inside a dashed frame. Clicking a task box ticks it. Local images show inline.
 - **Local links are navigation.** A link to another note, to a folder (its `readme.md`) or to a heading (`note.md#heading`, `#heading`) opens it in the app, with back and forward. Hovering a link explains where it goes, and why when it is broken. ⌘-click opens the note in a new window. Web links open in the browser.
-- **Note list and backlinks.** The note list shows the folder's notes as a tree. Backlinks shows the notes that link to the open one, with the lines around each link. Each panel floats over the page or stays pinned beside it.
+- **Note list and backlinks.** The note list shows the folder's notes as a tree. Backlinks shows the notes that link to the open one, with the lines around each link. Each panel floats over the page or stays pinned beside it, and a pinned panel takes the width its edge is dragged to. Hovering a name shows its full path.
 - **Quick open.** Finds a note by typing a few letters of its name or path.
 - **Themes.** Typewriter, Paper, Book and Sans, each with a day and a night look, following the system appearance or set by hand. Text size goes from 80 % to 200 %.
 - **Saved as typed.** ⌘S writes the note; closing a window or quitting saves it too. In a git repository, saving also records the changes and sends them to the remote (see [Saving and syncing](#saving-and-syncing)). A note opened and saved without edits keeps every byte: line endings, trailing newline, front matter. A typed or pasted newline uses the note's own line ending.
@@ -37,7 +37,7 @@ Ancla is a macOS app for writing notes as plain markdown files in a folder. Each
 
 ## Saving and syncing
 
-A folder that is a git repository with an HTTPS remote stays in step with that remote. Saving writes the notes, records every change in the folder as a commit and sends it to the remote. A folder without a remote records commits only. A folder that is not a repository keeps plain files.
+A folder that is a git repository with an HTTPS remote stays in step with that remote. Saving writes the notes, records every change in the folder as a commit and sends it to the remote. A folder without a remote records commits only. A folder that is not a repository keeps plain files. The indicator offers **Start a History…** for a folder that is not a repository and **Connect a Remote…** for a repository without a remote. A new history starts on `master`, or on the branch set in Settings ▸ Saving.
 
 ### The indicator
 
@@ -61,7 +61,7 @@ A click on the indicator explains the state in one sentence, lists the changes a
 - **File ▸ Sync Now (⌃⌘S)** brings in the remote's changes and sends the saved ones, with no new commit.
 - **Commit messages** name the change: `Update alpha.md`, `Add beta.md`, `Rename alpha.md to gamma.md`, `Update 3 notes`.
 - **Name and email** come from the repository's own git settings, otherwise from Settings ▸ Account. The first save asks for them when neither has one.
-- **Automatic saving** is on by default. It saves after a pause in typing (30 seconds, 1, 2 or 5 minutes, set in Settings), when a window closes and on quit. On quit, the app commits and waits up to 5 seconds for the push; changes that did not reach the remote show as `↑` at the next launch. In a folder that is not a repository, automatic saving writes the notes.
+- **Automatic saving** is on by default. It writes the notes as typing stops. In a git repository it also commits and pushes after a pause in typing (5, 10, 20 or 30 minutes, set in Settings; 10 by default), when another note opens, when a window closes, on quit, and at least every 30 minutes while typing goes on. On quit, the app commits and waits up to 5 seconds for the push; changes that did not reach the remote show as `↑` at the next launch.
 
 ### Bringing in changes
 
