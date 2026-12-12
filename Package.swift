@@ -70,6 +70,14 @@ let package = Package(
         .executableTarget(name: "ancla-cli", dependencies: ["AnclaCLI"]),
         .target(name: "AnclaEditor", dependencies: ["AnclaCore"]),
         .target(name: "AnclaGit", dependencies: ["CLibgit2", "CLibgit2Options"]),
+        // SwiftMath's sources as released, in `SwiftMath/`, and our additions, in `Additions/`. The math fonts are
+        // not a SwiftPM resource: scripts/make-app.sh copies `mathFonts.bundle` into the app, which names its folder
+        // through `MathFontsFolder`. Warnings in the released sources are silenced.
+        .target(
+            name: "SwiftMath",
+            exclude: ["SwiftMath/mathFonts.bundle"],
+            swiftSettings: [.swiftLanguageMode(.v5), .unsafeFlags(["-suppress-warnings"])]
+        ),
         // Snapshot mode and the performance probe exist in debug builds, and in release builds made with
         // `-Xswiftc -DANCLA_DEVELOPMENT` (`scripts/make-app.sh --development`).
         .executableTarget(

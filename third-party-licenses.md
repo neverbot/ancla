@@ -18,6 +18,11 @@
 | `bsearch` from BSD, part of libgit2 | as shipped with libgit2 v1.9.7 | BSD-3-Clause | [`packaging/licenses/libgit2-notices.txt`](packaging/licenses/libgit2-notices.txt) |
 | MurmurHash3, part of libgit2 | as shipped with libgit2 v1.9.7 | Public domain | [`packaging/licenses/libgit2-notices.txt`](packaging/licenses/libgit2-notices.txt) |
 | [github-slugger](https://github.com/Flet/github-slugger) | v2.0.0 (`3461c4350868329c8530904d170358bca1d31448`) | ISC | [`packaging/licenses/github-slugger.txt`](packaging/licenses/github-slugger.txt) |
+| [SwiftMath](https://github.com/mgriebling/SwiftMath) | 1.8.0 (`cd11ac420d1f064cea4b76378c82a9733d830da0`) | MIT | [`packaging/licenses/swiftmath.txt`](packaging/licenses/swiftmath.txt) |
+| iosMath, from which SwiftMath is translated | as shipped with SwiftMath 1.8.0 | MIT | [`packaging/licenses/iosmath.txt`](packaging/licenses/iosmath.txt) |
+| [Latin Modern Math](https://www.gust.org.pl/projects/e-foundry/lm-math) | 1.959, as shipped with SwiftMath 1.8.0 | GUST Font License | [`packaging/licenses/latin-modern-math.txt`](packaging/licenses/latin-modern-math.txt) |
+| [Libertinus Math](https://github.com/alerque/libertinus) | 7.051, as shipped with SwiftMath 1.8.0 | SIL Open Font License 1.1 | [`packaging/licenses/libertinus-math.txt`](packaging/licenses/libertinus-math.txt) |
+| [Fira Math](https://github.com/firamath/firamath) | 0.3.4, as shipped with SwiftMath 1.8.0 | SIL Open Font License 1.1 | [`packaging/licenses/fira-math.txt`](packaging/licenses/fira-math.txt) |
 | [IBM Plex Mono](https://github.com/IBM/plex) | 2.5.0 | SIL Open Font License 1.1 | [`packaging/licenses/ibm-plex.txt`](packaging/licenses/ibm-plex.txt) |
 | [IBM Plex Sans](https://github.com/IBM/plex) | 1.3.6 | SIL Open Font License 1.1 | [`packaging/licenses/ibm-plex.txt`](packaging/licenses/ibm-plex.txt) |
 | [Source Serif 4](https://github.com/adobe-fonts/source-serif) | 4.005 | SIL Open Font License 1.1 | [`packaging/licenses/source-serif-4.txt`](packaging/licenses/source-serif-4.txt) |
@@ -26,6 +31,8 @@
 The sources live unmodified in `Sources/CTreeSitter`, `Sources/CTreeSitterMarkdown` and `Sources/CTreeSitterMarkdownInline`. `scripts/vendor-tree-sitter.sh` replaces them from release tags.
 
 libgit2 lives unmodified in `Sources/CLibgit2`, compiled without TLS or SSH support; `Sources/CLibgit2/features` holds the build configuration. `scripts/vendor-libgit2.sh` replaces the sources from a release; `scripts/check-libgit2.sh` reports newer releases and security advisories. `packaging/licenses/libgit2.txt` is the `COPYING` file of the release: it carries the GPL-2.0, the linking exception, the LGPL-2.1 and the licences of the parts that point to it, along with those of parts this build does not compile. `packaging/licenses/libgit2-notices.txt` collects the notices that appear only in source file headers. xdiff is linked statically under the LGPL-2.1; the complete source of the app is in this repository, so anyone can rebuild it and relink it with a modified xdiff.
+
+SwiftMath lives in `Sources/SwiftMath/SwiftMath`, with three of its math fonts and their math tables in `mathFonts.bundle`; `scripts/vendor-swiftmath.sh` replaces them from a release tag. The sources are unmodified except for the "Created by" line of the tokenization files' header comments, which the script drops. `Sources/SwiftMath/Additions` holds our own code compiled with them.
 
 The heading anchor table in `Sources/AnclaCore/Document/SlugRemovedScalars.swift` is derived from the `regex.js` of github-slugger; `scripts/generate-slug-table.mjs` regenerates it.
 
