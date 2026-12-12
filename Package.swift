@@ -86,7 +86,9 @@ let package = Package(
             swiftSettings: [.define("ANCLA_DEVELOPMENT", .when(configuration: .debug))]
         ),
         .testTarget(name: "AnclaCoreTests", dependencies: ["AnclaCore", "AnclaCLI"]),
-        .testTarget(name: "AnclaEditorTests", dependencies: ["AnclaEditor", "AnclaCore"]),
+        .testTarget(
+            name: "AnclaEditorTests", dependencies: ["AnclaEditor", "AnclaCore", "AnclaMath"], exclude: ["Fixtures"]
+        ),
         .testTarget(name: "AnclaGitTests", dependencies: ["AnclaGit", "CLibgit2", "CLibgit2Options"]),
     ],
     cLanguageStandard: .c11

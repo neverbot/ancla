@@ -74,6 +74,11 @@ for font in "$repo"/packaging/fonts/*/*; do
 done
 # The math fonts and their math tables, read by SwiftMath from the folder FontRegistry names to it.
 cp -R "$repo/Sources/SwiftMath/SwiftMath/mathFonts.bundle" "$app/Contents/Resources/"
+# Bundles with snapshot mode carry the example notes that snapshot steps open.
+if [ "$development" = 1 ]; then
+  mkdir -p "$app/Contents/Resources/examples"
+  cp "$repo"/Tests/AnclaEditorTests/Fixtures/*.md "$app/Contents/Resources/examples/"
+fi
 for table in "$repo"/packaging/*.lproj; do
   plutil -lint "$table/Localizable.strings" >/dev/null
   cp -R "$table" "$app/Contents/Resources/"

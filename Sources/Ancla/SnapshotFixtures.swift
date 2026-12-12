@@ -13,7 +13,17 @@ enum SnapshotFixtures {
                "table-3000-plain.md": longTable(rows: 3000, delimited: false),
                "wide-table-3000.md": wideTable(rows: 3000),
                "wide-table-3000-plain.md": wideTable(rows: 3000, delimited: false)] : [:]
-        _ = try make(at: directory.appendingPathComponent("fixture", isDirectory: true), notes: huge.merging([
+        // The example notes that bundles with snapshot mode carry (`Contents/Resources/examples`).
+        var examples: [String: String] = [:]
+        if let folder = Bundle.main.resourceURL?.appendingPathComponent("examples"),
+           let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) {
+            for name in names where name.hasSuffix(".md") {
+                examples[name] = try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
+            }
+        }
+        _ = try make(at: directory.appendingPathComponent("fixture", isDirectory: true), notes: huge.merging(examples) {
+            first, _ in first
+        }.merging([
             "readme.md": """
                 ---
                 title: Garden diary
