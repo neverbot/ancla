@@ -1392,8 +1392,15 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     /// Draws the frames of the framed blocks moved by an edit, before the page shows the edit: a line break typed in
     /// a block grows its frame at once, ahead of the rendering of the new text.
+    /// Also draws them again when the first framed block's lines moved since its frame was drawn: lines above it laid
+    /// out after the frame was drawn take their real heights then, and push the block down or up.
     private func editingFramesFollowEdit() {
-        guard framesNeedEdit else { return }
+        guard framesNeedEdit else {
+            if let drawnTop = framedBlockTop, let block = framedBlocks.first, fragmentTop(block) != drawnTop {
+                drawEditingFrames()
+            }
+            return
+        }
         framesNeedEdit = false
         guard mode == .styled, !showsSource, let storage = textView.textStorage,
               framedBlocks.allSatisfy({ $0.lines.end <= storage.length })
@@ -1404,7 +1411,19 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         drawEditingFrames()
     }
 
+    /// The top of the first line of the first framed block when its frame was drawn, in the text container.
+    private var framedBlockTop: CGFloat?
+
+    /// The top of the first line of `block`, in the text container, as the layout has it now.
+    private func fragmentTop(_ block: FramedBlock) -> CGFloat? {
+        guard let layout = textView.textLayoutManager, let content = layout.textContentManager,
+              let start = content.location(content.documentRange.location, offsetBy: block.lines.location)
+        else { return nil }
+        return layout.textLayoutFragment(for: start)?.layoutFragmentFrame.minY
+    }
+
     private func drawEditingFrames() {
+        framedBlockTop = framedBlocks.first.flatMap(fragmentTop)
         let theme = applier.theme
         let fill = theme.paper.blended(withFraction: 0.4, of: theme.code) ?? theme.code
         var cut = false
