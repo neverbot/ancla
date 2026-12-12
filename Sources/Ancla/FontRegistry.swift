@@ -1,4 +1,5 @@
 import AnclaEditor
+import AnclaMath
 import AppKit
 import CoreText
 import os
@@ -56,12 +57,26 @@ enum FontRegistry {
         return italic ? NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask) : base
     }
 
+    /// Tells the math renderer where the math fonts are: `Contents/Resources/mathFonts.bundle` inside the app; for
+    /// the bare executable, the vendored folder in the source tree. Formulas show as written when it is missing.
+    static func locateMathFonts() {
+        let folder = bundledFolder("mathFonts.bundle", source: "Sources/SwiftMath/SwiftMath/mathFonts.bundle")
+        if folder == nil { log.error("Math fonts folder not found; formulas show as written") }
+        MathRenderer.fontsFolder = folder
+    }
+
     /// `Contents/Resources/fonts` inside the app; for the bare executable, `packaging/fonts` in the source tree,
     /// found by walking up from the executable.
     private static func fontsFolder() -> URL? {
+        bundledFolder("fonts", source: "packaging/fonts")
+    }
+
+    /// The folder `name` in the app's resources; for the bare executable, the folder at `source` in the source tree,
+    /// found by walking up from the executable.
+    private static func bundledFolder(_ name: String, source: String) -> URL? {
         let manager = FileManager.default
         var isDirectory: ObjCBool = false
-        if let resources = Bundle.main.resourceURL?.appendingPathComponent("fonts"),
+        if let resources = Bundle.main.resourceURL?.appendingPathComponent(name),
            manager.fileExists(atPath: resources.path, isDirectory: &isDirectory), isDirectory.boolValue {
             return resources
         }
@@ -70,7 +85,7 @@ enum FontRegistry {
             return nil
         }
         for _ in 0..<6 {
-            let candidate = folder.appendingPathComponent("packaging/fonts")
+            let candidate = folder.appendingPathComponent(source)
             if manager.fileExists(atPath: candidate.path, isDirectory: &isDirectory), isDirectory.boolValue {
                 return candidate
             }

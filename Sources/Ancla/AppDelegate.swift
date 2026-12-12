@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if SnapshotMode.isActive { SnapshotMode.turnOffWindowAnimations() }
         #endif
         FontRegistry.registerBundledFonts()
+        FontRegistry.locateMathFonts()
         NSApp.setActivationPolicy(.regular)
         // One note per window: no window tabs and no tab items in the menus.
         NSWindow.allowsAutomaticWindowTabbing = false

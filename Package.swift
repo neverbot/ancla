@@ -78,10 +78,11 @@ let package = Package(
             exclude: ["SwiftMath/mathFonts.bundle"],
             swiftSettings: [.swiftLanguageMode(.v5), .unsafeFlags(["-suppress-warnings"])]
         ),
+        .target(name: "AnclaMath", dependencies: ["AnclaEditor", "SwiftMath"]),
         // Snapshot mode and the performance probe exist in debug builds, and in release builds made with
         // `-Xswiftc -DANCLA_DEVELOPMENT` (`scripts/make-app.sh --development`).
         .executableTarget(
-            name: "Ancla", dependencies: ["AnclaCore", "AnclaEditor", "AnclaGit"],
+            name: "Ancla", dependencies: ["AnclaCore", "AnclaEditor", "AnclaGit", "AnclaMath"],
             swiftSettings: [.define("ANCLA_DEVELOPMENT", .when(configuration: .debug))]
         ),
         .testTarget(name: "AnclaCoreTests", dependencies: ["AnclaCore", "AnclaCLI"]),
