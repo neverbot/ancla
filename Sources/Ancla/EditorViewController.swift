@@ -252,15 +252,16 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.needsLayout = true
     }
 
-    /// Styles every image line again, after the column width or the screen's resolution changed, and every table
-    /// with the column width.
+    /// Styles every image line again, after the column width or the screen's resolution changed, and every table and
+    /// formula block with the column width.
     /// Returns false when the applied rendering is out of date, and nothing was restyled.
     @discardableResult
     private func restyleImages(tables: Bool = false) -> Bool {
         guard mode == .styled, let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
               rendering.utf16Length == storage.length, !textView.hasMarkedText()
         else { return false }
-        let ranges = StyleApplier.imageRanges(in: rendering) + (tables ? StyleApplier.tableRanges(in: rendering) : [])
+        let ranges = StyleApplier.imageRanges(in: rendering)
+            + (tables ? StyleApplier.tableRanges(in: rendering) + StyleApplier.mathBlockRanges(in: rendering) : [])
         guard !ranges.isEmpty else { return true }
         restyleKeepingFirstVisibleLine(rendering, ranges: ranges, storage: storage)
         return true
@@ -837,6 +838,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         if imagesNeedRestyle, !view.inLiveResize {
             imagesNeedRestyle = false
             ranges += StyleApplier.imageRanges(in: rendering) + StyleApplier.tableRanges(in: rendering)
+                + StyleApplier.mathBlockRanges(in: rendering)
         }
         loadedImagePaths = []
         #if ANCLA_DEVELOPMENT

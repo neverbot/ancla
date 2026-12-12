@@ -1,9 +1,12 @@
+import AnclaMath
 import AppKit
 
 extension NSAttributedString.Key {
     /// On every character of a paragraph drawn as part of a block: a `CodeBlockDecoration`, `TableRowDecoration`,
-    /// `RuleDecoration` or `ImageDecoration`.
+    /// `RuleDecoration`, `ImageDecoration` or `DisplayMathDecoration`.
     static let anclaBlock = NSAttributedString.Key("anclaBlock")
+    /// On every character of a formula drawn inside a line: an `InlineMathDecoration`.
+    static let anclaMath = NSAttributedString.Key("anclaMath")
     /// On the three characters of a task box while it is drawn as a box: a `TaskBoxDecoration`.
     static let anclaTaskBox = NSAttributedString.Key("anclaTaskBox")
     /// On the character of a list bullet while it is drawn as a dot: a `BulletDecoration`.
@@ -114,6 +117,51 @@ final class ImageDecoration: NSObject {
     override var hash: Int { path.hashValue ^ version }
 }
 
+/// A formula drawn as a block, centred in the column, in the room its first line leaves above itself (the line's
+/// spacing before); the block's characters are hidden.
+final class DisplayMathDecoration: NSObject {
+    /// Space between the formula and the text above and below it, included in the line's spacing before.
+    let margin: CGFloat
+    let math: RenderedMath
+    /// Below 1 when the formula is wider than the column: it is drawn smaller to fit.
+    let scale: CGFloat
+
+    init(math: RenderedMath, scale: CGFloat, margin: CGFloat) {
+        self.math = math
+        self.scale = scale
+        self.margin = margin
+    }
+
+    /// The room the formula takes, margins included.
+    var room: CGFloat { math.height * scale + 2 * margin }
+
+    override func isEqual(_ object: Any?) -> Bool {
+        guard let other = object as? DisplayMathDecoration else { return false }
+        return math === other.math && scale == other.scale && margin == other.margin
+    }
+
+    override var hash: Int { ObjectIdentifier(math).hashValue }
+}
+
+/// A formula drawn inside a line, on its baseline, over its hidden characters; the first of them carries the
+/// formula's width as kerning.
+final class InlineMathDecoration: NSObject {
+    /// Space kept on each side of the formula.
+    static let padding: CGFloat = 1
+
+    let math: RenderedMath
+
+    init(math: RenderedMath) {
+        self.math = math
+    }
+
+    override func isEqual(_ object: Any?) -> Bool {
+        (object as? InlineMathDecoration)?.math === math
+    }
+
+    override var hash: Int { ObjectIdentifier(math).hashValue }
+}
+
 /// A task box drawn over its three characters.
 final class TaskBoxDecoration: NSObject {
     let isDone: Bool
@@ -178,7 +226,8 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         var found = false
         let all = NSRange(location: 0, length: text.length)
         text.enumerateAttributes(in: all) { attributes, _, stop in
-            if attributes[.anclaCodeSpan] != nil || attributes[.anclaTaskBox] != nil || attributes[.anclaBullet] != nil {
+            if attributes[.anclaCodeSpan] != nil || attributes[.anclaTaskBox] != nil || attributes[.anclaBullet] != nil
+                || attributes[.anclaMath] != nil {
                 found = true
                 stop.pointee = true
             }
@@ -211,7 +260,9 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
     override var renderingSurfaceBounds: CGRect {
         var column = columnRect
         column.size.height += 1
-        let bounds = super.renderingSurfaceBounds.union(column)
+        var bounds = super.renderingSurfaceBounds.union(column)
+        // A formula inside a line may reach past the line's own bounds.
+        for drawn in drawnMath() { bounds = bounds.union(drawn.rect.insetBy(dx: -1, dy: -1)) }
         // Room for the code-span padding and the language label above the first line.
         return bounds.insetBy(dx: -Self.codeSpanPadding, dy: -2)
     }
@@ -382,6 +433,11 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
     // MARK: Over the text
 
     private func drawForeground(in context: CGContext) {
+        if let display = block as? DisplayMathDecoration, let rect = displayMathRect(display) {
+            display.math.draw(in: context, baselineOrigin: CGPoint(x: rect.minX, y: rect.minY + display.math.ascent * display.scale),
+                              scale: display.scale)
+        }
+        drawInlineMath(in: context)
         if let rule = block as? RuleDecoration {
             let rect = textColumnRect
             context.setFillColor(rule.color.cgColor)
@@ -409,7 +465,52 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         }
     }
 
+    private func drawInlineMath(in context: CGContext) {
+        guard let text else { return }
+        text.enumerateAttribute(.anclaMath, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            guard let decoration = value as? InlineMathDecoration, let (rect, baseline) = inlineMathPlace(range)
+            else { return }
+            decoration.math.draw(in: context, baselineOrigin: CGPoint(x: rect.minX, y: baseline))
+        }
+    }
+
     // MARK: Geometry
+
+    /// Where the formula drawn as a block here sits, in this fragment's coordinates: centred in the text column, a
+    /// margin below the top of the room above the line.
+    private func displayMathRect(_ display: DisplayMathDecoration) -> CGRect? {
+        let column = textColumnRect
+        let width = display.math.width * display.scale
+        let height = display.math.height * display.scale
+        return CGRect(x: column.minX + max(0, (column.width - width) / 2), y: display.margin, width: width, height: height)
+    }
+
+    /// The formula drawn inside the line at `range` (paragraph offsets, the whole formula), as its ink's rectangle and
+    /// the baseline it sits on, in this fragment's coordinates.
+    private func inlineMathPlace(_ range: NSRange) -> (rect: CGRect, baseline: CGFloat)? {
+        guard let text, range.length > 0, NSMaxRange(range) <= text.length,
+              let decoration = text.attribute(.anclaMath, at: range.location, effectiveRange: nil) as? InlineMathDecoration,
+              let (first, baseline) = rects(of: NSRange(location: range.location, length: 1)).first
+        else { return nil }
+        let math = decoration.math
+        let rect = CGRect(x: first.minX + InlineMathDecoration.padding, y: baseline - math.ascent,
+                          width: math.width, height: math.height)
+        return (rect, baseline)
+    }
+
+    /// The formulas drawn here, each with its paragraph offset and its rectangle in this fragment's coordinates.
+    func drawnMath() -> [(offset: Int, rect: CGRect, math: RenderedMath)] {
+        guard let text else { return [] }
+        var found: [(offset: Int, rect: CGRect, math: RenderedMath)] = []
+        if let display = block as? DisplayMathDecoration, let rect = displayMathRect(display) {
+            found.append((0, rect, display.math))
+        }
+        text.enumerateAttribute(.anclaMath, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            guard let decoration = value as? InlineMathDecoration, let (rect, _) = inlineMathPlace(range) else { return }
+            found.append((range.location, rect, decoration.math))
+        }
+        return found
+    }
 
     /// The square drawn for the task box on the characters `range` (paragraph offsets), in this fragment's
     /// coordinates: 0.7 em wide, centred on the characters and on their x-height middle.

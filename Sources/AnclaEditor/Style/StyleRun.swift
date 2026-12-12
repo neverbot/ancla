@@ -89,6 +89,33 @@ public struct PlannedTable: Equatable, Sendable {
     public let cells: [[UTF16Range]]
 }
 
+/// A formula: `$…$` or `$$…$$` math, or a fenced code block whose language is `math`.
+public struct PlannedMath: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        /// Inside a line of text.
+        case inline
+        /// `$$…$$` with its lines to itself.
+        case display
+        /// A fenced code block whose language is `math`.
+        case fenced
+    }
+
+    public let kind: Kind
+    /// The whole formula: dollars included, or the block's lines from fence to fence.
+    public let range: UTF16Range
+    /// The TeX between the delimiters.
+    public let source: UTF16Range
+
+    public init(kind: Kind, range: UTF16Range, source: UTF16Range) {
+        self.kind = kind
+        self.range = range
+        self.source = source
+    }
+
+    /// Drawn as a block of its own, centred in the column.
+    public var isBlock: Bool { kind != .inline }
+}
+
 public struct PlannedHeading: Equatable, Sendable {
     public let slug: String
     public let range: UTF16Range
@@ -102,5 +129,7 @@ public struct StylePlan: Equatable, Sendable {
     public var images: [PlannedImage] = []
     public var tables: [PlannedTable] = []
     public var headings: [PlannedHeading] = []
+    /// In text order.
+    public var math: [PlannedMath] = []
     public init() {}
 }

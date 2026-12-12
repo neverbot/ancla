@@ -27,6 +27,7 @@ private struct PlanBuilder {
     var images: [PlannedImage] = []
     var tables: [PlannedTable] = []
     var headings: [PlannedHeading] = []
+    var math: [PlannedMath] = []
 
     init(text: SourceText, links: [Link]) {
         self.text = text
@@ -121,6 +122,7 @@ private struct PlanBuilder {
             marker(.escape, ByteRange(node.range.start, node.range.start + 1), owner: node.range, .hidden)
         case "latex_block":
             run(.math, node.range)
+            addMath(node.range)
             return false
         case "link_reference_definition":
             // A definition is markup through and through: the whole of it shows in Muted.
@@ -223,6 +225,11 @@ private struct PlanBuilder {
     private mutating func fencedCode(_ node: SyntaxNode) {
         let language = node.first("info_string")?.first("language").map { text.substring($0.range) }
         run(.codeBlock(language: language), node.range)
+        if language == "math" {
+            let content = node.first("code_fence_content")?.range
+                ?? ByteRange(lineEnd(after: node.range.start), lineEnd(after: node.range.start))
+            math.append(PlannedMath(kind: .fenced, range: utf16(node.range), source: utf16(content)))
+        }
         let delimiters = node.children.filter { $0.kind == "fenced_code_block_delimiter" }
         guard let first = delimiters.first else { return }
         var ownerEnd = max(node.range.end, lineEnd(after: first.range.end))
@@ -416,6 +423,25 @@ private struct PlanBuilder {
 
     // MARK: Inline
 
+    /// A `$…$` or `$$…$$` span: display math when it opens with `$$` and has its lines to itself.
+    private mutating func addMath(_ range: ByteRange) {
+        let dollar = UInt8(ascii: "$")
+        var opening = 0
+        while opening < 2, range.start + opening < range.end, bytes[range.start + opening] == dollar { opening += 1 }
+        var closing = 0
+        while closing < opening, range.end - closing > range.start + opening, bytes[range.end - 1 - closing] == dollar {
+            closing += 1
+        }
+        let source = ByteRange(range.start + opening, range.end - closing)
+        var before = range.start
+        while before > 0, isBlank(bytes[before - 1]) { before -= 1 }
+        var after = range.end
+        while after < bytes.count, isBlank(bytes[after]) { after += 1 }
+        let alone = (before == 0 || isLineBreak(bytes[before - 1])) && (after == bytes.count || isLineBreak(bytes[after]))
+        let kind: PlannedMath.Kind = opening == 2 && closing == 2 && alone ? .display : .inline
+        math.append(PlannedMath(kind: kind, range: utf16(range), source: utf16(source)))
+    }
+
     /// Markup around an empty text stays dimmed: hidden, the element would leave nothing to see or click.
     private mutating func addLink(_ link: Link, node: ByteRange, text label: ByteRange, kind: Marker.Kind) {
         links.append((link, node, label))
@@ -497,6 +523,7 @@ private struct PlanBuilder {
         plan.images = images
         plan.tables = tables
         plan.headings = headings
+        plan.math = math.sorted { $0.range.location < $1.range.location }
         return plan
     }
 

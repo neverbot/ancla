@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds Ancla.app with Command Line Tools only: release build, icon, bundle layout, fonts, translations, licence
-# notices, ad-hoc signature with the hardened runtime and the App Sandbox, verification.
+# Builds Ancla.app with Command Line Tools only: release build, icon, bundle layout, fonts, math fonts, translations,
+# licence notices, ad-hoc signature with the hardened runtime and the App Sandbox, verification.
 # usage: scripts/make-app.sh [--output <directory>] [--development | --debug]      # default: dist/
 #
 # A release build has no snapshot mode and no performance probe. `--development` compiles them in (the
@@ -72,6 +72,8 @@ for font in "$repo"/packaging/fonts/*/*; do
     *.ttf|*.otf) cp "$font" "$app/Contents/Resources/fonts/" ;;
   esac
 done
+# The math fonts and their math tables, read by SwiftMath from the folder FontRegistry names to it.
+cp -R "$repo/Sources/SwiftMath/SwiftMath/mathFonts.bundle" "$app/Contents/Resources/"
 for table in "$repo"/packaging/*.lproj; do
   plutil -lint "$table/Localizable.strings" >/dev/null
   cp -R "$table" "$app/Contents/Resources/"

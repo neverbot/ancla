@@ -1,4 +1,5 @@
 import AnclaEditor
+import AnclaMath
 import AppKit
 
 /// Turns a rendering into attributes on the text storage. It never changes a character and never registers undo:
@@ -16,6 +17,8 @@ final class StyleApplier {
     private(set) var rendering: EditorRendering?
     /// Where images come from; without it every image shows its alternative text.
     var images: ImageCache?
+    /// What typesets formulas; without it every formula shows as written.
+    var math: MathRenderer? = MathRenderer.shared
     /// The width of the text in the column, which an image or a table never exceeds.
     var columnWidth: CGFloat = 600
     /// Pixels per point of the window's screen.
@@ -57,6 +60,10 @@ final class StyleApplier {
         }
         for table in rendering.plan.tables where !showsRows(table, revealed: revealed) {
             if ranges.contains(where: { $0.intersects(table.range) }) { covered.append(table.range) }
+        }
+        // A formula is drawn from all of its characters, which may span lines.
+        for math in rendering.plan.math where ranges.contains(where: { $0.intersects(math.range) }) {
+            covered.append(math.range)
         }
         let paragraphs = ParagraphRanges.covering(covered, in: text)
         guard !paragraphs.isEmpty else { return }
@@ -123,7 +130,18 @@ final class StyleApplier {
             let owner = owner(of: table)
             if old.intersects(owner) != new.intersects(owner) { ranges.append(table.range) }
         }
+        nextTable = 0
+        for math in rendering.plan.math {
+            while nextTable < tables.count, tables[nextTable].range.end <= math.range.location { nextTable += 1 }
+            if nextTable < tables.count, tables[nextTable].range.location <= math.range.location { continue }
+            if old.intersects(math.range) != new.intersects(math.range) { ranges.append(math.range) }
+        }
         return ranges
+    }
+
+    /// The ranges of the formulas of `rendering` drawn as blocks, which are scaled to the column's width.
+    static func mathBlockRanges(in rendering: EditorRendering) -> [UTF16Range] {
+        rendering.plan.math.filter(\.isBlock).map(\.range)
     }
 
     /// The ranges of the tables of `rendering`, which are laid out for the column's width.
@@ -165,6 +183,7 @@ final class StyleApplier {
             return theme.base
         }
         attributes[.anclaLink] = nil
+        attributes[.anclaMath] = nil
         attributes[.anclaTaskBox] = nil
         attributes[.anclaBullet] = nil
         return attributes
@@ -191,6 +210,8 @@ final class StyleApplier {
                 gridTables.append(index)
             }
         }
+        let mathBlocks = drawableMathBlocks(in: range, plan: plan, revealed: revealed, text: text)
+        let drawnFences = Set(mathBlocks.filter { $0.math.kind == .fenced }.map(\.math.range.location))
         var listItems: [(prefix: UTF16Range, part: NSRange)] = []
         var codeBlocks: [(run: UTF16Range, language: String?)] = []
         var taskBoxes: [Int: Bool] = [:]
@@ -208,6 +229,8 @@ final class StyleApplier {
             case .listItem(let prefix):
                 listItems.append((prefix, part))
             case .codeBlock(let language):
+                // A `math` block drawn as a formula is not drawn as code.
+                if drawnFences.contains(run.range.location) { continue }
                 codeBlocks.append((run.range, language))
                 styleRun(run, part: part, rendering: rendering, storage: storage)
             case .taskBox(let done):
@@ -255,7 +278,24 @@ final class StyleApplier {
                 convertFonts(in: alt, storage: storage, trait: .italicFontMask)
             }
         }
+        var drawnMath: [(line: NSRange, decoration: DisplayMathDecoration)] = []
+        for (math, rendered) in mathBlocks {
+            // Every line of the block hides, and the formula is drawn above the first.
+            let lines = text.paragraphRange(for: math.range.nsRange)
+            storage.addAttributes([.font: theme.hiddenFont, .foregroundColor: NSColor.clear], range: lines)
+            hidden.append(lines)
+            let scale = rendered.scale(toFit: columnWidth)
+            let decoration = DisplayMathDecoration(math: rendered, scale: scale, margin: Self.mathBlockMargin * theme.em)
+            drawnMath.append((text.paragraphRange(for: NSRange(location: lines.location, length: 0)), decoration))
+        }
+        drawInlineMath(in: range, plan: plan, revealed: revealed, text: text, storage: storage,
+                       skipping: grids.isEmpty ? nil : inGrid)
         collapseHiddenLines(hidden, text: text, storage: storage)
+        for (line, decoration) in drawnMath {
+            let style = theme.collapsedParagraph.mutableCopy() as! NSMutableParagraphStyle
+            style.paragraphSpacingBefore = decoration.room
+            storage.addAttributes([.paragraphStyle: style, .anclaBlock: decoration], range: line)
+        }
         for (line, decoration) in drawnImages {
             let style = theme.collapsedParagraph.mutableCopy() as! NSMutableParagraphStyle
             style.paragraphSpacingBefore = decoration.size.height + 2 * ImageDecoration.margin
@@ -377,6 +417,113 @@ final class StyleApplier {
     }
 
     static let codeBlockPadding: CGFloat = 12
+
+    // MARK: Math
+
+    /// Space above and below a formula drawn as a block, in ems of body text.
+    static let mathBlockMargin: CGFloat = 0.5
+
+    /// The formulas drawn as blocks whose lines lie in `range`, typeset: `$$` math with its lines to itself and
+    /// `math` blocks, outside the selection's lines and outside quotes and lists' markers, that the renderer can
+    /// typeset. Formulas it cannot typeset show as they are written.
+    private func drawableMathBlocks(
+        in range: NSRange, plan: StylePlan, revealed: RevealedLines, text: NSString
+    ) -> [(math: PlannedMath, rendered: RenderedMath)] {
+        guard let renderer = math, !plan.math.isEmpty else { return [] }
+        var found: [(math: PlannedMath, rendered: RenderedMath)] = []
+        let family = theme.theme.typography.math
+        let size = renderer.size(matching: theme.bodyFont, family: family)
+        for math in plan.math where math.isBlock {
+            guard math.range.location >= range.location, math.range.end <= NSMaxRange(range), math.range.end <= text.length,
+                  !revealed.intersects(math.range), Self.startsItsLine(math.range, in: text)
+            else { continue }
+            let source = text.substring(with: math.source.nsRange)
+            guard let rendered = renderer.render(source, family: family, size: size, color: theme.ink, display: true)
+            else { continue }
+            found.append((math, rendered))
+        }
+        return found
+    }
+
+    /// Whether only blanks come before `range` on its first line: a block inside a quote or after a list marker
+    /// keeps that markup on its lines, and is not drawn as a formula.
+    private static func startsItsLine(_ range: UTF16Range, in text: NSString) -> Bool {
+        var index = range.location
+        while index > 0 {
+            let character = text.character(at: index - 1)
+            if character == 10 || character == 13 { return true }
+            if character != 32 && character != 9 { return false }
+            index -= 1
+        }
+        return true
+    }
+
+    /// Draws each formula of `range` that sits inside a line (`$…$`, and `$$…$$` among other text) in that line, outside the selection's lines and outside `skipping`
+    /// (tables drawn as grids), at the size and colour of the text it sits in: its characters hide, the first keeps
+    /// the formula's width as kerning, and a paragraph whose lines are too short for a formula gets taller lines.
+    private func drawInlineMath(
+        in range: NSRange, plan: StylePlan, revealed: RevealedLines, text: NSString, storage: NSTextStorage,
+        skipping: ((UTF16Range) -> Bool)?
+    ) {
+        guard let renderer = math, !plan.math.isEmpty else { return }
+        let family = theme.theme.typography.math
+        // The tallest formula drawn in each paragraph, by the paragraph's start.
+        var tallest: [Int: (ascent: CGFloat, descent: CGFloat, font: NSFont)] = [:]
+        for math in plan.math where math.kind == .inline {
+            guard math.range.location >= range.location, math.range.end <= NSMaxRange(range),
+                  math.range.end <= text.length, math.range.length > 0,
+                  !revealed.intersects(math.range), skipping?(math.range) != true
+            else { continue }
+            guard let font = storage.attribute(.font, at: math.range.location, effectiveRange: nil) as? NSFont,
+                  font.pointSize >= 1,
+                  let color = storage.attribute(.foregroundColor, at: math.range.location, effectiveRange: nil) as? NSColor,
+                  color != .clear
+            else { continue }
+            let source = text.substring(with: math.source.nsRange)
+            let size = renderer.size(matching: font, family: family)
+            guard let rendered = renderer.render(source, family: family, size: size, color: color, display: false)
+            else { continue }
+            let part = math.range.nsRange
+            storage.addAttributes(
+                [.font: theme.hiddenFont, .foregroundColor: NSColor.clear, .anclaMath: InlineMathDecoration(math: rendered)],
+                range: part)
+            storage.addAttribute(.kern, value: rendered.width + 2 * InlineMathDecoration.padding,
+                                 range: NSRange(location: part.location, length: 1))
+            let paragraph = text.paragraphRange(for: NSRange(location: part.location, length: 0)).location
+            let known = tallest[paragraph]
+            tallest[paragraph] = (max(known?.ascent ?? 0, rendered.ascent), max(known?.descent ?? 0, rendered.descent),
+                                  known?.font ?? font)
+        }
+        for (paragraph, needed) in tallest {
+            makeRoom(atParagraph: paragraph, ascent: needed.ascent, descent: needed.descent, font: needed.font,
+                     storage: storage)
+        }
+    }
+
+    /// Makes the lines of the paragraph starting at `paragraph` tall enough for a formula of `ascent` and `descent`
+    /// on their baseline, letting it reach into half the blank space between lines: more room above comes from the
+    /// line height, which TextKit adds above the text, and more room below from the spacing after the line.
+    private func makeRoom(
+        atParagraph paragraph: Int, ascent: CGFloat, descent: CGFloat, font: NSFont, storage: NSTextStorage
+    ) {
+        guard paragraph < storage.length,
+              let style = storage.attribute(.paragraphStyle, at: paragraph, effectiveRange: nil) as? NSParagraphStyle,
+              style.minimumLineHeight > 0
+        else { return }
+        let fontDescent = abs(font.descender)
+        let above = style.minimumLineHeight - fontDescent - font.leading + style.lineSpacing / 2
+        let below = fontDescent + style.lineSpacing
+        let extraAbove = max(0, ascent - above).rounded(.up)
+        let extraBelow = max(0, descent - below).rounded(.up)
+        guard extraAbove > 0 || extraBelow > 0 else { return }
+        indent(NSRange(location: paragraph, length: 0), storage: storage) { style in
+            if extraAbove > 0 {
+                style.minimumLineHeight += extraAbove
+                if style.maximumLineHeight > 0 { style.maximumLineHeight += extraAbove }
+            }
+            style.lineSpacing += extraBelow
+        }
+    }
 
     // MARK: Tables
 

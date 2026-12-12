@@ -218,11 +218,18 @@ final class EditorTextView: NSTextView {
     // MARK: Accessibility
 
     private lazy var tableAccessibility = TableAccessibility(textView: self)
+    private lazy var mathAccessibility = MathAccessibility(textView: self)
 
-    /// The text's own elements, then one table element per table drawn as a grid.
+    /// The text's own elements, then one table element per table drawn as a grid and one image element per formula.
     override func accessibilityChildren() -> [Any]? {
-        let tables = MainActor.assumeIsolated { tableAccessibility.elements() }
-        return (super.accessibilityChildren() ?? []) + tables
+        let tables: [Any] = MainActor.assumeIsolated { tableAccessibility.elements() }
+        let formulas: [Any] = MainActor.assumeIsolated { mathAccessibility.elements() }
+        return (super.accessibilityChildren() ?? []) + tables + formulas
+    }
+
+    /// The elements of the formulas drawn on the laid-out lines.
+    var mathElements: [AccessibleFormula] {
+        MainActor.assumeIsolated { mathAccessibility.elements() }
     }
 
     /// Over a grid, the text of the cell under the point.
