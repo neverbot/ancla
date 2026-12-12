@@ -61,7 +61,7 @@ enum SnapshotMode {
     }
 
     static var steps: [Step] {
-        start + editing + blocks + frames + tables + scrolling + source + links + panels + quickOpen + watching + encodings + looks + git + gitAccount
+        start + editing + blocks + frames + tables + math + scrolling + source + links + panels + quickOpen + watching + encodings + looks + git + gitAccount
             + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (memoryNote != nil ? [memory] : [])
@@ -1314,6 +1314,66 @@ enum SnapshotMode {
         }
     }
 
+    // MARK: - Math
+
+    /// The example note of formulas in every theme, by day and by night, then its later parts, a display block
+    /// with the caret in it, a narrow page and twice the text size. Each step checks that the text is the file's,
+    /// unchanged, and that every drawn formula is offered to assistive apps with its TeX.
+    private static var math: [Step] {
+        let themes = ThemeName.allCases.flatMap { name in
+            [Appearance.day, .night].map { appearance in
+                note("math-\(name.rawValue)-\(appearance.rawValue)", "math-examples.md") { controller in
+                    await look(theme: name, appearance: appearance)
+                    controller.editor.textView.setSelectedRange(NSRange(location: 0, length: 0))
+                    await settle(controller.editor)
+                    checkMath(controller, "math-\(name.rawValue)-\(appearance.rawValue)")
+                }
+            }
+        }
+        let parts: [(String, String, String?, Appearance)] = [
+            ("math-display", "## Display", nil, .day), ("math-shapes", "Greek:", nil, .day),
+            ("math-shapes-night", "Greek:", nil, .night), ("math-notation", "Accents:", nil, .day),
+            ("math-invalid", "## Not math", nil, .day), ("math-caret-in-display", "## Display", "\\frac{a}{b} +", .day),
+        ]
+        return themes + parts.map { name, from, caret, appearance in
+            note(name, "math-examples.md") { controller in
+                await look(appearance: appearance)
+                await show(controller, from: from, caret: caret)
+                checkMath(controller, name)
+                if caret != nil {
+                    let frames = controller.editor.textView.editingFrames.count
+                    check(frames == 1, name, "1 frame drawn, found \(frames)")
+                }
+            }
+        } + [
+            note("math-narrow", "math-examples.md") { controller in
+                await narrow(controller)
+                await show(controller, from: "Unicode:", caret: nil)
+                checkMath(controller, "math-narrow")
+            },
+            note("math-text-scale-200", "math-examples.md") { controller in
+                await look(scale: 2)
+                await show(controller, from: "## Display", caret: nil)
+                checkMath(controller, "math-text-scale-200")
+            },
+        ]
+    }
+
+    /// Checks that the page shows the note's file as it is and that the formulas drawn on it are offered to
+    /// assistive apps, each labelled with TeX from the note.
+    private static func checkMath(_ controller: NoteWindowController, _ step: String) {
+        let editor = controller.editor
+        let text = editor.textView.string
+        let file = controller.session.onDisk.map { String(decoding: $0, as: UTF8.self) }
+        check(file == text, step, "the text is the file's, unchanged")
+        let elements = editor.textView.mathElements
+        let labelled = elements.allSatisfy { element in
+            guard let label = element.accessibilityLabel(), !label.isEmpty else { return false }
+            return text.contains(label)
+        }
+        check(!elements.isEmpty && labelled, step, "\(elements.count) formulas offered, each labelled with its TeX")
+    }
+
     // MARK: - Git
 
     private static let gitRemote = RemoteInfo(
@@ -2103,6 +2163,7 @@ enum SnapshotMode {
                 ("source-long", "long", nil, false, true), ("source-huge", "huge", nil, false, true),
                 ("table-3000-after", "table-3000", "The en", false, false),
                 ("table-3000-inside", "table-3000", "| 1500", true, false),
+                ("math", "math-examples", "The area of a circle is", false, false),
             ]
             // The app never comes to the front here: without this, the system may throttle it as a background app
             // part way through a run, and keys then take several times longer than in the frontmost app.
