@@ -191,6 +191,13 @@ final class EditorTextView: NSTextView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        // Over the grab strip of a pinned panel's edge, which reaches into the page, the split view shows its resize
+        // cursor: the text view would set its I-beam on every move.
+        if let content = window?.contentView,
+           content.hitTest(content.convert(event.locationInWindow, from: nil)) is NSSplitView {
+            onHover?(nil, [])
+            return
+        }
         super.mouseMoved(with: event)
         onHover?(convert(event.locationInWindow, from: nil), event.modifierFlags)
     }
