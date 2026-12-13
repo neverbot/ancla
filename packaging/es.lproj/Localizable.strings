@@ -192,6 +192,7 @@
 "macOS asks again after each update of ancla before it reads the saved sign-in, and access was not allowed. Sync again and choose Always Allow." = "macOS vuelve a preguntar tras cada actualización de ancla antes de leer la sesión guardada, y no se ha permitido el acceso. Vuelve a sincronizar y elige Permitir siempre.";
 "Editor" = "Editor";
 "Saving" = "Guardado";
+"Automatic" = "Automático";
 "Git" = "Git";
 "Save automatically" = "Guardar automáticamente";
 "Record history after" = "Registrar historial tras";

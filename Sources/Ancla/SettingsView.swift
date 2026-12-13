@@ -35,7 +35,7 @@ enum SettingsPane: String, CaseIterable {
     /// start at one edge whichever pane shows.
     static var labels: [String] {
         [String(localized: "Theme"), String(localized: "Appearance"), String(localized: "Text size"),
-         String(localized: "Saving"), String(localized: "Account"), String(localized: "Name"),
+         String(localized: "Automatic"), String(localized: "Account"), String(localized: "Name"),
          String(localized: "Email"), String(localized: "Initial branch")]
     }
 
@@ -118,7 +118,7 @@ private struct SavingSettings: View {
     var body: some View {
         SettingsGrid.pane {
             SettingsGrid.row(
-                String(localized: "Saving"),
+                String(localized: "Automatic"),
                 help: String(localized: "Writes notes as you stop typing. In a git repository, records the changes and sends them to the remote after this pause, when you leave a note, and at least every 30 minutes."),
                 helpIndent: SettingsGrid.checkboxIndent
             ) {
