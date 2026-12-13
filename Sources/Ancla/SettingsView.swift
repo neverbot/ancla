@@ -14,18 +14,15 @@ struct SettingsView: View {
     /// Shows a sheet on the Settings window.
     let present: (AccountSheet.Kind) -> Void
 
-    private static let themeSpacing: CGFloat = 12
+    static let themeSpacing: CGFloat = 12
     private static let percentWidth: CGFloat = 44
     private static let percentSpacing: CGFloat = 10
-    /// The four miniatures side by side; the slider row ends where they end.
-    private static var themeRowWidth: CGFloat {
-        let count = CGFloat(ThemeName.allCases.count)
-        return count * ThemeMiniature.width + (count - 1) * themeSpacing
-    }
 
     var body: some View {
-        Form {
-            LabeledContent(String(localized: "Theme")) {
+        Grid(alignment: .leading, horizontalSpacing: SettingsGrid.columnSpacing, verticalSpacing: SettingsGrid.rowSpacing) {
+            // The miniatures have no line of text to share a baseline with: the label sits at their top.
+            GridRow(alignment: .top) {
+                SettingsGrid.label(String(localized: "Theme"))
                 HStack(alignment: .top, spacing: Self.themeSpacing) {
                     ForEach(ThemeName.allCases, id: \.self) { name in
                         ThemeMiniature(
@@ -34,19 +31,21 @@ struct SettingsView: View {
                             select: { preferences.theme = name })
                     }
                 }
-                .padding(.bottom, 8)
             }
-            Picker(String(localized: "Appearance"), selection: appearance) {
-                ForEach(Appearance.allCases, id: \.self) { choice in
-                    Text(verbatim: Localized.appearanceName(choice)).tag(choice)
+            SettingsGrid.row(String(localized: "Appearance")) {
+                Picker(String(localized: "Appearance"), selection: appearance) {
+                    ForEach(Appearance.allCases, id: \.self) { choice in
+                        Text(verbatim: Localized.appearanceName(choice)).tag(choice)
+                    }
                 }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
             }
-            .pickerStyle(.segmented)
-            .fixedSize()
-            LabeledContent(String(localized: "Text size")) {
+            SettingsGrid.row(String(localized: "Text size")) {
                 HStack(spacing: Self.percentSpacing) {
                     Slider(value: textScale, in: TextScale.range, step: TextScale.step)
-                        .frame(width: Self.themeRowWidth - Self.percentWidth - Self.percentSpacing)
+                        .frame(width: SettingsGrid.controlWidth - Self.percentWidth - Self.percentSpacing)
                         .accessibilityLabel(Text(verbatim: String(localized: "Text size")))
                         .accessibilityValue(Text(verbatim: percent))
                     Text(verbatim: percent)
@@ -54,37 +53,35 @@ struct SettingsView: View {
                         .frame(width: Self.percentWidth, alignment: .trailing)
                 }
             }
-            Divider()
-                .padding(.vertical, 6)
-            LabeledContent(String(localized: "Saving")) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Toggle(String(localized: "Save automatically"), isOn: autoSave)
-                    Picker(String(localized: "Record history after"), selection: idleMinutes) {
-                        ForEach(Preferences.historyIdleChoices, id: \.self) { minutes in
-                            Text(verbatim: Self.idleName(minutes)).tag(minutes)
-                        }
+            SettingsGrid.separator
+            SettingsGrid.row(
+                String(localized: "Saving"),
+                help: String(localized: "Writes the notes as you stop typing. In a git repository, it records the changes in the history and sends them to the remote after this pause, when you leave a note, and at least every 30 minutes."),
+                helpIndent: SettingsGrid.checkboxIndent
+            ) {
+                Toggle(String(localized: "Save automatically"), isOn: autoSave)
+                Picker(String(localized: "Record history after"), selection: idleMinutes) {
+                    ForEach(Preferences.historyIdleChoices, id: \.self) { minutes in
+                        Text(verbatim: Self.idleName(minutes)).tag(minutes)
                     }
-                    .fixedSize()
-                    .disabled(!preferences.autoSave)
-                    footnote(String(localized: "Writes the notes as you stop typing. In a git repository, it records the changes in the history and sends them to the remote after this pause, when you leave a note, and at least every 30 minutes."))
                 }
+                .fixedSize()
+                .disabled(!preferences.autoSave)
+                .padding(.leading, SettingsGrid.checkboxIndent)
             }
-            LabeledContent(String(localized: "Initial branch")) {
-                VStack(alignment: .leading, spacing: 6) {
-                    TextField(text: initialBranch, prompt: Text(verbatim: GitRepository.defaultInitialBranch)) {
-                        Text(verbatim: String(localized: "Initial branch"))
-                    }
-                    .labelsHidden()
-                    .frame(width: Self.themeRowWidth / 2)
-                    footnote(initialBranchNote)
+            SettingsGrid.row(String(localized: "Initial branch"), help: initialBranchNote) {
+                TextField(text: initialBranch, prompt: Text(verbatim: GitRepository.defaultInitialBranch)) {
+                    Text(verbatim: String(localized: "Initial branch"))
                 }
+                .labelsHidden()
+                .frame(width: SettingsGrid.fieldWidth)
             }
             if let git = workspace.git, git.isRepository {
                 AccountSettings(git: git, preferences: preferences, canSignIn: workspace.canSignInToGitHub,
-                                width: Self.themeRowWidth, present: present)
+                                present: present)
             }
         }
-        .padding(24)
+        .padding(SettingsGrid.margin)
         // The label column grows with the longest label in the user's language, and the window with it.
         .fixedSize()
     }
@@ -130,16 +127,78 @@ struct SettingsView: View {
         }
     }
 
-    private func footnote(_ text: String) -> some View {
+    private var percent: String {
+        preferences.textScale.formatted(.percent.precision(.fractionLength(0)))
+    }
+}
+
+/// The two columns every settings row shares: labels end at one edge, controls start a fixed distance after it, and
+/// help text sits under the control it explains. Rows align their label with the first line of text in the control.
+@MainActor
+private enum SettingsGrid {
+    /// Around the grid, from the window's edges.
+    static let margin: CGFloat = 20
+    /// Between the label column and the control column.
+    static let columnSpacing: CGFloat = 8
+    /// Between rows of one group.
+    static let rowSpacing: CGFloat = 12
+    /// Between controls stacked in one row.
+    static let stackSpacing: CGFloat = 8
+    /// Between a control and the help text under it.
+    static let helpSpacing: CGFloat = 4
+    /// Above and below a separator, added to the row spacing.
+    static let separatorPadding: CGFloat = 8
+    /// Where a regular checkbox's title starts, from its box's leading edge. Controls that depend on a checkbox, and
+    /// the help text under it, start there.
+    static let checkboxIndent: CGFloat = 20
+    /// The control column: as wide as the theme miniatures side by side.
+    static var controlWidth: CGFloat {
+        let count = CGFloat(ThemeName.allCases.count)
+        return count * ThemeMiniature.width + (count - 1) * SettingsView.themeSpacing
+    }
+    /// Every text field.
+    static var fieldWidth: CGFloat { controlWidth / 2 }
+
+    /// A label in the label column, trailing against the controls.
+    static func label(_ text: String) -> some View {
+        Text(verbatim: text)
+            .gridColumnAlignment(.trailing)
+    }
+
+    /// A labelled row: the controls stacked at the control column's leading edge, then the help text, indented by
+    /// `helpIndent` when it explains a checkbox.
+    static func row<Content: View>(
+        _ title: String, help: String? = nil, helpIndent: CGFloat = 0, @ViewBuilder content: () -> Content
+    ) -> some View {
+        GridRow(alignment: .firstTextBaseline) {
+            label(title)
+            VStack(alignment: .leading, spacing: helpSpacing) {
+                VStack(alignment: .leading, spacing: stackSpacing) {
+                    content()
+                }
+                if let help {
+                    helpText(help)
+                        .padding(.leading, helpIndent)
+                        .frame(width: controlWidth, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    /// Explanatory text, wrapping within the control column.
+    private static func helpText(_ text: String) -> some View {
         Text(verbatim: text)
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
-            .frame(width: Self.themeRowWidth, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var percent: String {
-        preferences.textScale.formatted(.percent.precision(.fractionLength(0)))
+    /// A rule across both columns between groups of rows.
+    static var separator: some View {
+        Divider()
+            .gridCellUnsizedAxes(.horizontal)
+            .padding(.vertical, separatorPadding)
     }
 }
 
@@ -149,76 +208,64 @@ private struct AccountSettings: View {
     let git: GitController
     let preferences: Preferences
     let canSignIn: Bool
-    let width: CGFloat
     let present: (AccountSheet.Kind) -> Void
 
     var body: some View {
-        Divider()
-            .padding(.vertical, 6)
+        SettingsGrid.separator
         if let host = git.remoteHost {
-            LabeledContent(String(localized: "Account")) {
-                account(host)
-                    .frame(width: width, alignment: .leading)
-            }
-            // Read when Settings shows the folder, and again when its remote's host changes.
-            .task(id: host) {
-                if git.account == .unknown { await git.refreshAccount() }
+            SettingsGrid.row(String(localized: "Account")) {
+                VStack(alignment: .leading, spacing: SettingsGrid.stackSpacing) {
+                    account(host)
+                }
+                // Read when Settings shows the folder, and again when its remote's host changes.
+                .task(id: host) {
+                    if git.account == .unknown { await git.refreshAccount() }
+                }
             }
         }
-        LabeledContent(String(localized: "Name")) {
+        SettingsGrid.row(String(localized: "Name")) {
             TextField(text: name, prompt: namePrompt) { Text(verbatim: String(localized: "Name")) }
                 .labelsHidden()
-                .frame(width: width / 2)
+                .frame(width: SettingsGrid.fieldWidth)
         }
-        LabeledContent(String(localized: "Email")) {
-            VStack(alignment: .leading, spacing: 6) {
-                TextField(text: email, prompt: emailPrompt) { Text(verbatim: String(localized: "Email")) }
-                    .labelsHidden()
-                    .frame(width: width / 2)
-                Text(verbatim: identityNote)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .frame(width: width, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+        SettingsGrid.row(String(localized: "Email"), help: identityNote) {
+            TextField(text: email, prompt: emailPrompt) { Text(verbatim: String(localized: "Email")) }
+                .labelsHidden()
+                .frame(width: SettingsGrid.fieldWidth)
         }
     }
 
+    /// The account's state on the first line and its buttons under it, all from the control column's leading edge.
     @ViewBuilder private func account(_ host: String) -> some View {
         switch git.account {
         case .unknown:
             ProgressView()
                 .controlSize(.small)
         case .gitHub(let login):
-            row(login.map { String(format: String(localized: "Signed in to GitHub as %@"), $0) }
-                ?? String(localized: "Signed in to GitHub")) {
-                Button(String(localized: "Sign Out")) { signOut() }
-            }
+            status(login.map { String(format: String(localized: "Signed in to GitHub as %@"), $0) }
+                ?? String(localized: "Signed in to GitHub"))
+            Button(String(localized: "Sign Out")) { signOut() }
         case .token:
-            row(String(format: String(localized: "A token is saved for %@"), host)) {
-                Button(String(localized: "Remove Token")) { remove() }
-            }
+            status(String(format: String(localized: "A token is saved for %@"), host))
+            Button(String(localized: "Remove Token")) { remove() }
         case .none:
-            HStack(spacing: 8) {
+            HStack(spacing: SettingsGrid.columnSpacing) {
                 if canSignIn, host == "github.com" {
                     Button(String(localized: "Sign In with GitHub…")) { present(.signIn(host: host)) }
                 }
                 Button(String(localized: "Use a Token…")) { present(.token(host: host)) }
             }
         case .unreadable(let error):
-            row(Self.unreadable(error)) {
-                Button(String(localized: "Try Again")) { Task { await git.refreshAccount() } }
-            }
+            status(Self.unreadable(error))
+            Button(String(localized: "Try Again")) { Task { await git.refreshAccount() } }
         }
     }
 
-    private func row(_ text: String, @ViewBuilder _ button: () -> some View) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(verbatim: text)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            button()
-        }
+    /// One state line, wrapping within the control column.
+    private func status(_ text: String) -> some View {
+        Text(verbatim: text)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: SettingsGrid.controlWidth, alignment: .leading)
     }
 
     static func unreadable(_ error: CredentialError) -> String {
@@ -238,13 +285,14 @@ private struct AccountSettings: View {
             : String(localized: "This repository has a name and email address of its own. These apply to repositories without one.")
     }
 
-    /// The repository's own identity, which its commits carry whatever the fields hold.
-    private var namePrompt: Text? {
-        git.repositoryIdentity.map { Text(verbatim: String(format: String(localized: "From this repository: %@"), $0.name)) }
+    /// The repository's own identity, which its commits carry whatever the fields hold. Empty otherwise: a field
+    /// with no prompt would show its label as one.
+    private var namePrompt: Text {
+        Text(verbatim: git.repositoryIdentity.map { String(format: String(localized: "From this repository: %@"), $0.name) } ?? "")
     }
 
-    private var emailPrompt: Text? {
-        git.repositoryIdentity.map { Text(verbatim: $0.email) }
+    private var emailPrompt: Text {
+        Text(verbatim: git.repositoryIdentity?.email ?? "")
     }
 
     /// Removes the account and, once it is gone, opens GitHub's page where its authorisation is revoked: only
