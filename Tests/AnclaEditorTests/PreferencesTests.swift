@@ -173,4 +173,18 @@ import Testing
         let reread = Preferences(defaults: store)
         #expect(reread.rightPanelWidth == 200)
     }
+
+    @Test func remembersWhereImagesGo() {
+        let store = defaults()
+        let first = Preferences(defaults: store)
+        #expect(first.imagePlacement == ImagePlacement())
+        first.imageFolder = .subfolder
+        first.imageSubfolder = "media"
+        first.imageRepositoryFolder = "static"
+        let second = Preferences(defaults: store)
+        #expect(second.imagePlacement == ImagePlacement(choice: .subfolder, subfolder: "media", repositoryFolder: "static"))
+        store.set("elsewhere", forKey: "imageFolder")
+        let third = Preferences(defaults: store)
+        #expect(third.imageFolder == .namedAfterNote)
+    }
 }

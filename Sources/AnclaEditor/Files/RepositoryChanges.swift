@@ -112,6 +112,24 @@ extension RepositoryFiles {
         try discard(root.appendingPathComponent(path))
     }
 
+    /// Deletes the regular file at `path`. Refuses a symbolic link, a folder or a special file.
+    public func removeFile(_ path: String) throws {
+        let (folder, name) = try openParent(of: path)
+        defer { close(folder) }
+        guard try Self.kind(of: name, in: folder) == .file else { throw RepositoryFileError.notARegularFile }
+        guard unlinkat(folder, name, 0) == 0 else { throw Self.error(errno) }
+        _ = fsync(folder)
+    }
+
+    /// Deletes the folder at `path` when it is empty; throws `alreadyExists` when it holds anything.
+    public func removeEmptyFolder(_ path: String) throws {
+        let (folder, name) = try openParent(of: path)
+        defer { close(folder) }
+        guard try Self.kind(of: name, in: folder) == .folder else { throw RepositoryFileError.notARegularFile }
+        guard unlinkat(folder, name, AT_REMOVEDIR) == 0 else { throw Self.changeError(errno) }
+        _ = fsync(folder)
+    }
+
     /// Opens the folder at `path`, `""` being the root, from the root down.
     private func openFolder(_ path: String) throws -> Int32 {
         guard !path.isEmpty else {
