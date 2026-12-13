@@ -26,6 +26,9 @@ public final class Preferences {
         static let autoSave = "autoSave"
         static let historyIdleMinutes = "historyIdleMinutes"
         static let settingsPane = "settingsPane"
+        static let imageFolder = "imageFolder"
+        static let imageSubfolder = "imageSubfolder"
+        static let imageRepositoryFolder = "imageRepositoryFolder"
         /// Held the pause before an automatic save of an earlier version; removed when read.
         static let retiredQuietSeconds = "autoSaveQuietSeconds"
     }
@@ -134,6 +137,26 @@ public final class Preferences {
         didSet { store(settingsPane, for: Key.settingsPane) }
     }
 
+    /// Where images added to a note are written.
+    public var imageFolder: ImageFolderChoice {
+        didSet { store(imageFolder.rawValue, for: Key.imageFolder) }
+    }
+
+    /// The subfolder next to the note images go to, as typed; nil for the default.
+    public var imageSubfolder: String? {
+        didSet { store(imageSubfolder, for: Key.imageSubfolder) }
+    }
+
+    /// The repository folder images go to, as typed; nil for the default.
+    public var imageRepositoryFolder: String? {
+        didSet { store(imageRepositoryFolder, for: Key.imageRepositoryFolder) }
+    }
+
+    /// The three image settings together.
+    public var imagePlacement: ImagePlacement {
+        ImagePlacement(choice: imageFolder, subfolder: imageSubfolder, repositoryFolder: imageRepositoryFolder)
+    }
+
     /// The choice closest to `minutes`; the longer one when two are as close.
     static func nearestIdleChoice(_ minutes: Int) -> Int {
         historyIdleChoices.min { first, second in
@@ -163,6 +186,10 @@ public final class Preferences {
         let storedIdle = defaults.object(forKey: Key.historyIdleMinutes) as? Int
         idleMinutes = Self.nearestIdleChoice(storedIdle ?? Self.defaultHistoryIdleMinutes)
         settingsPane = defaults.string(forKey: Key.settingsPane)
+        imageFolder = defaults.string(forKey: Key.imageFolder).flatMap(ImageFolderChoice.init(rawValue:))
+            ?? .namedAfterNote
+        imageSubfolder = defaults.string(forKey: Key.imageSubfolder)
+        imageRepositoryFolder = defaults.string(forKey: Key.imageRepositoryFolder)
         defaults.removeObject(forKey: Key.retiredQuietSeconds)
     }
 
