@@ -33,6 +33,8 @@ enum SnapshotMode {
         var snaps = true
         /// The window to photograph; the step's note window, or the key window, when nil.
         var window: (@MainActor (NoteWindowController?) -> NSWindow?)? = nil
+        /// The note stays as it opened, at rest; other steps start with the caret at the end of the note.
+        var atRest = false
         let setup: @MainActor (NoteWindowController?) async -> Void
         /// Runs after the photograph.
         let cleanup: @MainActor (NoteWindowController?) async -> Void
@@ -40,14 +42,14 @@ enum SnapshotMode {
 
     /// A step that opens `path` in a fresh copy of the fixture and photographs its window.
     private static func note(
-        _ name: String, _ path: String = "readme.md", snaps: Bool = true,
+        _ name: String, _ path: String = "readme.md", snaps: Bool = true, atRest: Bool = false,
         window: (@MainActor (NoteWindowController) -> NSWindow?)? = nil,
         cleanup: @escaping @MainActor (NoteWindowController) async -> Void = { _ in },
         _ setup: @escaping @MainActor (NoteWindowController) async -> Void
     ) -> Step {
         Step(
             name: name, folder: .notes(path), snaps: snaps,
-            window: { controller in controller.flatMap { window?($0) ?? $0.window } },
+            window: { controller in controller.flatMap { window?($0) ?? $0.window } }, atRest: atRest,
             setup: { controller in if let controller { await setup(controller) } },
             cleanup: { controller in if let controller { await cleanup(controller) } })
     }
@@ -75,9 +77,28 @@ enum SnapshotMode {
     ] }
 
     private static var editing: [Step] { [
-        note("note-as-opened") { controller in
-            controller.editor.textView.setSelectedRange(NSRange(location: 0, length: 0))
+        // A note opens at rest: front matter and heading rendered, no frame, the caret parked at the body's start.
+        note("note-as-opened", atRest: true) { controller in
             await settle(controller.editor)
+            checkRest(controller, "note-as-opened", caretBefore: "\n# Garden diary")
+        },
+        note("note-as-opened-heading", "compost.md", atRest: true) { controller in
+            await settle(controller.editor)
+            checkRest(controller, "note-as-opened-heading", caretBefore: "# Compost")
+        },
+        // The first key types at the parked caret and ends the rest: the caret's line shows its markup.
+        note("note-first-key", atRest: true) { controller in
+            await settle(controller.editor)
+            let textView = controller.editor.textView
+            if let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: textView.window?.windowNumber ?? 0, context: nil, characters: "x",
+                charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7) {
+                textView.keyDown(with: event)
+            }
+            await settle(controller.editor)
+            let typed = (textView.string as NSString).range(of: "---\nx\n# Garden diary").location != NSNotFound
+            check(typed && !controller.editor.rest.isResting, "note-first-key", "typed at the parked caret, rest ended")
         },
         note("note-styled") { _ in },
         note("note-edited") { controller in
@@ -321,6 +342,16 @@ enum SnapshotMode {
 
     /// Checks found false while the steps ran.
     private static var failedChecks: [String] = []
+
+    /// Checks that the note's page is at rest, with no frame drawn and the caret parked just before `text`.
+    private static func checkRest(_ controller: NoteWindowController, _ step: String, caretBefore text: String) {
+        let editor = controller.editor
+        let caret = editor.textView.selectedRange()
+        let wanted = (editor.textView.string as NSString).range(of: text).location
+        let frames = editor.textView.editingFrames.count
+        check(editor.rest.isResting && frames == 0 && caret == NSRange(location: wanted, length: 0), step,
+              "at rest, no frame, caret at \(wanted), found caret \(caret.location) and \(frames) frame(s)")
+    }
 
     /// Prints a check of `step`, and records it when it fails: the run then ends with an error status.
     private static func check(_ holds: Bool, _ step: String, _ what: String) {
@@ -2779,8 +2810,10 @@ enum SnapshotMode {
             guard let controller = workspace.windows[path] else { return nil }
             if let window = controller.window { place(window) }
             await settle(controller.editor)
-            caretAtEnd(controller.editor)
-            await settle(controller.editor)
+            if !step.atRest {
+                caretAtEnd(controller.editor)
+                await settle(controller.editor)
+            }
             // Lets the restyled lines be laid out before steps read their positions.
             try? await Task.sleep(for: .milliseconds(300))
             return controller
