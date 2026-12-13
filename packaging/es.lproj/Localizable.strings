@@ -316,3 +316,20 @@
 "Those links will be broken." = "Esos enlaces quedarán rotos.";
 "You can bring it back from the Trash." = "Puedes recuperarla desde la Papelera.";
 "Move “%@” to the Trash?" = "¿Trasladar «%@» a la Papelera?";
+
+/* Images */
+"Images" = "Imágenes";
+"Folder" = "Carpeta";
+"In a folder named after the note" = "En una carpeta con el nombre de la nota";
+"Next to the note" = "Junto a la nota";
+"In a subfolder next to the note" = "En una subcarpeta junto a la nota";
+"In one folder for the whole repository" = "En una carpeta para todo el repositorio";
+"This folder cannot be used. Images go to “%@”." = "Esta carpeta no se puede usar. Las imágenes van a «%@».";
+"This is a link to an image, not the image. Copy the image itself (Copy Image) and paste it here." = "Esto es un enlace a una imagen, no la imagen. Copia la imagen en sí (Copiar imagen) y pégala aquí.";
+"OK" = "Aceptar";
+"Add Image" = "Añadir imagen";
+"Add Images" = "Añadir imágenes";
+"The image could not be added." = "No se ha podido añadir la imagen.";
+"“%@” is in the way of the folder images go to." = "«%@» ocupa el lugar de la carpeta a la que van las imágenes.";
+"The image is too large." = "La imagen es demasiado grande.";
+"The image could not be read." = "No se ha podido leer la imagen.";

@@ -82,6 +82,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         }
         model.onTogglePin = { [weak self] side in self?.togglePin(side) }
         setUpNoteListActions()
+        setUpImageInsertion()
         model.onResize = { [weak self] _ in self?.workspace?.panelPreferencesDidChange() }
         // Floating panels close when typing resumes, on a click in the page and on Escape.
         editor.textView.onTextChange = { [weak self] in

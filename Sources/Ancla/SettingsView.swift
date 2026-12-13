@@ -10,7 +10,7 @@ enum SettingsPane: String, CaseIterable {
     /// The panes with rows, which the toolbar shows.
     static var shown: [SettingsPane] { allCases.filter(\.hasRows) }
 
-    var hasRows: Bool { self != .editor }
+    var hasRows: Bool { true }
 
     var title: String {
         switch self {
@@ -36,7 +36,7 @@ enum SettingsPane: String, CaseIterable {
     static var labels: [String] {
         [String(localized: "Theme"), String(localized: "Appearance"), String(localized: "Text size"),
          String(localized: "Automatic"), String(localized: "Account"), String(localized: "Name"),
-         String(localized: "Email"), String(localized: "Initial branch")]
+         String(localized: "Email"), String(localized: "Initial branch"), String(localized: "Images")]
     }
 
     /// The pane's content. Every change reaches the open notes at once.
@@ -44,7 +44,7 @@ enum SettingsPane: String, CaseIterable {
     func view(workspace: Workspace, present: @escaping (AccountSheet.Kind) -> Void) -> some View {
         switch self {
         case .appearance: AppearanceSettings(preferences: workspace.preferences, workspace: workspace)
-        case .editor: SettingsGrid.pane {}
+        case .editor: EditorSettings(preferences: workspace.preferences)
         case .saving: SavingSettings(preferences: workspace.preferences)
         case .git: GitSettings(preferences: workspace.preferences, workspace: workspace, present: present)
         }
@@ -108,6 +108,83 @@ private struct AppearanceSettings: View {
 
     private var percent: String {
         preferences.textScale.formatted(.percent.precision(.fractionLength(0)))
+    }
+}
+
+/// Where images dropped or pasted on a page are written.
+private struct EditorSettings: View {
+    let preferences: Preferences
+
+    /// The note the help line's example is written from.
+    private static let exampleNote = "posts/hello.md"
+
+    var body: some View {
+        SettingsGrid.pane {
+            SettingsGrid.row(String(localized: "Images"), help: help) {
+                Picker(String(localized: "Images"), selection: choice) {
+                    ForEach(ImageFolderChoice.allCases, id: \.self) { choice in
+                        Text(verbatim: Self.name(choice)).tag(choice)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+                if let field = folderField {
+                    TextField(text: field.text, prompt: Text(verbatim: field.placeholder)) {
+                        Text(verbatim: String(localized: "Folder"))
+                    }
+                    .labelsHidden()
+                    .frame(width: SettingsGrid.fieldWidth)
+                }
+            }
+        }
+    }
+
+    static func name(_ choice: ImageFolderChoice) -> String {
+        switch choice {
+        case .namedAfterNote: String(localized: "In a folder named after the note")
+        case .besideNote: String(localized: "Next to the note")
+        case .subfolder: String(localized: "In a subfolder next to the note")
+        case .repositoryFolder: String(localized: "In one folder for the whole repository")
+        }
+    }
+
+    private var choice: Binding<ImageFolderChoice> {
+        Binding(get: { preferences.imageFolder }, set: { preferences.imageFolder = $0 })
+    }
+
+    /// The folder field of the choices that take one: its text, stored as typed (nil when empty), and its default.
+    private var folderField: (text: Binding<String>, placeholder: String)? {
+        switch preferences.imageFolder {
+        case .subfolder:
+            (Binding(get: { preferences.imageSubfolder ?? "" }, set: { preferences.imageSubfolder = Self.stored($0) }),
+             ImagePlacement.defaultSubfolder)
+        case .repositoryFolder:
+            (Binding(get: { preferences.imageRepositoryFolder ?? "" },
+                     set: { preferences.imageRepositoryFolder = Self.stored($0) }),
+             ImagePlacement.defaultRepositoryFolder)
+        case .namedAfterNote, .besideNote:
+            nil
+        }
+    }
+
+    private static func stored(_ value: String) -> String? {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : value
+    }
+
+    /// Where an image of an example note goes; after a folder that cannot be used, what is used instead.
+    private var help: String {
+        let placement = preferences.imagePlacement
+        let typed: String? = switch placement.choice {
+        case .subfolder: placement.subfolder
+        case .repositoryFolder: placement.repositoryFolder
+        case .namedAfterNote, .besideNote: nil
+        }
+        let folder = placement.folder(forNote: Self.exampleNote)
+        let example = Self.exampleNote + " → " + (folder.isEmpty ? "" : folder + "/") + "image.png"
+        guard let typed, ImagePlacement.problem(typed) != nil else { return example }
+        let fallback = placement.choice == .subfolder ? placement.effectiveSubfolder : placement.effectiveRepositoryFolder
+        return String(format: String(localized: "This folder cannot be used. Images go to “%@”."), fallback)
+            + "\n" + example
     }
 }
 

@@ -147,6 +147,17 @@ public struct ImageImport: Equatable, Sendable {
         }.joined(separator: lineEnding)
     }
 
+    /// `markdown` as inserted between the characters `previous` and `next` (nil at the start or end of the note):
+    /// a line break is added on either side that is not already at a line break, so each link stands alone on its
+    /// line, where the page draws the image.
+    public static func standingAlone(
+        _ markdown: String, after previous: Character?, before next: Character?, lineEnding: String = "\n"
+    ) -> String {
+        let leading = previous.map { $0.isNewline ? "" : lineEnding } ?? ""
+        let trailing = next.map { $0.isNewline ? "" : lineEnding } ?? ""
+        return leading + markdown + trailing
+    }
+
     /// Removes what the addition created, newest first: each file only when it still holds the bytes written and
     /// `isReferenced` is false for it, and each folder only when it is empty. Returns what was removed, which
     /// `restore` puts back.

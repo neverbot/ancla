@@ -71,6 +71,17 @@ public enum PasteboardImages {
         return .none
     }
 
+    /// True when a paste of `pasteboard` would add images, read from its types without decoding anything.
+    public static func offersImages(_ pasteboard: NSPasteboard) -> Bool {
+        let types = Set(pasteboard.types ?? [])
+        if types.contains(.fileURL) {
+            let urls = (pasteboard.readObjects(
+                forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+            return !urls.isEmpty && urls.allSatisfy { ImageNaming.isImage($0.lastPathComponent) }
+        }
+        return encodedTypes.contains { types.contains($0.type) } || bitmapTypes.contains { types.contains($0) }
+    }
+
     /// True when the pasteboard promises files and every promised type it names is an image.
     static func promisesImages(_ pasteboard: NSPasteboard, types: Set<NSPasteboard.PasteboardType>) -> Bool {
         var promised: [String] = []
