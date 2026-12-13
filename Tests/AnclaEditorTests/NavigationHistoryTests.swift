@@ -17,6 +17,18 @@ import Testing
         #expect(history.canGoBack)
     }
 
+    @Test func movedPathsFollowARename() {
+        var history = NavigationHistory()
+        history.leave(a)
+        history.leave(b)
+        history.movePaths { $0 == "a.md" ? "z.md" : $0 }
+        let back = history.back(from: c)
+        let older = history.back(from: b)
+        #expect(back == b)
+        #expect(older?.path == "z.md")
+        #expect(older?.selection == 0)
+    }
+
     @Test func emptyHistoryGoesNowhere() {
         var history = NavigationHistory()
         let back = history.back(from: a)

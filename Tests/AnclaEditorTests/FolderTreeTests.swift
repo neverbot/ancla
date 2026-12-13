@@ -49,9 +49,32 @@ import Testing
         #expect(names == ["alpha", "Beta", "Zeta"])
     }
 
-    @Test func emptyFolder() {
-        let tree = FolderTree.build(RepositorySnapshot(files: [], directories: ["a"]))
-        #expect(tree.isEmpty)
+    @Test func emptyFolderIsListed() {
+        let tree = FolderTree.build(RepositorySnapshot(files: ["img/x.png"], directories: ["a", "img"]))
+        let names = tree.map(\.name)
+        // A folder holding nothing shows; one holding files that are not notes does not.
+        #expect(names == ["a"])
+        #expect(tree.first?.isFolder == true)
+    }
+
+    @Test func noteReplacingARemovedOne() {
+        let tree = FolderTree.build(RepositorySnapshot(
+            files: ["a/one.md", "a/two.md", "a/three.md", "b/x.md", "top.md"], directories: []))
+        // List order: a/one, a/three, a/two, b/x, top.
+        let next = FolderTree.note(replacing: "a/three.md", in: tree)
+        #expect(next == "a/two.md")
+        let previous = FolderTree.note(replacing: "a/two.md", in: tree)
+        #expect(previous == "a/three.md")
+        let afterFolder = FolderTree.note(replacing: "a", in: tree)
+        #expect(afterFolder == "top.md")
+        let excluded = FolderTree.note(replacing: "a/three.md", in: tree, excluded: ["a/two.md"])
+        #expect(excluded == "a/one.md")
+        let lastLeft = FolderTree.note(replacing: "b", in: FolderTree.build(RepositorySnapshot(
+            files: ["a.md", "b/x.md"], directories: [])))
+        #expect(lastLeft == "a.md")
+        let none = FolderTree.note(replacing: "only.md", in: FolderTree.build(RepositorySnapshot(
+            files: ["only.md"], directories: [])))
+        #expect(none == nil)
     }
 
     @Test func ancestorsOfANote() {

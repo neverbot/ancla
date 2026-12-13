@@ -210,6 +210,7 @@ final class NoteSession {
         case .notARegularFile?: String(localized: "It is a link, a folder or a special file.")
         case .tooLarge?: String(localized: "The file is too large.")
         case .gitMetadata?: String(localized: "The file belongs to git.")
+        case .alreadyExists?: String(localized: "Something with that name is already in the folder.")
         case .system(let code)?: String(cString: strerror(code))
         case nil: error.localizedDescription
         }
