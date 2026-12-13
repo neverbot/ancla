@@ -13,6 +13,8 @@ final class SettingsWindowController: NSWindowController {
         let present = Presenter()
         preferences = workspace.preferences
         tabs = SettingsTabController(preferences: workspace.preferences)
+        // Adding the first pane selects it, which records it as the pane shown last.
+        let remembered = workspace.preferences.settingsPane
         for pane in SettingsPane.shown {
             let hosting = NSHostingController(
                 rootView: pane.view(
@@ -35,7 +37,8 @@ final class SettingsWindowController: NSWindowController {
         window.isReleasedWhenClosed = false
         super.init(window: window)
         present.window = window
-        tabs.select(preferences.settingsPane)
+        preferences.settingsPane = remembered
+        tabs.select(remembered)
         window.title = tabs.tabViewItems.indices.contains(tabs.selectedTabViewItemIndex)
             ? tabs.tabViewItems[tabs.selectedTabViewItemIndex].label : ""
         tabs.fitWindow(animated: false)
