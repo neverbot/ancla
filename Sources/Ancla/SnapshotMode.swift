@@ -1552,6 +1552,18 @@ enum SnapshotMode {
                 appDelegate?.showSettings(nil)
                 try? await Task.sleep(for: .milliseconds(400))
             },
+            // The pause picker dims with automatic saving off.
+            app("settings-autosave-off", window: { appDelegate?.settings?.window }) {
+                workspace?.preferences.autoSave = false
+                appDelegate?.showSettings(nil)
+                try? await Task.sleep(for: .milliseconds(400))
+            },
+            // An illegal branch name keeps its longer note under the field.
+            app("settings-branch-invalid", window: { appDelegate?.settings?.window }) {
+                workspace?.preferences.initialBranch = "two words"
+                appDelegate?.showSettings(nil)
+                try? await Task.sleep(for: .milliseconds(400))
+            },
         ] + ThemeName.allCases.flatMap { name in
             [Appearance.day, .night].map { appearance in
                 note("theme-\(name.rawValue)-\(appearance.rawValue)") { _ in
@@ -1880,6 +1892,9 @@ enum SnapshotMode {
             ("settings-token", .init(status: gitStatus(), remote: gitRemote, repositoryIdentity: repositoryIdentity, account: .token),
              false, false),
             ("settings-none", .init(status: gitStatus(), remote: gitHub, account: .none), true, false),
+            ("settings-unreadable", .init(status: gitStatus(), remote: gitHub, account: .unreadable(.keychainDenied)),
+             false, false),
+            ("settings-local", .init(status: gitStatus()), false, false),
         ]
         let appearances: [Appearance] = [.day, .night]
         return appearances.flatMap { appearance in
@@ -3008,6 +3023,8 @@ enum SnapshotMode {
         preferences.rightPanelWidth = PanelFit.defaultPanelWidth
         preferences.commitName = nil
         preferences.commitEmail = nil
+        preferences.autoSave = true
+        preferences.initialBranch = nil
         await look(theme: .typewriter, appearance: .day, scale: TextScale.standard)
     }
 
