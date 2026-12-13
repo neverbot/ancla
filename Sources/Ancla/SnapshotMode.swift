@@ -1543,26 +1543,67 @@ enum SnapshotMode {
 
     private static var looks: [Step] {
         [
-            app("settings-day", window: { appDelegate?.settings?.window }) {
-                appDelegate?.showSettings(nil)
-                try? await Task.sleep(for: .milliseconds(400))
+            app("settings-appearance-day", window: { appDelegate?.settings?.window }) {
+                await showSettings(.appearance, step: "settings-appearance-day")
             },
-            app("settings-night", window: { appDelegate?.settings?.window }) {
+            app("settings-appearance-night", window: { appDelegate?.settings?.window }) {
                 await look(appearance: .night)
-                appDelegate?.showSettings(nil)
-                try? await Task.sleep(for: .milliseconds(400))
+                await showSettings(.appearance, step: "settings-appearance-night")
             },
-            // The pause picker dims with automatic saving off.
-            app("settings-autosave-off", window: { appDelegate?.settings?.window }) {
+            app("settings-saving-day", window: { appDelegate?.settings?.window }) {
+                await showSettings(.saving, step: "settings-saving-day")
+            },
+            app("settings-saving-night", window: { appDelegate?.settings?.window }) {
+                await look(appearance: .night)
+                await showSettings(.saving, step: "settings-saving-night")
+            },
+            // The pause, its label with it, dims with automatic saving off.
+            app("settings-saving-autosave-off", window: { appDelegate?.settings?.window }) {
                 workspace?.preferences.autoSave = false
-                appDelegate?.showSettings(nil)
-                try? await Task.sleep(for: .milliseconds(400))
+                await showSettings(.saving, step: "settings-saving-autosave-off")
+            },
+            app("settings-saving-autosave-off-night", window: { appDelegate?.settings?.window }) {
+                await look(appearance: .night)
+                workspace?.preferences.autoSave = false
+                await showSettings(.saving, step: "settings-saving-autosave-off-night")
+            },
+            // With no folder open, the Git pane holds the initial branch only.
+            app("settings-git-day", window: { appDelegate?.settings?.window }) {
+                await showSettings(.git, step: "settings-git-day")
+            },
+            app("settings-git-night", window: { appDelegate?.settings?.window }) {
+                await look(appearance: .night)
+                await showSettings(.git, step: "settings-git-night")
             },
             // An illegal branch name keeps its longer note under the field.
-            app("settings-branch-invalid", window: { appDelegate?.settings?.window }) {
+            app("settings-git-branch-invalid", window: { appDelegate?.settings?.window }) {
                 workspace?.preferences.initialBranch = "two words"
+                await showSettings(.git, step: "settings-git-branch-invalid")
+            },
+            // Every pane keeps the window's width and the control column's edge, takes no focus as it comes in, and
+            // the window reopens on the pane shown last.
+            app("settings-switch", window: { appDelegate?.settings?.window }) {
+                await showSettings(.appearance, step: "settings-switch")
+                guard let controller = appDelegate?.settings, let window = controller.window else {
+                    return check(false, "settings-switch", "the window opens")
+                }
+                let width = window.frame.width
+                var heights: [String] = []
+                for pane in SettingsPane.shown {
+                    controller.select(pane)
+                    try? await Task.sleep(for: .milliseconds(400))
+                    let same = window.frame.width == width
+                    check(same, "settings-switch", "\(pane.rawValue) keeps the width \(width), has \(window.frame.width)")
+                    checkNoFocus(window, "settings-switch \(pane.rawValue)")
+                    heights.append("\(pane.rawValue) \(Int(window.frame.height)) \"\(window.title)\"")
+                }
+                controller.select(.saving)
+                controller.close()
                 appDelegate?.showSettings(nil)
                 try? await Task.sleep(for: .milliseconds(400))
+                let reopened = controller.pane == .saving
+                check(reopened, "settings-switch", "reopens on the pane shown last")
+                print("snapshot: settings-switch: width \(Int(width)), heights \(heights.joined(separator: ", "))")
             },
         ] + ThemeName.allCases.flatMap { name in
             [Appearance.day, .night].map { appearance in
@@ -1931,8 +1972,7 @@ enum SnapshotMode {
                         workspace?.preferences.commitEmail = "writer@example.invalid"
                     }
                     await showGit(item.state)
-                    appDelegate?.showSettings(nil)
-                    try? await Task.sleep(for: .milliseconds(400))
+                    await showSettings(.git, step: "git-\(item.name)-\(appearance.rawValue)")
                     let account: String = workspace?.git.map { String(describing: $0.account) } ?? "no repository"
                     print("snapshot: git-\(item.name): account \(account)")
                 }
@@ -2745,6 +2785,24 @@ enum SnapshotMode {
         (try? workspace?.files?.read(path)).map { String(decoding: $0, as: UTF8.self) }
     }
 
+    /// Opens Settings on `pane` and checks that no control has focus.
+    private static func showSettings(_ pane: SettingsPane, step: String) async {
+        workspace?.preferences.settingsPane = pane.rawValue
+        appDelegate?.showSettings(nil)
+        try? await Task.sleep(for: .milliseconds(400))
+        guard let window = appDelegate?.settings?.window else { return check(false, step, "Settings opens") }
+        let shown = appDelegate?.settings?.pane == pane
+        check(shown, step, "Settings shows \(pane.rawValue)")
+        checkNoFocus(window, step)
+    }
+
+    /// Checks that the window itself, no control in it, is the first responder.
+    private static func checkNoFocus(_ window: NSWindow, _ step: String) {
+        let responder = window.firstResponder
+        let none = responder == nil || responder === window
+        check(none, step, "no control has focus, \(responder.map { String(describing: Swift.type(of: $0)) } ?? "nil") has")
+    }
+
     /// Changes the look through the settings and waits until every note window shows it.
     private static func look(
         theme: ThemeName? = nil, appearance: Appearance? = nil, scale: Double? = nil
@@ -3025,6 +3083,7 @@ enum SnapshotMode {
         preferences.commitEmail = nil
         preferences.autoSave = true
         preferences.initialBranch = nil
+        preferences.settingsPane = nil
         await look(theme: .typewriter, appearance: .day, scale: TextScale.standard)
     }
 

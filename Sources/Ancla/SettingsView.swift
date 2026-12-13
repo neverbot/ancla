@@ -3,27 +3,69 @@ import AnclaGit
 import AppKit
 import SwiftUI
 
-/// Ancla ▸ Settings (⌘,): the theme, day or night, the text size, automatic saving, and for a folder that is a git
-/// repository the account its remote is reached with and the name and email address commits carry. Every change
-/// reaches the open notes at once.
-struct SettingsView: View {
-    let preferences: Preferences
-    /// Supplies the variant and contrast the miniature pages are drawn in, the same as the notes', and the open
-    /// folder's repository.
-    let workspace: Workspace
-    /// Shows a sheet on the Settings window.
-    let present: (AccountSheet.Kind) -> Void
+/// The panes of Ancla ▸ Settings (⌘,), one per toolbar item, in toolbar order.
+enum SettingsPane: String, CaseIterable {
+    case appearance, editor, saving, git
 
-    static let themeSpacing: CGFloat = 12
+    /// The panes with rows, which the toolbar shows.
+    static var shown: [SettingsPane] { allCases.filter(\.hasRows) }
+
+    var hasRows: Bool { self != .editor }
+
+    var title: String {
+        switch self {
+        case .appearance: String(localized: "Appearance")
+        case .editor: String(localized: "Editor")
+        case .saving: String(localized: "Saving")
+        case .git: String(localized: "Git")
+        }
+    }
+
+    /// An SF Symbol.
+    var symbol: String {
+        switch self {
+        case .appearance: "paintpalette"
+        case .editor: "square.and.pencil"
+        case .saving: "square.and.arrow.down"
+        case .git: "arrow.triangle.branch"
+        }
+    }
+
+    /// Every row label of every pane: the label column of each pane is as wide as the longest, so the controls
+    /// start at one edge whichever pane shows.
+    static var labels: [String] {
+        [String(localized: "Theme"), String(localized: "Appearance"), String(localized: "Text size"),
+         String(localized: "Saving"), String(localized: "Account"), String(localized: "Name"),
+         String(localized: "Email"), String(localized: "Initial branch")]
+    }
+
+    /// The pane's content. Every change reaches the open notes at once.
+    @MainActor @ViewBuilder
+    func view(workspace: Workspace, present: @escaping (AccountSheet.Kind) -> Void) -> some View {
+        switch self {
+        case .appearance: AppearanceSettings(preferences: workspace.preferences, workspace: workspace)
+        case .editor: SettingsGrid.pane {}
+        case .saving: SavingSettings(preferences: workspace.preferences)
+        case .git: GitSettings(preferences: workspace.preferences, workspace: workspace, present: present)
+        }
+    }
+}
+
+/// The theme, day or night, and the text size.
+private struct AppearanceSettings: View {
+    let preferences: Preferences
+    /// Supplies the variant and contrast the miniature pages are drawn in, the same as the notes'.
+    let workspace: Workspace
+
     private static let percentWidth: CGFloat = 44
     private static let percentSpacing: CGFloat = 10
 
     var body: some View {
-        Grid(alignment: .leading, horizontalSpacing: SettingsGrid.columnSpacing, verticalSpacing: SettingsGrid.rowSpacing) {
+        SettingsGrid.pane {
             // The miniatures have no line of text to share a baseline with: the label sits at their top.
             GridRow(alignment: .top) {
                 SettingsGrid.label(String(localized: "Theme"))
-                HStack(alignment: .top, spacing: Self.themeSpacing) {
+                HStack(alignment: .top, spacing: SettingsGrid.themeSpacing) {
                     ForEach(ThemeName.allCases, id: \.self) { name in
                         ThemeMiniature(
                             theme: .builtIn(name), variant: workspace.variant,
@@ -53,37 +95,7 @@ struct SettingsView: View {
                         .frame(width: Self.percentWidth, alignment: .trailing)
                 }
             }
-            SettingsGrid.separator
-            SettingsGrid.row(
-                String(localized: "Saving"),
-                help: String(localized: "Writes the notes as you stop typing. In a git repository, it records the changes in the history and sends them to the remote after this pause, when you leave a note, and at least every 30 minutes."),
-                helpIndent: SettingsGrid.checkboxIndent
-            ) {
-                Toggle(String(localized: "Save automatically"), isOn: autoSave)
-                Picker(String(localized: "Record history after"), selection: idleMinutes) {
-                    ForEach(Preferences.historyIdleChoices, id: \.self) { minutes in
-                        Text(verbatim: Self.idleName(minutes)).tag(minutes)
-                    }
-                }
-                .fixedSize()
-                .disabled(!preferences.autoSave)
-                .padding(.leading, SettingsGrid.checkboxIndent)
-            }
-            SettingsGrid.row(String(localized: "Initial branch"), help: initialBranchNote) {
-                TextField(text: initialBranch, prompt: Text(verbatim: GitRepository.defaultInitialBranch)) {
-                    Text(verbatim: String(localized: "Initial branch"))
-                }
-                .labelsHidden()
-                .frame(width: SettingsGrid.fieldWidth)
-            }
-            if let git = workspace.git, git.isRepository {
-                AccountSettings(git: git, preferences: preferences, canSignIn: workspace.canSignInToGitHub,
-                                present: present)
-            }
         }
-        .padding(SettingsGrid.margin)
-        // The label column grows with the longest label in the user's language, and the window with it.
-        .fixedSize()
     }
 
     private var appearance: Binding<Appearance> {
@@ -94,8 +106,84 @@ struct SettingsView: View {
         Binding(get: { preferences.textScale }, set: { preferences.textScale = $0 })
     }
 
+    private var percent: String {
+        preferences.textScale.formatted(.percent.precision(.fractionLength(0)))
+    }
+}
+
+/// Automatic saving and the pause after which it records the history.
+private struct SavingSettings: View {
+    let preferences: Preferences
+
+    var body: some View {
+        SettingsGrid.pane {
+            SettingsGrid.row(
+                String(localized: "Saving"),
+                help: String(localized: "Writes notes as you stop typing. In a git repository, records the changes and sends them to the remote after this pause, when you leave a note, and at least every 30 minutes."),
+                helpIndent: SettingsGrid.checkboxIndent
+            ) {
+                Toggle(String(localized: "Save automatically"), isOn: autoSave)
+                // The label is ours: a disabled popup leaves its own label in full ink.
+                HStack(alignment: .firstTextBaseline, spacing: SettingsGrid.columnSpacing) {
+                    Text(verbatim: String(localized: "Record history after"))
+                        .foregroundStyle(preferences.autoSave ? Color.primary : Color(nsColor: .disabledControlTextColor))
+                        .accessibilityHidden(true)
+                    Picker(String(localized: "Record history after"), selection: idleMinutes) {
+                        ForEach(Preferences.historyIdleChoices, id: \.self) { minutes in
+                            Text(verbatim: Self.idleName(minutes)).tag(minutes)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .disabled(!preferences.autoSave)
+                }
+                .padding(.leading, SettingsGrid.checkboxIndent)
+            }
+        }
+    }
+
     private var autoSave: Binding<Bool> {
         Binding(get: { preferences.autoSave }, set: { preferences.autoSave = $0 })
+    }
+
+    private var idleMinutes: Binding<Int> {
+        Binding(get: { preferences.historyIdleMinutes }, set: { preferences.historyIdleMinutes = $0 })
+    }
+
+    static func idleName(_ minutes: Int) -> String {
+        switch minutes {
+        case 5: String(localized: "5 minutes")
+        case 10: String(localized: "10 minutes")
+        case 20: String(localized: "20 minutes")
+        default: String(localized: "30 minutes")
+        }
+    }
+}
+
+/// For a folder that is a git repository, the account its remote is reached with and the name and email address
+/// commits carry; and the branch a new history starts on.
+private struct GitSettings: View {
+    let preferences: Preferences
+    /// Supplies the open folder's repository.
+    let workspace: Workspace
+    /// Shows a sheet on the Settings window.
+    let present: (AccountSheet.Kind) -> Void
+
+    var body: some View {
+        SettingsGrid.pane {
+            if let git = workspace.git, git.isRepository {
+                AccountSettings(git: git, preferences: preferences, canSignIn: workspace.canSignInToGitHub,
+                                present: present)
+                SettingsGrid.separator
+            }
+            SettingsGrid.row(String(localized: "Initial branch"), help: initialBranchNote) {
+                TextField(text: initialBranch, prompt: Text(verbatim: GitRepository.defaultInitialBranch)) {
+                    Text(verbatim: String(localized: "Initial branch"))
+                }
+                .labelsHidden()
+                .frame(width: SettingsGrid.fieldWidth)
+            }
+        }
     }
 
     /// Empty for the default; stored as typed, so an illegal name stays visible with its note.
@@ -113,29 +201,13 @@ struct SettingsView: View {
         return String(format: String(localized: "This is not a valid branch name. New histories start on %@."),
                       GitRepository.defaultInitialBranch)
     }
-
-    private var idleMinutes: Binding<Int> {
-        Binding(get: { preferences.historyIdleMinutes }, set: { preferences.historyIdleMinutes = $0 })
-    }
-
-    static func idleName(_ minutes: Int) -> String {
-        switch minutes {
-        case 5: String(localized: "5 minutes")
-        case 10: String(localized: "10 minutes")
-        case 20: String(localized: "20 minutes")
-        default: String(localized: "30 minutes")
-        }
-    }
-
-    private var percent: String {
-        preferences.textScale.formatted(.percent.precision(.fractionLength(0)))
-    }
 }
 
 /// The two columns every settings row shares: labels end at one edge, controls start a fixed distance after it, and
 /// help text sits under the control it explains. Rows align their label with the first line of text in the control.
+/// Every pane has the same width and the same label column, so switching panes moves no control.
 @MainActor
-private enum SettingsGrid {
+enum SettingsGrid {
     /// Around the grid, from the window's edges.
     static let margin: CGFloat = 20
     /// Between the label column and the control column.
@@ -151,18 +223,37 @@ private enum SettingsGrid {
     /// Where a regular checkbox's title starts, from its box's leading edge. Controls that depend on a checkbox, and
     /// the help text under it, start there.
     static let checkboxIndent: CGFloat = 20
+    /// Between theme miniatures.
+    static let themeSpacing: CGFloat = 12
     /// The control column: as wide as the theme miniatures side by side.
     static var controlWidth: CGFloat {
         let count = CGFloat(ThemeName.allCases.count)
-        return count * ThemeMiniature.width + (count - 1) * SettingsView.themeSpacing
+        return count * ThemeMiniature.width + (count - 1) * themeSpacing
     }
     /// Every text field.
     static var fieldWidth: CGFloat { controlWidth / 2 }
+    /// The label column: the longest label of any pane in the user's language, in the system font labels use.
+    static let labelWidth: CGFloat = {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let widest = SettingsPane.labels.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return ceil(widest) + 1
+    }()
+
+    /// One pane: its rows in the two columns, the window's margins around them, as wide as every other pane.
+    static func pane<Content: View>(@ViewBuilder _ rows: () -> Content) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: columnSpacing, verticalSpacing: rowSpacing) {
+            rows()
+        }
+        // At its ideal size first: a grid offered a fixed width squeezes the theme names under the miniatures.
+        .fixedSize()
+        .frame(width: labelWidth + columnSpacing + controlWidth, alignment: .topLeading)
+        .padding(margin)
+    }
 
     /// A label in the label column, trailing against the controls.
     static func label(_ text: String) -> some View {
         Text(verbatim: text)
-            .gridColumnAlignment(.trailing)
+            .frame(width: labelWidth, alignment: .trailing)
     }
 
     /// A labelled row: the controls stacked at the control column's leading edge, then the help text, indented by
@@ -211,7 +302,6 @@ private struct AccountSettings: View {
     let present: (AccountSheet.Kind) -> Void
 
     var body: some View {
-        SettingsGrid.separator
         if let host = git.remoteHost {
             SettingsGrid.row(String(localized: "Account")) {
                 VStack(alignment: .leading, spacing: SettingsGrid.stackSpacing) {
