@@ -379,7 +379,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         let current = editor.currentLocation()
         guard commitAndSave() else { return }
         session.history.leave(current)
-        show(path, scrollingTo: target ?? .location(NoteLocation(path: path, selection: 0, scrollOffset: 0)))
+        show(path, scrollingTo: target)
     }
 
     @objc func goBack() {
@@ -430,13 +430,14 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         return true
     }
 
-    /// Replaces the note shown in this window with the one at `path`.
-    private func show(_ path: String, scrollingTo target: EditorViewController.ScrollTarget) {
+    /// Replaces the note shown in this window with the one at `path`, scrolled to `target` when given, else at rest
+    /// at the top.
+    private func show(_ path: String, scrollingTo target: EditorViewController.ScrollTarget?) {
         let previous = session.path
         session.open(path: path)
         editor.showSession(newNote: true)
         editor.renderAll()
-        editor.scroll(to: target)
+        if let target { editor.scroll(to: target) }
         window?.title = (path as NSString).lastPathComponent
         workspace?.noteWindow(self, movedFrom: previous)
         panels.model.setCurrent(path)

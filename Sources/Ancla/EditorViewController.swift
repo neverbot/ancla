@@ -45,6 +45,9 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     private var appliedRevealed: [UTF16Range] = []
     /// The next rendering restyles the whole text.
     private var needsFullApply = true
+    /// The page as a note opens: rendered whole, with the caret parked at the start of the body, until the user
+    /// first clicks, types or places the caret.
+    private(set) var rest = PageRest.ended
     /// Called after each rendering is applied, with its version (perf probe and snapshots).
     var onApply: ((Int) -> Void)?
     /// Images decoded while a rendering was pending: the next rendering restyles their lines.
@@ -92,6 +95,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.followLink = { [weak self] hit, command in self?.follow(hit, newWindow: command) }
         textView.onHover = { [weak self] point, modifiers in self?.hover(at: point, modifiers: modifiers) }
         textView.onKeyDown = { [weak self] in
+            self?.endRest(reveal: true)
             self?.hideHoverLabel()
             self?.onKeyDown?()
         }
@@ -373,7 +377,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         }
         textView.isEditable = !session.isReadOnly
         textView.isSelectable = session.notice?.hidesText != true
-        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        // A target left for the note shown before does not apply to this text.
+        pendingScroll = nil
+        rest = PageRest(opening: session.text)
+        textView.setSelectedRange(NSRange(location: rest.caret, length: 0))
         // Undo never reaches back into the note shown before.
         textView.undoManager?.removeAllActions()
         scrollView.isHidden = session.notice?.hidesText == true
@@ -434,9 +441,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     func reloadKeepingPlace(previousNotice: NoteSession.Notice?) {
         guard previousNotice == nil, session.notice == nil, let storage = textView.textStorage else {
             let location = currentLocation()
+            let wasResting = rest.isResting
             showSession()
             renderAll()
-            scroll(to: .location(location))
+            if !wasResting { scroll(to: .location(location)) }
             return
         }
         hideHoverLabel()
@@ -906,13 +914,22 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     /// The lines covered by each selected range.
     private func currentRevealedLines() -> [UTF16Range] {
-        let text = textView.string as NSString
-        return textView.selectedRanges.map { value in
-            let range = value.rangeValue
-            let clamped = NSRange(location: min(range.location, text.length),
-                                  length: min(range.length, text.length - min(range.location, text.length)))
-            return UTF16Range(text.lineRange(for: clamped))
-        }
+        rest.revealedLines(selection: textView.selectedRanges.map(\.rangeValue), in: textView.string as NSString)
+    }
+
+    /// Ends the page's rest, when it is at rest. With `reveal`, the lines of the selection show their markup at once;
+    /// a click leaves that to the selection it makes.
+    func endRest(reveal: Bool) {
+        guard rest.isResting else { return }
+        rest.end()
+        if reveal { showSelectionReveal() }
+    }
+
+    /// Puts the caret at `location`, a place the user asked for, ending the rest: its line shows its markup.
+    private func placeCaret(at location: Int) {
+        rest.end()
+        textView.setSelectedRange(NSRange(location: location, length: 0))
+        showSelectionReveal()
     }
 
     // MARK: - Links
@@ -1127,6 +1144,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     /// side where the caret went. Nil when no grid is drawn under `point`.
     func revealTable(at point: NSPoint) -> NSPoint? {
         guard let found = tableSource(at: point) else { return nil }
+        rest.end()
         selectionByGridClick = true
         textView.setSelectedRange(NSRange(location: found.caret, length: 0))
         selectionByGridClick = false
@@ -1158,6 +1176,15 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     /// While the mouse selects, tables keep the look they had when it went down, so the text under the pointer stays
     /// in place; once it is up, they show as their rows or as grids for the selection.
     private func mouseSelection(began: Bool) {
+        if began, rest.isResting {
+            // The click places the caret: its selection, not the parked caret, shows its markup.
+            rest.end()
+            restEndedByClick = true
+        }
+        // A click on the parked caret leaves the selection as it was, and no change of it reveals the line.
+        let revealsAfterClick = !began && restEndedByClick
+        if revealsAfterClick { restEndedByClick = false }
+        defer { if revealsAfterClick { showSelectionReveal() } }
         guard mode == .styled, !showsSource, let storage = textView.textStorage,
               let rendering = applier.rendering, rendering.version == version,
               rendering.utf16Length == storage.length
@@ -1216,15 +1243,15 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         case .heading(let fragment):
             let slug = fragment.lowercased()
             guard let heading = rendering.plan.headings.first(where: { $0.slug == slug }) else { return }
-            textView.setSelectedRange(NSRange(location: heading.range.location, length: 0))
+            placeCaret(at: heading.range.location)
             let visible = scrollView.contentView.bounds.height - scrollView.contentInsets.top
             scrollLine(at: heading.range.location, below: (visible / 4).rounded())
         case .location(let location):
-            textView.setSelectedRange(NSRange(location: min(location.selection, length), length: 0))
+            placeCaret(at: min(location.selection, length))
             scrollLine(at: min(location.scrollOffset, length), below: 0)
         case .line(let line):
             let offset = min(LineOffset.utf16Offset(ofLine: line, in: textView.string), length)
-            textView.setSelectedRange(NSRange(location: offset, length: 0))
+            placeCaret(at: offset)
             let visible = scrollView.contentView.bounds.height - scrollView.contentInsets.top
             scrollLine(at: offset, below: (visible / 4).rounded())
         }
@@ -1326,6 +1353,9 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     // MARK: - NSTextViewDelegate
 
+    /// The rest ended at the mouse down of the click being tracked.
+    private var restEndedByClick = false
+
     /// True while a click in a table drawn as a grid puts the caret in the source of the cell under the pointer.
     private var selectionByGridClick = false
 
@@ -1334,6 +1364,12 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     /// Typing attributes follow the caret at once, even while a rendering is pending, so text typed after hidden
     /// markup never takes the hidden style.
     func textViewDidChangeSelection(_ notification: Notification) {
+        rest.selectionChanged(to: textView.selectedRanges.map(\.rangeValue))
+        showSelectionReveal()
+    }
+
+    /// Restyles the markers whose reveal changed since the last pass, and frames the block being edited.
+    private func showSelectionReveal() {
         guard let storage = textView.textStorage, !textView.hasMarkedText() else { return }
         guard !showsSource else {
             textView.typingAttributes = applier.theme.source
