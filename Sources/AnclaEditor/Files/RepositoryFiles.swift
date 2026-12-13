@@ -9,6 +9,8 @@ public enum RepositoryFileError: Error, Equatable, Sendable {
     case tooLarge
     /// A path inside the repository's `.git` folder, in any letter case. Its files belong to git, never to the editor.
     case gitMetadata
+    /// Something of that name is already in the folder.
+    case alreadyExists
     case system(Int32)
 }
 
@@ -108,7 +110,7 @@ public struct RepositoryFiles: Sendable {
     }
 
     /// A hidden name next to the target, under the 255-byte name limit whatever the target's length.
-    private static func temporaryName(for name: String) -> String {
+    static func temporaryName(for name: String) -> String {
         var prefix = ""
         var bytes = 0
         for scalar in name.unicodeScalars {
@@ -122,7 +124,7 @@ public struct RepositoryFiles: Sendable {
 
     /// Opens the folder holding `path` and returns it with the last component. Components are split on the `/`
     /// scalar: a `/` followed by a combining mark is one `Character` but still a separator on disk.
-    private func openParent(of path: String) throws -> (Int32, String) {
+    func openParent(of path: String) throws -> (Int32, String) {
         let components = path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false)
             .map { String(String.UnicodeScalarView($0)) }
         guard let last = components.last, !path.unicodeScalars.contains("\0"),
@@ -141,7 +143,7 @@ public struct RepositoryFiles: Sendable {
         return (folder, last)
     }
 
-    private func writeAll(_ data: Data, to file: Int32) throws {
+    func writeAll(_ data: Data, to file: Int32) throws {
         try data.withUnsafeBytes { buffer in
             var done = 0
             while done < buffer.count {
@@ -155,7 +157,7 @@ public struct RepositoryFiles: Sendable {
 
     /// ELOOP: the last component is a symbolic link (O_NOFOLLOW). ENOTDIR: a component on the way is not a folder,
     /// which includes a symbolic link opened with O_DIRECTORY | O_NOFOLLOW. EISDIR: a folder where a file was expected.
-    private static func error(_ code: Int32) -> RepositoryFileError {
+    static func error(_ code: Int32) -> RepositoryFileError {
         code == ELOOP || code == ENOTDIR || code == EISDIR ? .notARegularFile : .system(code)
     }
 }

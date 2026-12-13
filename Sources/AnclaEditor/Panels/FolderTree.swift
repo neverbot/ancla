@@ -23,8 +23,9 @@ public struct FolderNode: Identifiable, Equatable, Sendable {
 
 /// The note list: the folder's notes in their folders.
 public enum FolderTree {
-    /// The notes of `snapshot` and the folders that hold at least one note at any depth. Each level lists folders
-    /// first, then notes, each in Finder's order (case-insensitive, numbers compared by value).
+    /// The notes of `snapshot`, the folders that hold at least one note at any depth, and the folders that hold
+    /// nothing at all. Each level lists folders first, then notes, each in Finder's order (case-insensitive, numbers
+    /// compared by value).
     public static func build(_ snapshot: RepositorySnapshot) -> [FolderNode] {
         children(of: "", in: snapshot)
     }
@@ -36,7 +37,7 @@ public enum FolderTree {
             let path = folder.isEmpty ? entry.name : folder + "/" + entry.name
             if entry.isDirectory {
                 let inside = children(of: path, in: snapshot)
-                if !inside.isEmpty {
+                if !inside.isEmpty || (snapshot.entries[path] ?? []).isEmpty {
                     folders.append(FolderNode(path: path, name: entry.name, isFolder: true, children: inside))
                 }
             } else if LinkResolver.isMarkdown(entry.name) {
@@ -74,6 +75,30 @@ public enum FolderTree {
             }
         }
         return result
+    }
+
+    /// The note to show once the note or folder at `removed` is gone: the next note in list order in the same
+    /// folder, else the one before it there, else the next note anywhere, else the one before it; never one in
+    /// `excluded`. Nil when no other note is left.
+    public static func note(replacing removed: String, in tree: [FolderNode], excluded: Set<String> = []) -> String? {
+        var notes: [String] = []
+        var stack = Array(tree.reversed())
+        while let node = stack.popLast() {
+            if node.isFolder { stack.append(contentsOf: node.children.reversed()) } else { notes.append(node.path) }
+        }
+        func isRemoved(_ path: String) -> Bool { path == removed || path.hasPrefix(removed + "/") }
+        let position = notes.firstIndex(where: isRemoved) ?? notes.count
+        let kept = notes.enumerated().filter { !isRemoved($0.element) && !excluded.contains($0.element) }
+        let after = kept.filter { $0.offset > position }.map(\.element)
+        let before = kept.filter { $0.offset < position }.map(\.element).reversed()
+        let folder = parent(of: removed)
+        return after.first { parent(of: $0) == folder } ?? before.first { parent(of: $0) == folder }
+            ?? after.first ?? before.first
+    }
+
+    private static func parent(of path: String) -> String {
+        guard let slash = path.lastIndex(of: "/") else { return "" }
+        return String(path[..<slash])
     }
 
     /// The folders that hold `path`, outermost first.

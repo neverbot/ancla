@@ -31,6 +31,15 @@ public struct NavigationHistory: Equatable, Sendable {
         forwardStack.removeAll()
     }
 
+    /// Points every place at the path `moved` gives for its note, after a note or folder was renamed.
+    public mutating func movePaths(_ moved: (String) -> String) {
+        func move(_ location: NoteLocation) -> NoteLocation {
+            NoteLocation(path: moved(location.path), selection: location.selection, scrollOffset: location.scrollOffset)
+        }
+        backStack = backStack.map(move)
+        forwardStack = forwardStack.map(move)
+    }
+
     /// The place before `current`, which becomes the first place ahead; nil when there is none.
     public mutating func back(from current: NoteLocation) -> NoteLocation? {
         guard let target = backStack.popLast() else { return nil }
