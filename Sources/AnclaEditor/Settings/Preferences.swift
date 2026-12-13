@@ -25,6 +25,7 @@ public final class Preferences {
         static let initialBranch = "initialBranch"
         static let autoSave = "autoSave"
         static let historyIdleMinutes = "historyIdleMinutes"
+        static let settingsPane = "settingsPane"
         /// Held the pause before an automatic save of an earlier version; removed when read.
         static let retiredQuietSeconds = "autoSaveQuietSeconds"
     }
@@ -128,6 +129,11 @@ public final class Preferences {
 
     private var idleMinutes: Int
 
+    /// The pane the Settings window showed last, by name; nil for the first.
+    public var settingsPane: String? {
+        didSet { store(settingsPane, for: Key.settingsPane) }
+    }
+
     /// The choice closest to `minutes`; the longer one when two are as close.
     static func nearestIdleChoice(_ minutes: Int) -> Int {
         historyIdleChoices.min { first, second in
@@ -156,6 +162,7 @@ public final class Preferences {
         autoSave = defaults.object(forKey: Key.autoSave) as? Bool ?? true
         let storedIdle = defaults.object(forKey: Key.historyIdleMinutes) as? Int
         idleMinutes = Self.nearestIdleChoice(storedIdle ?? Self.defaultHistoryIdleMinutes)
+        settingsPane = defaults.string(forKey: Key.settingsPane)
         defaults.removeObject(forKey: Key.retiredQuietSeconds)
     }
 
