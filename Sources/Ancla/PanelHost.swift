@@ -478,8 +478,23 @@ private final class HairlessSplitView: NSSplitView {
     override func drawDivider(in rect: NSRect) {}
 
     /// Mouse-downs reach the split view only on a divider; dragging it runs inside `super`.
+    /// The pointer keeps the resize cursor it shows over the edge until the mouse goes up: every width change
+    /// invalidates the cursor rectangles of the views that move, and the window would otherwise reset them during
+    /// the drag and show the cursor of whatever lies under the pointer (the text's I-beam once the pointer runs
+    /// ahead of the edge or past its limits, the arrow over a panel).
     override func mouseDown(with event: NSEvent) {
+        guard let window else {
+            super.mouseDown(with: event)
+            onDragEnded?()
+            return
+        }
+        let cursor = NSCursor.current
+        window.disableCursorRects()
+        cursor.push()
         super.mouseDown(with: event)
+        NSCursor.pop()
+        window.enableCursorRects()
+        window.resetCursorRects()
         onDragEnded?()
     }
 }
