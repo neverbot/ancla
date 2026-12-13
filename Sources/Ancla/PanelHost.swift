@@ -57,6 +57,11 @@ final class PanelHost: NSViewController {
         self.editor = editor
         leftPanel = PanelChromeView(side: .left, content: PanelView(model: model, side: .left))
         rightPanel = PanelChromeView(side: .right, content: PanelView(model: model, side: .right))
+        leftPanel.contentView.menuForRow = { [weak model] row in
+            guard let model, let node = model.node(row.path) else { return nil }
+            return model.onMenu?(node)
+        }
+        model.onShowMenu = { [weak leftPanel] path in leftPanel?.contentView.showMenu(forRow: path) }
         leftSlot.view = NSView()
         rightSlot.view = NSView()
         leftItem = NSSplitViewItem(viewController: leftSlot)
@@ -84,7 +89,10 @@ final class PanelHost: NSViewController {
             return index == 0 ? self.leftItem.isCollapsed : self.rightItem.isCollapsed
         }
         splitView.onDragEnded = { [weak self] in self?.edgeDragEnded() }
-        model.onToolTips = { [weak self] side, tips in self?.panel(side).setToolTips(tips.visible) }
+        model.onToolTips = { [weak self] side, tips in
+            self?.panel(side).setToolTips(tips.visible)
+            self?.panel(side).contentView.setRows(tips.visibleRows)
+        }
     }
 
     /// Keeps the width a pinned panel was dragged to, for this window and every other.
@@ -101,6 +109,29 @@ final class PanelHost: NSViewController {
         editor.pageResizeDidEnd()
         for side in changed { model.onResize?(side) }
     }
+
+    /// Edits the name of the note-list row at `path` in place, starting from `text` with `selection` selected.
+    /// `onEnd` gets the text when Return is pressed or the field loses the keyboard, nil on Escape; the keyboard
+    /// then goes back to the text.
+    func beginRename(_ path: String, text: String, selection: NSRange, onEnd: @escaping @MainActor (String?) -> Void) {
+        if !model.leftVisible {
+            model.setVisible(.left, true)
+            update(animated: false)
+        }
+        model.renaming = path
+        let theme = editor.applier.theme
+        leftPanel.contentView.beginRename(
+            path: path, text: text, selection: selection, font: model.fonts.nameFont, ink: theme.ink
+        ) { [weak self] value in
+            guard let self else { return }
+            if self.model.renaming == path { self.model.renaming = nil }
+            self.returnKeyboardToText()
+            onEnd(value)
+        }
+    }
+
+    /// The field of a rename in progress, for checks.
+    var renameField: RenameField? { leftPanel.contentView.renameField }
 
     /// Clicks in a panel leave the caret in the text, so typing goes on there and closes floating panels.
     private func returnKeyboardToText() {
@@ -474,6 +505,93 @@ final class PanelHostingView: NSHostingView<PanelView>, NSViewToolTipOwner {
 
     /// The tool tips registered, in this view's coordinates.
     private(set) var toolTips: [PanelToolTip] = []
+    /// The note-list rows that show, in this view's coordinates.
+    private(set) var rows: [PanelRowFrame] = []
+    /// The menu of a row clicked with the secondary button, or with Control held.
+    var menuForRow: ((PanelRowFrame) -> NSMenu?)?
+    /// The field of a rename in progress.
+    private(set) var renameField: RenameField?
+
+    /// Takes the rows' frames, whose rectangles have the origin at the top left, and moves the rename field with
+    /// its row.
+    func setRows(_ rows: [PanelRowFrame]) {
+        let placed = rows.map { row in
+            PanelRowFrame(path: row.path, isFolder: row.isFolder, rect: placed(row.rect), label: placed(row.label))
+        }
+        guard placed != self.rows else { return }
+        self.rows = placed
+        placeRenameField()
+    }
+
+    private func placed(_ rect: CGRect) -> CGRect {
+        isFlipped ? rect : NSRect(x: rect.minX, y: bounds.height - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    /// The row at `point`, in this view's coordinates.
+    func row(at point: NSPoint) -> PanelRowFrame? {
+        rows.last { $0.rect.contains(point) }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if !showMenu(for: event) { super.rightMouseDown(with: event) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control), showMenu(for: event) { return }
+        super.mouseDown(with: event)
+    }
+
+    /// Shows the menu of the row under the event; false when there is no row there or it has no menu.
+    private func showMenu(for event: NSEvent) -> Bool {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let row = row(at: point), let menu = menuForRow?(row) else { return false }
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+        return true
+    }
+
+    /// Shows the menu of the row at `path` below its name, for VoiceOver's Show Menu.
+    func showMenu(forRow path: String) {
+        guard let row = rows.first(where: { $0.path == path }), let menu = menuForRow?(row) else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: row.label.minX, y: isFlipped ? row.rect.maxY : row.rect.minY), in: self)
+    }
+
+    /// Shows a field over the name of the row at `path`; see `PanelHost.beginRename`.
+    func beginRename(
+        path: String, text: String, selection: NSRange, font: NSFont, ink: NSColor,
+        onEnd: @escaping @MainActor (String?) -> Void
+    ) {
+        renameField?.finish(nil)
+        let field = RenameField(path: path)
+        field.font = font
+        field.textColor = ink
+        field.stringValue = text
+        field.onEnd = { [weak self, weak field] value in
+            guard let self, let field else { return }
+            if self.renameField === field { self.renameField = nil }
+            // Removed once the field editor has finished with it.
+            DispatchQueue.main.async { field.removeFromSuperview() }
+            onEnd(value)
+        }
+        renameField = field
+        addSubview(field)
+        placeRenameField()
+        field.select(selection)
+    }
+
+    private func placeRenameField() {
+        guard let field = renameField else { return }
+        guard let row = rows.first(where: { $0.path == field.path }) else {
+            field.isHidden = true
+            return
+        }
+        let height = ceil((field.font ?? .systemFont(ofSize: 12)).boundingRectForFont.height) + 2
+        let frame = NSRect(
+            x: row.label.minX - 2, y: (row.rect.midY - height / 2).rounded(), width: max(row.rect.maxX - row.label.minX, 40),
+            height: height)
+        if field.frame != frame { field.frame = frame }
+        field.isHidden = false
+        field.select(nil)
+    }
     private var texts: [NSView.ToolTipTag: String] = [:]
 
     /// Registers `tips`, whose rectangles have the origin at the top left, in place of the earlier ones.
@@ -501,6 +619,70 @@ final class PanelHostingView: NSHostingView<PanelView>, NSViewToolTipOwner {
         _ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?
     ) -> String {
         MainActor.assumeIsolated { texts[tag] ?? "" }
+    }
+}
+
+/// The field that edits a note-list row's name in place. Return keeps the text, Escape cancels, and leaving the
+/// field keeps the text too.
+@MainActor
+final class RenameField: NSTextField, NSTextFieldDelegate {
+    let path: String
+    /// Called once, with the text or nil when cancelled.
+    var onEnd: (@MainActor (String?) -> Void)?
+    /// The range to select once the field has the keyboard.
+    private var pendingSelection: NSRange?
+
+    init(path: String) {
+        self.path = path
+        super.init(frame: .zero)
+        isBordered = false
+        isBezeled = false
+        // The row's own background shows through: the open note's highlight, or the panel.
+        drawsBackground = false
+        focusRingType = .exterior
+        lineBreakMode = .byClipping
+        usesSingleLineMode = true
+        cell?.isScrollable = true
+        cell?.wraps = false
+        delegate = self
+        setAccessibilityLabel(String(localized: "Name"))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Takes the keyboard, once in a window, selecting `range` (or the range asked for before).
+    func select(_ range: NSRange?) {
+        if let range { pendingSelection = range }
+        guard let window, !isHidden, onEnd != nil else { return }
+        if currentEditor() == nil { window.makeFirstResponder(self) }
+        if let selection = pendingSelection, let editor = currentEditor() {
+            editor.selectedRange = selection
+            pendingSelection = nil
+        }
+    }
+
+    func finish(_ value: String?) {
+        guard let onEnd else { return }
+        self.onEnd = nil
+        onEnd(value)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)):
+            finish(stringValue)
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            finish(nil)
+            return true
+        default:
+            return false
+        }
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        finish(stringValue)
     }
 }
 

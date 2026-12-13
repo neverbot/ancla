@@ -1,4 +1,5 @@
 #if ANCLA_DEVELOPMENT
+import AnclaCore
 import AnclaEditor
 import AnclaGit
 import AppKit
@@ -63,7 +64,7 @@ enum SnapshotMode {
     }
 
     static var steps: [Step] {
-        start + editing + blocks + frames + tables + math + scrolling + source + links + panels + quickOpen + watching + encodings + looks + git + gitAccount
+        start + editing + blocks + frames + tables + math + scrolling + source + links + panels + noteList + quickOpen + watching + encodings + looks + git + gitAccount
             + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (memoryNote != nil ? [memory] : [])
@@ -1001,6 +1002,190 @@ enum SnapshotMode {
             print("snapshot: navigated-back: shows \(controller.session.path)")
         },
     ] }
+
+    /// The note list's row menu and what it does. A menu cannot be photographed: its items are checked instead,
+    /// and the photograph shows the outlined row.
+    private static var noteList: [Step] { [
+        note("list-menu-note", cleanup: { _ in closeListMenu() }) { controller in
+            await showListRow(controller, "guides/setup.md")
+            let model = controller.panels.model
+            guard let node = model.node("guides/setup.md"), let menu = controller.noteListMenu(for: node) else {
+                return check(false, "list-menu-note", "the note's row has a menu")
+            }
+            listMenu = menu
+            let titles = menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
+            print("snapshot: list-menu-note: \(titles.joined(separator: " | "))")
+            let expected = [
+                "Open in New Window", "Show in Finder", "-", "Rename…", "Duplicate", "-", "New Note", "New Folder", "-",
+                "Copy Markdown Link", "Copy Path", "-", "Move to Trash",
+            ].map { $0 == "-" ? "-" : Bundle.main.localizedString(forKey: $0, value: nil, table: nil) }
+            check(titles == expected, "list-menu-note", "the note's menu lists its items in order")
+            check(model.marked == "guides/setup.md", "list-menu-note", "the row is outlined while its menu shows")
+            checkRowHit(controller, "guides/setup.md", "list-menu-note")
+        },
+        note("list-menu-folder", cleanup: { _ in closeListMenu() }) { controller in
+            await showListRow(controller, "guides/setup.md")
+            guard let node = controller.panels.model.node("guides"), let menu = controller.noteListMenu(for: node) else {
+                return check(false, "list-menu-folder", "the folder's row has a menu")
+            }
+            listMenu = menu
+            let titles = menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
+            print("snapshot: list-menu-folder: \(titles.joined(separator: " | "))")
+            let expected = [
+                "New Note", "New Folder", "-", "Rename…", "Show in Finder", "-", "Copy Path", "-", "Move to Trash",
+            ].map { $0 == "-" ? "-" : Bundle.main.localizedString(forKey: $0, value: nil, table: nil) }
+            check(titles == expected, "list-menu-folder", "the folder's menu lists its items in order")
+            checkRowHit(controller, "guides", "list-menu-folder")
+        },
+        note("list-rename-field", cleanup: { $0.panels.renameField?.finish(nil) }) { controller in
+            await showListRow(controller, "guides/setup.md")
+            controller.beginRename("guides/setup.md", isFolder: false)
+            try? await Task.sleep(for: .milliseconds(300))
+            let field = controller.panels.renameField
+            let editing = field.map { controller.window?.firstResponder === $0.currentEditor() } ?? false
+            check(field?.stringValue == "setup" && editing, "list-rename-field",
+                  "the field shows the name without its extension and has the keyboard")
+            check(field?.accessibilityLabel() == String(localized: "Name"), "list-rename-field", "the field is labelled")
+            check(controller.panels.model.renaming == "guides/setup.md", "list-rename-field", "the row hides its name")
+        },
+        note("list-rename-refused", window: { $0.window?.attachedSheet }, cleanup: { controller in
+            endSheet(controller)
+            try? await Task.sleep(for: .milliseconds(200))
+            controller.panels.renameField?.finish(nil)
+        }) { controller in
+            await showListRow(controller, "guides/setup.md")
+            controller.rename("guides/setup.md", isFolder: false, typed: "compost/heap")
+            await waitUntil { controller.window?.attachedSheet != nil }
+        },
+        note("list-rename-question", window: { $0.window?.attachedSheet }, cleanup: { endSheet($0) }) { controller in
+            await showListRow(controller, "guides/setup.md")
+            controller.rename("guides/setup.md", isFolder: false, typed: "planting")
+            await waitUntil { controller.window?.attachedSheet != nil }
+            check(controller.window?.attachedSheet != nil, "list-rename-question", "renaming a linked note asks first")
+        },
+        note("list-rename-links", "guides/setup.md") { controller in
+            await showListRow(controller, "guides/setup.md")
+            let before = read("readme.md") ?? ""
+            let rename = LinkRewriter.Rename(path: "guides/setup.md", newName: "planting.md")
+            let sources = workspace?.index.map { LinkRewriter.sources(in: $0, linkingTo: rename.path) } ?? []
+            controller.performRename(rename, updating: sources)
+            await waitUntil { controller.panels.model.node("guides/planting.md") != nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            let after = read("readme.md") ?? ""
+            let expected = before.replacingOccurrences(of: "(guides/setup.md#install)", with: "(guides/planting.md#install)")
+            check(after == expected && after != before, "list-rename-links",
+                  "only the link destination changed in a linking note")
+            check(read("guides/setup.md") == nil, "list-rename-links", "the old name is gone")
+            check(controller.session.path == "guides/planting.md", "list-rename-links", "the window follows its note")
+            check(controller.window?.title == "planting.md", "list-rename-links", "the title follows")
+            check(!controller.session.isEdited, "list-rename-links", "the note has no edits after the rename")
+        },
+        note("list-rename-folder", "guides/setup.md") { controller in
+            await showListRow(controller, "guides/setup.md")
+            let rename = LinkRewriter.Rename(path: "guides", newName: "manuals")
+            let sources = workspace?.index.map { LinkRewriter.sources(in: $0, linkingTo: rename.path) } ?? []
+            controller.performRename(rename, updating: sources)
+            await waitUntil { controller.panels.model.node("manuals/setup.md") != nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            check(controller.session.path == "manuals/setup.md", "list-rename-folder", "the window follows the folder")
+            let links = read("links.md") ?? ""
+            check(links.contains("(manuals/setup.md#install)") && links.contains("(manuals/water.md)"),
+                  "list-rename-folder", "links into the folder follow it, a missing note's too")
+            check(controller.panels.model.expanded.contains("manuals"), "list-rename-folder", "the folder stays open")
+        },
+        note("list-trash-question", window: { $0.window?.attachedSheet }, cleanup: { endSheet($0) }) { controller in
+            await showListRow(controller, "guides/setup.md")
+            controller.confirmTrash("guides/setup.md", isFolder: false)
+            await waitUntil { controller.window?.attachedSheet != nil }
+        },
+        note("list-trash-folder-question", window: { $0.window?.attachedSheet }, cleanup: { endSheet($0) }) {
+            controller in
+            await showListRow(controller, "guides/setup.md")
+            controller.confirmTrash("journal", isFolder: true)
+            await waitUntil { controller.window?.attachedSheet != nil }
+        },
+        note("list-trash-open-note", "guides/setup.md") { controller in
+            await showListRow(controller, "guides/setup.md")
+            // Removed outright: a snapshot run never fills the Trash.
+            controller.moveToTrash("guides/setup.md", using: { try FileManager.default.removeItem(at: $0) })
+            await waitUntil { controller.panels.model.node("guides/setup.md") == nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            let shown = controller.session.path
+            print("snapshot: list-trash-open-note: shows \(shown)")
+            check(shown != "guides/setup.md" && read(shown) != nil, "list-trash-open-note", "the window shows another note")
+            check(read("guides/setup.md") == nil, "list-trash-open-note", "the note is gone")
+        },
+        note("list-new-note", cleanup: { $0.panels.renameField?.finish(nil) }) { controller in
+            await showListRow(controller, "guides/setup.md")
+            controller.newNote(in: "guides")
+            let path = "guides/" + String(localized: "Untitled") + ".md"
+            await waitUntil { controller.panels.renameField?.isHidden == false }
+            try? await Task.sleep(for: .milliseconds(300))
+            check(controller.session.path == path, "list-new-note", "the new note shows in the window")
+            check(controller.panels.renameField?.stringValue == String(localized: "Untitled"), "list-new-note",
+                  "its name is edited in place")
+        },
+        note("list-new-note-named") { controller in
+            await showListRow(controller, "guides/setup.md")
+            controller.newNote(in: "guides")
+            await waitUntil { controller.panels.renameField?.isHidden == false }
+            controller.panels.renameField?.finish("Shed")
+            await waitUntil { controller.panels.model.node("guides/Shed.md") != nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            check(controller.session.path == "guides/Shed.md", "list-new-note-named", "the window follows the new name")
+        },
+        note("list-new-folder", cleanup: { $0.panels.renameField?.finish(nil) }) { controller in
+            await showListRow(controller, "guides/setup.md")
+            controller.newFolder(in: "guides")
+            let path = "guides/" + String(localized: "untitled folder")
+            await waitUntil { controller.panels.renameField?.isHidden == false }
+            try? await Task.sleep(for: .milliseconds(300))
+            check(controller.panels.model.node(path)?.isFolder == true, "list-new-folder", "the empty folder is listed")
+        },
+        note("list-duplicate") { controller in
+            await showListRow(controller, "guides/setup.md")
+            controller.duplicate("guides/setup.md")
+            let copy = "guides/setup " + String(localized: "copy") + ".md"
+            await waitUntil { controller.panels.model.node(copy) != nil }
+            try? await Task.sleep(for: .milliseconds(200))
+            check(read(copy) == read("guides/setup.md"), "list-duplicate", "the copy has the same bytes")
+            check(controller.panels.model.marked == copy, "list-duplicate", "the copy is outlined")
+        },
+        note("list-copy-link", "journal/2026/day.md", snaps: false) { controller in
+            let link = controller.markdownLink(to: "guides/setup.md")
+            check(link == "[Setup](../../guides/setup.md)", "list-copy-link", "the link is relative to the window's note")
+        },
+    ] }
+
+    /// The menu of a list step, closed in its cleanup.
+    private static var listMenu: NSMenu?
+
+    private static func closeListMenu() {
+        if let menu = listMenu as? NoteListMenu { menu.menuDidClose(menu) }
+        listMenu = nil
+    }
+
+    /// Pins the note list and opens the folders holding `path`, so its row shows.
+    private static func showListRow(_ controller: NoteWindowController, _ path: String) async {
+        await pinPanels(controller, sides: [.left])
+        controller.panels.model.expand((path as NSString).deletingLastPathComponent)
+        try? await Task.sleep(for: .milliseconds(300))
+    }
+
+    /// Checks that a secondary click at the middle of the row of `path` finds that row.
+    private static func checkRowHit(_ controller: NoteWindowController, _ path: String, _ step: String) {
+        let hosting = controller.panels.panelContent(.left)
+        guard let frame = hosting.rows.first(where: { $0.path == path })?.rect else {
+            return check(false, step, "the row of \(path) has a frame")
+        }
+        let hit = hosting.row(at: NSPoint(x: frame.midX, y: frame.midY))?.path
+        check(hit == path, step, "a secondary click on the row of \(path) targets it")
+    }
+
+    private static func endSheet(_ controller: NoteWindowController) {
+        guard let window = controller.window, let sheet = window.attachedSheet else { return }
+        window.endSheet(sheet, returnCode: .cancel)
+    }
 
     private static var panels: [Step] { [
         note("panels-floating", "guides/setup.md") { controller in

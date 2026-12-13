@@ -75,6 +75,10 @@ final class PanelModel {
     private(set) var hasIndex = false
     var colors: PanelColors
     var fonts: PanelFonts
+    /// The note-list row outlined: the one a menu shows for, or an item just made.
+    var marked: String?
+    /// The note-list row whose name is being edited in place.
+    var renaming: String?
     /// Room above each panel's header, so the left one starts below the window buttons.
     var leftTopPadding: CGFloat = 38
     var rightTopPadding: CGFloat = 14
@@ -90,6 +94,14 @@ final class PanelModel {
     @ObservationIgnored var onTogglePin: ((PanelSide) -> Void)?
     /// Something in a panel was clicked; the text keeps the keyboard.
     @ObservationIgnored var onInteraction: (() -> Void)?
+    /// A note-list row was clicked with the secondary button: its menu, nil for none.
+    @ObservationIgnored var onMenu: ((FolderNode) -> NSMenu?)?
+    /// An item just made, whose name is edited in place once its row shows.
+    @ObservationIgnored var pendingRename: String?
+    /// VoiceOver asked for the menu of the note-list row at this path.
+    @ObservationIgnored var onShowMenu: ((String) -> Void)?
+    /// The note list's rows changed after the folder's index was built again.
+    @ObservationIgnored var onRowsChange: (() -> Void)?
     /// A panel's rows moved, appeared or changed their names: their tool tips, in the panel's hosting view.
     @ObservationIgnored var onToolTips: ((PanelSide, PanelToolTips) -> Void)?
 
@@ -138,6 +150,30 @@ final class PanelModel {
         let built = index.map { FolderTree.build($0.snapshot) } ?? []
         if built != tree { tree = built }
         updateBacklinks()
+        onRowsChange?()
+    }
+
+    /// The node at `path` in the note list, shown or inside a closed folder.
+    func node(_ path: String) -> FolderNode? {
+        var stack = tree
+        while let node = stack.popLast() {
+            if node.path == path { return node }
+            if node.isFolder, path.hasPrefix(node.path + "/") { stack.append(contentsOf: node.children) }
+        }
+        return nil
+    }
+
+    /// Keeps the open folders open under their new paths after a rename.
+    func moveExpanded(_ moved: (String) -> String) {
+        let wanted = Set(expanded.map(moved))
+        if wanted != expanded { expanded = wanted }
+    }
+
+    /// Opens `folder` and the folders holding it, so the items inside it show.
+    func expand(_ folder: String) {
+        guard !folder.isEmpty else { return }
+        let wanted = expanded.union(FolderTree.ancestors(of: folder + "/x")).union([folder])
+        if wanted != expanded { expanded = wanted }
     }
 
     func setCurrent(_ path: String) {

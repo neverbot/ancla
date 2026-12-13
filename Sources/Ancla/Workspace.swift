@@ -439,6 +439,35 @@ final class Workspace {
         if !onlyOwnSaves, checkAll || batch.touchesNotesOrFolders { rebuildIndex() }
     }
 
+    // MARK: - Changes from the note list
+
+    /// Runs `body`, which changes files of the open folder, while no update from the remote writes the folder.
+    func changingFiles<T>(_ body: () throws -> T) rethrows -> T {
+        guard let git else { return try body() }
+        return try git.folderLock.withLock(body)
+    }
+
+    /// The app created, renamed, rewrote or removed `paths` of the open folder: open notes compare themselves with
+    /// their files, the index and the lists are built again, the indicator shows the change as unsaved, and
+    /// the automatic commit waits from now as after an edit.
+    func itemsChanged(_ paths: [String]) {
+        var batch = FolderWatcher.Batch(changed: paths)
+        batch.touchesNotesOrFolders = true
+        filesChanged(batch)
+        rebuildIndex()
+        noteTextChanged()
+    }
+
+    /// Windows showing a note at the renamed item, or inside it, follow it to its new path, and the remembered
+    /// paths move with it.
+    func itemRenamed(_ rename: LinkRewriter.Rename) {
+        for controller in Array(windows.values) where controller.session.files.root == files?.root {
+            controller.itemRenamed(rename)
+        }
+        recentPaths = recentPaths.map(rename.moved)
+        if let last = preferences.lastNotePath { preferences.lastNotePath = rename.moved(last) }
+    }
+
     func presentOpenPanel() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true

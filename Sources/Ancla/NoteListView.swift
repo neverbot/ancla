@@ -3,7 +3,9 @@ import AppKit
 import SwiftUI
 
 /// The folder's notes in their folders. A click on a note shows it (⌘-click: in a new window); a click on a folder
-/// opens or closes it. The window's own note is marked across the row.
+/// opens or closes it. The window's own note is marked across the row. A secondary click opens the row's menu
+/// (`PanelHostingView`), and the row it targets is outlined while the menu shows; a row being renamed hides its name
+/// under the field that edits it.
 struct NoteListView: View {
     let model: PanelModel
 
@@ -28,6 +30,8 @@ struct NoteListView: View {
         let type = fonts.type
         let isOpen = model.expanded.contains(node.path)
         let isCurrent = !node.isFolder && node.path == model.current
+        let isMarked = model.marked == node.path
+        let isRenaming = model.renaming == node.path
         return HStack(spacing: 0) {
             Group {
                 if node.isFolder {
@@ -43,6 +47,8 @@ struct NoteListView: View {
                 .foregroundStyle(node.isFolder ? colors.muted : colors.ink)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .opacity(isRenaming ? 0 : 1)
+                .panelRowLabel(node.path)
                 // A name that ends in an ellipsis shows its whole path while the pointer rests on it.
                 .panelToolTip(
                     node.path, whenTruncating: node.name, font: isCurrent ? fonts.currentFont : fonts.nameFont)
@@ -52,6 +58,10 @@ struct NoteListView: View {
         .frame(height: CGFloat(type.rowHeight))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(isCurrent ? RoundedRectangle(cornerRadius: Self.currentCornerRadius).fill(colors.code) : nil)
+        .overlay(isMarked
+            ? RoundedRectangle(cornerRadius: Self.currentCornerRadius).strokeBorder(colors.muted, lineWidth: 1.5)
+            : nil)
+        .panelRow(node.path, isFolder: node.isFolder)
         .contentShape(Rectangle())
         .onTapGesture {
             defer { model.onInteraction?() }
@@ -66,5 +76,6 @@ struct NoteListView: View {
         .accessibilityLabel(Text(verbatim: node.name))
         .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
         .accessibilityValue(node.isFolder ? (isOpen ? String(localized: "Expanded") : String(localized: "Collapsed")) : "")
+        .accessibilityAction(.showMenu) { model.onShowMenu?(node.path) }
     }
 }
