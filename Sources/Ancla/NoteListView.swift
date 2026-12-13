@@ -20,6 +20,7 @@ struct NoteListView: View {
             }
         }
         .scrollIndicators(.automatic)
+        .panelToolTipList()
     }
 
     private func rowView(_ row: FolderTree.Row, colors: PanelColors, fonts: PanelFonts) -> some View {
@@ -42,6 +43,9 @@ struct NoteListView: View {
                 .foregroundStyle(node.isFolder ? colors.muted : colors.ink)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                // A name that ends in an ellipsis shows its whole path while the pointer rests on it.
+                .panelToolTip(
+                    node.path, whenTruncating: node.name, font: isCurrent ? fonts.currentFont : fonts.nameFont)
             Spacer(minLength: 4)
         }
         .padding(.leading, CGFloat(row.depth) * CGFloat(type.indent))
@@ -49,8 +53,6 @@ struct NoteListView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(isCurrent ? RoundedRectangle(cornerRadius: Self.currentCornerRadius).fill(colors.code) : nil)
         .contentShape(Rectangle())
-        // Long names end in an ellipsis; the pointer resting on the row shows the whole path.
-        .help(Text(verbatim: node.path))
         .onTapGesture {
             defer { model.onInteraction?() }
             if node.isFolder {

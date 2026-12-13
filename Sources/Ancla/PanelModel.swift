@@ -37,17 +37,23 @@ struct PanelFonts: Equatable {
     let small: Font
     /// Panel headers.
     let header: Font
+    /// The fonts of `name` and `current`, to measure names with.
+    let nameFont: NSFont
+    let currentFont: NSFont
 
     @MainActor
     init(_ theme: ThemeAttributes) {
         let typography = theme.theme.typography
         let type = PanelType(bodySize: typography.bodySize, scale: theme.scale)
-        func font(_ weight: FontWeight, _ size: Double) -> Font {
-            Font(FontRegistry.font(typography.body, weight: weight, italic: false, size: CGFloat(size)) as CTFont)
+        func platformFont(_ weight: FontWeight, _ size: Double) -> NSFont {
+            FontRegistry.font(typography.body, weight: weight, italic: false, size: CGFloat(size))
         }
+        func font(_ weight: FontWeight, _ size: Double) -> Font { Font(platformFont(weight, size) as CTFont) }
         self.type = type
-        name = font(.regular, type.size)
-        current = font(.semibold, type.size)
+        nameFont = platformFont(.regular, type.size)
+        currentFont = platformFont(.semibold, type.size)
+        name = Font(nameFont as CTFont)
+        current = Font(currentFont as CTFont)
         small = font(.regular, type.smallSize)
         header = font(.semibold, type.headerSize)
     }
@@ -84,6 +90,8 @@ final class PanelModel {
     @ObservationIgnored var onTogglePin: ((PanelSide) -> Void)?
     /// Something in a panel was clicked; the text keeps the keyboard.
     @ObservationIgnored var onInteraction: (() -> Void)?
+    /// A panel's rows moved, appeared or changed their names: their tool tips, in the panel's hosting view.
+    @ObservationIgnored var onToolTips: ((PanelSide, PanelToolTips) -> Void)?
 
     init(current: String, preferences: Preferences, theme: ThemeAttributes) {
         self.current = current
