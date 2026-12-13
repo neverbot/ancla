@@ -45,7 +45,7 @@ Ancla is a macOS app for writing notes as plain markdown files in a folder. Each
 
 ## Saving and syncing
 
-A folder that is a git repository with an HTTPS remote stays in step with that remote. Saving writes the notes, records every change in the folder as a commit and sends it to the remote. A folder without a remote records commits only. A folder that is not a repository keeps plain files. The indicator offers **Start a History…** for a folder that is not a repository and **Connect a Remote…** for a repository without a remote. A new history starts on `master`, or on the branch set in Settings ▸ Saving.
+A folder that is a git repository with an HTTPS remote stays in step with that remote. Saving writes the notes, records every change in the folder as a commit and sends it to the remote. A folder without a remote records commits only. A folder that is not a repository keeps plain files. The indicator offers **Start a History…** for a folder that is not a repository and **Connect a Remote…** for a repository without a remote. A new history starts on `master`, or on the branch set in Settings ▸ Git.
 
 ### The indicator
 
@@ -68,8 +68,8 @@ A click on the indicator explains the state in one sentence, lists the changes a
 - **⌘S** writes every edited note, commits every change in the folder and pushes. A commit holds every new, changed, renamed or removed file, except ignored files and `.DS_Store`.
 - **File ▸ Sync Now (⌃⌘S)** brings in the remote's changes and sends the saved ones, with no new commit.
 - **Commit messages** name the change: `Update alpha.md`, `Add beta.md`, `Rename alpha.md to gamma.md`, `Update 3 notes`.
-- **Name and email** come from the repository's own git settings, otherwise from Settings ▸ Account. The first save asks for them when neither has one.
-- **Automatic saving** is on by default. It writes the notes as typing stops. In a git repository it also commits and pushes after a pause in typing (5, 10, 20 or 30 minutes, set in Settings; 10 by default), when another note opens, when a window closes, on quit, and at least every 30 minutes while typing goes on. On quit, the app commits and waits up to 5 seconds for the push; changes that did not reach the remote show as `↑` at the next launch.
+- **Name and email** come from the repository's own git settings, otherwise from Settings ▸ Git. The first save asks for them when neither has one.
+- **Automatic saving** is on by default. It writes the notes as typing stops. In a git repository it also commits and pushes after a pause in typing (5, 10, 20 or 30 minutes, set in Settings ▸ Saving; 10 by default), when another note opens, when a window closes, on quit, and at least every 30 minutes while typing goes on. On quit, the app commits and waits up to 5 seconds for the push; changes that did not reach the remote show as `↑` at the next launch.
 
 ### Bringing in changes
 
@@ -88,7 +88,7 @@ When both sides change the same lines, the indicator shows `Conflict` and each a
 ### Remotes and sign-in
 
 - **HTTPS remotes** sync. With a remote that uses SSH, the git protocol or plain HTTP, saving commits locally and the indicator explains why the folder does not sync. For an SSH remote on GitHub, **Use the HTTPS Address** changes the folder's remote address after asking.
-- **A personal access token**, from Use a Token… in the indicator or in Settings ▸ Account, works with GitHub and any other host. It needs read and write access to the repository's contents.
+- **A personal access token**, from Use a Token… in the indicator or in Settings ▸ Git, works with GitHub and any other host. It needs read and write access to the repository's contents.
 - **Sign In with GitHub…** appears in builds set up with a GitHub App. The app shows a code to enter on GitHub; the access covers the contents of the repositories the user allows, and the app renews it on its own.
 - **Credentials live in this Mac's Keychain**, kept on this device only. The app is signed ad hoc, so after each update macOS asks once before the app reads them; Always Allow answers it.
 - Repositories open with their hooks turned off.
