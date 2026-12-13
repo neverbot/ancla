@@ -18,6 +18,12 @@ Ancla is a macOS app for writing notes as plain markdown files in a folder. Each
   - Copy Markdown Link copies `[First heading](relative/path.md)`, relative to the note in the window.
   - Move to Trash asks first and says how many notes link to the item. A window showing a note that goes to the Trash shows the next note in the list.
   - Each change is an ordinary change to the folder: the indicator shows it as unsaved, and saving records it.
+- **Adding images.** An image dropped on the page, from the Finder or a browser, or pasted with ⌘V, is copied into the folder and a link to it, `![name](path)`, takes its place on a line of its own. Several images get one line each. One ⌘Z removes the links and the copied files.
+  - Settings ▸ Editor sets where images go: in a folder named after the note (the default: `posts/hello.md` puts them in `posts/hello/`), next to the note, in a subfolder next to the note (`assets` unless set), or in one folder for the whole repository (`images` unless set).
+  - A dropped file keeps its name; a pasted image is named `image-YYYYMMDD-HHMMSS.png`. A name in use gets ` 2`, ` 3`. Existing files are never replaced. The bytes are copied as they are; only bitmap data on the pasteboard is saved as PNG.
+  - A file already inside the folder is linked where it is.
+  - A link to an image on the web adds nothing: the app never downloads. A notice asks for the image itself.
+  - The new files are ordinary changes to the folder: the indicator shows them as unsaved, and saving records them.
 - **Quick open.** Finds a note by typing a few letters of its name or path.
 - **Themes.** Typewriter, Paper, Book and Sans, each with a day and a night look, following the system appearance or set by hand. Text size goes from 80 % to 200 %.
 - **Saved as typed.** ⌘S writes the note; closing a window or quitting saves it too. In a git repository, saving also records the changes and sends them to the remote (see [Saving and syncing](#saving-and-syncing)). A note opened and saved without edits keeps every byte: line endings, trailing newline, front matter. A typed or pasted newline uses the note's own line ending.
