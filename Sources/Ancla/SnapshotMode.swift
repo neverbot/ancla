@@ -353,6 +353,28 @@ enum SnapshotMode {
               "at rest, no frame, caret at \(wanted), found caret \(caret.location) and \(frames) frame(s)")
     }
 
+    /// Checks the native tool tips of the panels: the note list has one over `truncated`, whose name ends in an
+    /// ellipsis, that shows its path, and none over `whole`, shown whole; backlinks have one per note.
+    private static func checkToolTips(
+        _ controller: NoteWindowController, _ step: String, truncated: String, whole: String
+    ) {
+        let list = controller.panels.panelContent(.left)
+        let tips = list.toolTips
+        let long = tips.first { $0.text == truncated }
+        let shown = long.map { list.toolTip(at: NSPoint(x: $0.rect.midX, y: $0.rect.midY)) } ?? nil
+        check(shown == truncated && list.bounds.contains(long?.rect ?? .zero), step,
+              "the truncated name shows its path in a tool tip (\(tips.count) tips)")
+        check(!tips.contains { $0.text == whole }, step, "a name shown whole has no tool tip")
+        let right = controller.panels.panelContent(.right)
+        let backlinks = right.toolTips.filter(\.inList)
+        let pin = right.toolTips.filter { !$0.inList }.map(\.text)
+        let groups = controller.panels.model.backlinks.map(\.source)
+        let inside = backlinks.allSatisfy { right.bounds.contains($0.rect) }
+        check(!groups.isEmpty && Set(backlinks.map(\.text)) == Set(groups) && inside, step,
+              "each backlink note shows its path in a tool tip (\(backlinks.count) tips, \(groups.count) notes)")
+        check(pin.count == 1, step, "the pin button has a tool tip: \(pin)")
+    }
+
     /// Prints a check of `step`, and records it when it fails: the run then ends with an error status.
     private static func check(_ holds: Bool, _ step: String, _ what: String) {
         print("snapshot: \(step): \(what) \(holds)")
@@ -1076,10 +1098,23 @@ enum SnapshotMode {
                 print("snapshot: \(error)")
             }
             await waitUntil { controller.panels.model.rows.contains { $0.node.path == path } }
+            await waitUntil { controller.panels.model.backlinks.contains { $0.source == path } }
             await pinPanels(controller)
             try? await Task.sleep(for: .milliseconds(400))
             let listed = controller.panels.model.rows.contains { $0.node.path == path }
             check(listed, "panels-long-name", "the note with a long name is listed")
+            checkToolTips(controller, "panels-long-name", truncated: path, whole: "guides/setup.md")
+        },
+        note("panels-long-name-floating", "guides/setup.md") { controller in
+            let path = "guides/a very long note name about planting the spring beds in the far corner.md"
+            do { try workspace?.files?.write(Data("# Spring\n\nSee [setup](setup.md).\n".utf8), to: path) } catch {
+                print("snapshot: \(error)")
+            }
+            await waitUntil { controller.panels.model.rows.contains { $0.node.path == path } }
+            await waitUntil { controller.panels.model.backlinks.contains { $0.source == path } }
+            openPanels(controller)
+            try? await Task.sleep(for: .milliseconds(400))
+            checkToolTips(controller, "panels-long-name-floating", truncated: path, whole: "guides/setup.md")
         },
         note("panels-unpinned-left", "guides/setup.md") { controller in
             await pinPanels(controller)

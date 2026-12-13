@@ -23,6 +23,7 @@ struct BacklinksView: View {
                 }
             }
             .scrollIndicators(.automatic)
+            .panelToolTipList()
         }
     }
 
@@ -37,7 +38,7 @@ struct BacklinksView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .help(Text(verbatim: group.source))
+            .panelToolTip(group.source)
             .onTapGesture { open(group.source, line: group.entries.first?.line) }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)

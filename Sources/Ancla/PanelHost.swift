@@ -84,6 +84,7 @@ final class PanelHost: NSViewController {
             return index == 0 ? self.leftItem.isCollapsed : self.rightItem.isCollapsed
         }
         splitView.onDragEnded = { [weak self] in self?.edgeDragEnded() }
+        model.onToolTips = { [weak self] side, tips in self?.panel(side).setToolTips(tips.visible) }
     }
 
     /// Keeps the width a pinned panel was dragged to, for this window and every other.
@@ -267,6 +268,9 @@ final class PanelHost: NSViewController {
             }
         }
     }
+
+    /// The view that hosts a panel's content.
+    func panelContent(_ side: PanelSide) -> PanelHostingView { panel(side).contentView }
 
     /// The middle of a visible panel's edge toward the page, in window coordinates.
     func innerEdgeInWindow(_ side: PanelSide) -> NSPoint? {
@@ -462,10 +466,42 @@ final class PanelHost: NSViewController {
     }
 }
 
-/// Hosts a panel's content without ever taking the keyboard from the text.
-private final class PanelHostingView: NSHostingView<PanelView> {
+/// Hosts a panel's content without ever taking the keyboard from the text. Shows the tool tips of the rows as
+/// native tool tips of its own, registered over each row's frame.
+final class PanelHostingView: NSHostingView<PanelView>, NSViewToolTipOwner {
     override var acceptsFirstResponder: Bool { false }
     override var mouseDownCanMoveWindow: Bool { false }
+
+    /// The tool tips registered, in this view's coordinates.
+    private(set) var toolTips: [PanelToolTip] = []
+    private var texts: [NSView.ToolTipTag: String] = [:]
+
+    /// Registers `tips`, whose rectangles have the origin at the top left, in place of the earlier ones.
+    func setToolTips(_ tips: [PanelToolTip]) {
+        let placed = tips.map { tip in
+            PanelToolTip(rect: isFlipped ? tip.rect : NSRect(
+                x: tip.rect.minX, y: bounds.height - tip.rect.maxY, width: tip.rect.width, height: tip.rect.height),
+                text: tip.text, inList: tip.inList)
+        }
+        guard placed != toolTips else { return }
+        removeAllToolTips()
+        texts = [:]
+        toolTips = placed
+        for tip in placed {
+            texts[addToolTip(tip.rect, owner: self, userData: nil)] = tip.text
+        }
+    }
+
+    /// The text of the tool tip at `point`, in this view's coordinates; nil when none is registered there.
+    func toolTip(at point: NSPoint) -> String? {
+        toolTips.last { $0.rect.contains(point) }?.text
+    }
+
+    nonisolated func view(
+        _ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?
+    ) -> String {
+        MainActor.assumeIsolated { texts[tag] ?? "" }
+    }
 }
 
 /// A split view without visible dividers: the pinned panels draw their own edge, and a strip along it resizes them.
@@ -588,6 +624,14 @@ final class PanelChromeView: NSView {
 
     override var mouseDownCanMoveWindow: Bool { false }
 
+    /// The view that hosts the panel's content.
+    var contentView: PanelHostingView { hosting }
+
+    /// Shows `tips`, with the origin at the top left of the panel's content, as native tool tips.
+    func setToolTips(_ tips: [PanelToolTip]) {
+        hosting.setToolTips(tips)
+    }
+
     func setColors(_ theme: ThemeAttributes) {
         paper = theme.paper
         sideColor = ThemeAttributes.color(theme.palette.side)
@@ -663,7 +707,11 @@ struct PanelView: View {
         .padding(.bottom, Self.bottomPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .ignoresSafeArea()
+        .panelToolTipContent()
         .environment(\.colorScheme, model.colors.night ? .dark : .light)
+        .onPreferenceChange(PanelToolTipsKey.self) { [model, side] tips in
+            MainActor.assumeIsolated { model.onToolTips?(side, tips) }
+        }
     }
 }
 
@@ -695,7 +743,7 @@ struct PanelHeader: View {
             }
             .buttonStyle(.plain)
             .focusable(false)
-            .help(pinned ? String(localized: "Unpin Panel") : String(localized: "Pin Panel"))
+            .panelToolTip(pinned ? String(localized: "Unpin Panel") : String(localized: "Pin Panel"), inList: false)
             .accessibilityLabel(pinned ? String(localized: "Unpin Panel") : String(localized: "Pin Panel"))
         }
     }
