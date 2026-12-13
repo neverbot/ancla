@@ -17,7 +17,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     let quickOpen = QuickOpenController()
     /// Opened from the indicator in the page's corner.
     let syncPopover = SyncPopover()
-    private weak var workspace: Workspace?
+    private(set) weak var workspace: Workspace?
     /// The window still follows the folder's repository.
     private var followsGit = true
 
@@ -81,6 +81,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             self?.open(path, scrollingTo: line.map { .line($0) }, newWindow: newWindow)
         }
         model.onTogglePin = { [weak self] side in self?.togglePin(side) }
+        setUpNoteListActions()
         model.onResize = { [weak self] _ in self?.workspace?.panelPreferencesDidChange() }
         // Floating panels close when typing resumes, on a click in the page and on Escape.
         editor.textView.onTextChange = { [weak self] in
@@ -338,7 +339,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         showError(String(localized: "The note could not be saved."), error)
     }
 
-    private func showError(_ message: String, _ error: any Error) {
+    func showError(_ message: String, _ error: any Error) {
         guard let window else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -432,7 +433,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
 
     /// Replaces the note shown in this window with the one at `path`, scrolled to `target` when given, else at rest
     /// at the top.
-    private func show(_ path: String, scrollingTo target: EditorViewController.ScrollTarget?) {
+    func show(_ path: String, scrollingTo target: EditorViewController.ScrollTarget?) {
         let previous = session.path
         session.open(path: path)
         editor.showSession(newNote: true)

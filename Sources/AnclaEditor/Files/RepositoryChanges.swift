@@ -153,7 +153,7 @@ extension RepositoryFiles {
 public enum ItemName {
     public enum Problem: Error, Equatable, Sendable {
         case empty
-        /// Holds `/` or `:`, which Finder shows in place of each other, or a control character.
+        /// Holds `/` or `:`, which macOS shows in place of each other in file names, or a control character.
         case forbiddenCharacter
         case startsWithDot
         /// Longer than the 255 bytes a file name can hold.
@@ -161,12 +161,13 @@ public enum ItemName {
         case exists
     }
 
-    /// The name a typed note name stands for: trimmed, with `.md` added unless it ends in `.md` or `.markdown`.
-    public static func note(_ typed: String) -> String {
+    /// The name a typed note name stands for: trimmed, with `.fileExtension` added unless it ends in `.md` or
+    /// `.markdown`.
+    public static func note(_ typed: String, fileExtension: String = "md") -> String {
         let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return trimmed }
         let lowered = trimmed.lowercased()
-        return lowered.hasSuffix(".md") || lowered.hasSuffix(".markdown") ? trimmed : trimmed + ".md"
+        return lowered.hasSuffix(".md") || lowered.hasSuffix(".markdown") ? trimmed : trimmed + "." + fileExtension
     }
 
     /// The name a typed folder name stands for: trimmed.
@@ -198,7 +199,7 @@ public enum ItemName {
         return named("\(base) \(number)")
     }
 
-    /// The name of a copy of the file `name`, as Finder names one: `name copy.md`, then `name copy 2.md`…; a copy of
+    /// The name of a copy of the file `name`, as macOS names one: `name copy.md`, then `name copy 2.md`…; a copy of
     /// `name copy 2.md` is `name copy 3.md`. `word` is the system language's word for copy.
     public static func copy(of name: String, word: String, among taken: [String]) -> String {
         let fileExtension = (name as NSString).pathExtension

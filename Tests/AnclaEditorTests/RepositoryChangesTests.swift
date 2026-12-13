@@ -113,6 +113,7 @@ import Testing
         #expect(ItemName.note("plan.MD") == "plan.MD")
         #expect(ItemName.note("plan.markdown") == "plan.markdown")
         #expect(ItemName.note("v1.2") == "v1.2.md")
+        #expect(ItemName.note("plan", fileExtension: "markdown") == "plan.markdown")
         #expect(ItemName.folder(" docs ") == "docs")
     }
 

@@ -10,6 +10,15 @@ struct PanelToolTip: Equatable, Sendable {
     var inList = true
 }
 
+/// A row of the note list as one layout pass placed it: the whole row and its name, in the same space as the tool
+/// tips.
+struct PanelRowFrame: Equatable, Sendable {
+    let path: String
+    let isFolder: Bool
+    let rect: CGRect
+    let label: CGRect
+}
+
 /// The tool tips of a panel's rows, the frame of the list that scrolls them and the frame of the panel's whole content,
 /// all as one layout pass found them in the window's coordinate space, with the origin at its top left. Rows scrolled
 /// out of the list keep their frames, under the header or below the panel: their tips are cut to the list.
@@ -17,6 +26,9 @@ struct PanelToolTips: Equatable, Sendable {
     var content: CGRect?
     var list: CGRect?
     var tips: [PanelToolTip] = []
+    var rows: [PanelRowFrame] = []
+    /// The frames of the rows' names, by path.
+    var labels: [String: CGRect] = [:]
 
     /// The tips cut to the list, without the parts outside it, with the origin at the top left of the content.
     var visible: [PanelToolTip] {
@@ -25,6 +37,20 @@ struct PanelToolTips: Equatable, Sendable {
             let rect = tip.inList ? list.map { tip.rect.intersection($0) } ?? tip.rect : tip.rect
             guard !rect.isEmpty, !rect.isNull else { return nil }
             return PanelToolTip(rect: rect.offsetBy(dx: -origin.x, dy: -origin.y), text: tip.text, inList: tip.inList)
+        }
+    }
+
+    /// The rows that show at least partly in the list, their rectangles cut to it, with the origin at the top left of
+    /// the content.
+    var visibleRows: [PanelRowFrame] {
+        let origin = content?.origin ?? .zero
+        return rows.compactMap { row in
+            let rect = list.map { row.rect.intersection($0) } ?? row.rect
+            guard !rect.isEmpty, !rect.isNull else { return nil }
+            let label = labels[row.path] ?? row.label
+            return PanelRowFrame(
+                path: row.path, isFolder: row.isFolder, rect: rect.offsetBy(dx: -origin.x, dy: -origin.y),
+                label: label.offsetBy(dx: -origin.x, dy: -origin.y))
         }
     }
 }
@@ -37,6 +63,8 @@ struct PanelToolTipsKey: PreferenceKey {
         if let content = next.content { value.content = content }
         if let list = next.list { value.list = list }
         value.tips += next.tips
+        value.rows += next.rows
+        value.labels.merge(next.labels) { _, new in new }
     }
 }
 
@@ -60,6 +88,23 @@ extension View {
             Color.clear.preference(
                 key: PanelToolTipsKey.self,
                 value: PanelToolTips(tips: truncated ? [PanelToolTip(rect: frame, text: text)] : []))
+        })
+    }
+
+    /// Reports this view as the note-list row of `path`.
+    func panelRow(_ path: String, isFolder: Bool) -> some View {
+        background(GeometryReader { proxy in
+            let frame = proxy.frame(in: .global)
+            let row = PanelRowFrame(path: path, isFolder: isFolder, rect: frame, label: frame)
+            Color.clear.preference(key: PanelToolTipsKey.self, value: PanelToolTips(rows: [row]))
+        })
+    }
+
+    /// Reports this view as the name in the note-list row of `path`.
+    func panelRowLabel(_ path: String) -> some View {
+        background(GeometryReader { proxy in
+            Color.clear.preference(
+                key: PanelToolTipsKey.self, value: PanelToolTips(labels: [path: proxy.frame(in: .global)]))
         })
     }
 
