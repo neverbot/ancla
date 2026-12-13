@@ -297,4 +297,14 @@ import Testing
         try files.create(Data("other".utf8), at: result.paths[0])
         #expect(throws: RepositoryFileError.alreadyExists) { try removed.restore(files: files) }
     }
+
+    @Test func linksStandAloneOnTheirLines() {
+        let link = "![a](a.png)"
+        #expect(ImageImport.standingAlone(link, after: nil, before: nil) == link)
+        #expect(ImageImport.standingAlone(link, after: "\n", before: "\n") == link)
+        #expect(ImageImport.standingAlone(link, after: ".", before: nil) == "\n" + link)
+        #expect(ImageImport.standingAlone(link, after: "\n", before: "T") == link + "\n")
+        #expect(ImageImport.standingAlone(link, after: "x", before: "y", lineEnding: "\r\n") == "\r\n" + link + "\r\n")
+        #expect(ImageImport.standingAlone(link, after: "\r\n", before: "y", lineEnding: "\r\n") == link + "\r\n")
+    }
 }

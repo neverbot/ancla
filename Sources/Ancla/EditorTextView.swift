@@ -33,7 +33,77 @@ final class EditorTextView: NSTextView {
     }
 
     override func paste(_ sender: Any?) {
+        if isEditable, takeImages(from: NSPasteboard.general, isDrop: false, at: selectedRange()) { return }
         pastePlainText()
+    }
+
+    /// Images offered by a paste or a drop, with the range they replace. Set by the window, which writes them into
+    /// the folder.
+    var onImages: ((PasteboardImages.Content, [NSFilePromiseReceiver], NSRange) -> Void)?
+
+    /// Hands the images `pasteboard` offers to `onImages` and returns true; false when it offers none.
+    private func takeImages(
+        from pasteboard: NSPasteboard, isDrop: Bool, at range: NSRange, content known: PasteboardImages.Content? = nil
+    ) -> Bool {
+        let content = known ?? PasteboardImages.classify(pasteboard, isDrop: isDrop)
+        guard content != .none, let onImages else { return false }
+        let receivers = content == .promisedFiles
+            ? (pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver]) ?? []
+            : []
+        onImages(content, receivers, range)
+        return true
+    }
+
+    /// Paste is available for images too.
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), isEditable, onImages != nil,
+           PasteboardImages.offersImages(NSPasteboard.general)
+        {
+            return true
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    // MARK: Dropped images
+
+    /// What the drag under way offers, read once when it enters.
+    private var dragContent: PasteboardImages.Content?
+
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        super.acceptableDragTypes + PasteboardImages.draggedTypes
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        dragContent = PasteboardImages.classify(sender.draggingPasteboard, isDrop: true)
+        let operation = super.draggingEntered(sender)
+        return imageDragOperation(operation)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        imageDragOperation(super.draggingUpdated(sender))
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        dragContent = nil
+        super.draggingExited(sender)
+    }
+
+    /// A drag of images is a copy, refused by a read-only note; any other drag is the text view's.
+    private func imageDragOperation(_ operation: NSDragOperation) -> NSDragOperation {
+        guard let dragContent, dragContent != .none else { return operation }
+        return isEditable && onImages != nil ? .copy : []
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let content = dragContent ?? PasteboardImages.classify(sender.draggingPasteboard, isDrop: true)
+        dragContent = nil
+        guard content != .none else { return super.performDragOperation(sender) }
+        cleanUpAfterDragOperation()
+        guard isEditable else { return false }
+        let index = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
+        let length = (string as NSString).length
+        let range = NSRange(location: index == NSNotFound ? length : min(index, length), length: 0)
+        return takeImages(from: sender.draggingPasteboard, isDrop: true, at: range, content: content)
     }
 
     override func pasteAsPlainText(_ sender: Any?) {

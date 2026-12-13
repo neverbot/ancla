@@ -64,7 +64,7 @@ enum SnapshotMode {
     }
 
     static var steps: [Step] {
-        start + editing + blocks + frames + tables + math + scrolling + source + links + panels + noteList + quickOpen + watching + encodings + looks + git + gitAccount
+        start + editing + blocks + frames + tables + math + scrolling + source + links + panels + noteList + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
             + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (memoryNote != nil ? [memory] : [])
@@ -1540,6 +1540,83 @@ enum SnapshotMode {
             print("snapshot: other-encoding-converted: UTF-8 on disk \(utf8), editable \(controller.editor.textView.isEditable), bar \(bar)")
         },
     ] }
+
+    /// Images pasted and dropped on a page, the folder setting, and an image address that is not an image.
+    private static var imageAdding: [Step] {
+        let choices: [(String, ImageFolderChoice, String?)] = [
+            ("named", .namedAfterNote, nil), ("beside", .besideNote, nil), ("subfolder", .subfolder, nil),
+            ("repository", .repositoryFolder, "static/pictures"), ("invalid", .subfolder, "../outside"),
+        ]
+        let settings = choices.flatMap { name, choice, typed in
+            [Appearance.day, .night].map { appearance in
+                let step = "settings-editor-\(name)-\(appearance.rawValue)"
+                return app(step, window: { appDelegate?.settings?.window }) {
+                    await look(appearance: appearance)
+                    workspace?.preferences.imageFolder = choice
+                    if choice == .subfolder { workspace?.preferences.imageSubfolder = typed }
+                    if choice == .repositoryFolder { workspace?.preferences.imageRepositoryFolder = typed }
+                    await showSettings(.editor, step: step)
+                }
+            }
+        }
+        return settings + [
+            // A pasted screenshot and a file dropped from outside the folder: both copied into the folder named
+            // after the note, one link each; the caret on the pasted link reveals it while the dropped image renders.
+            note("image-paste-drop", "images.md") { controller in
+                guard let files = workspace?.files, let png = try? SnapshotFixtures.shapesPNG() else { return }
+                let board = NSPasteboard(name: NSPasteboard.Name("ancla-snapshot-\(UUID().uuidString)"))
+                defer { board.releaseGlobally() }
+                board.clearContents()
+                board.setData(png, forType: .png)
+                let textView = controller.editor.textView
+                let end = (textView.string as NSString).length
+                controller.insertImages(
+                    PasteboardImages.classify(board, isDrop: false), receivers: [], at: NSRange(location: end, length: 0))
+                let outside = FileManager.default.temporaryDirectory.appendingPathComponent("snapshot-drop-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: outside) }
+                try? FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+                let dropped = outside.appendingPathComponent("garden plan.png")
+                try? png.write(to: dropped)
+                let paragraph = (textView.string as NSString).range(of: "The same drawing")
+                controller.insertImages(.files([dropped]), receivers: [], at: NSRange(location: paragraph.location, length: 0))
+                let names = (try? files.names(in: "images").sorted()) ?? []
+                check(names.count == 2, "image-paste-drop", "two files in images/, found \(names)")
+                let text = textView.string
+                check(text.contains("![garden plan](images/garden%20plan.png)"), "image-paste-drop", "dropped link")
+                check(text.contains("](images/image-"), "image-paste-drop", "pasted link")
+                // One Undo takes the drop back, file and link; Redo puts both back.
+                textView.undoManager?.undo()
+                let undone = !textView.string.contains("garden%20plan") && (try? files.kind(of: "images/garden plan.png")) == nil
+                check(undone, "image-paste-drop", "undo removed the dropped link and file")
+                textView.undoManager?.redo()
+                let redone = textView.string.contains("garden%20plan") && (try? files.read("images/garden plan.png")) == png
+                check(redone, "image-paste-drop", "redo restored them")
+                await waitUntil {
+                    controller.editor.index?.links.contains { $0.resolution.targetPath == "images/garden plan.png" } == true
+                }
+                try? await Task.sleep(for: .milliseconds(600))
+                await show(controller, from: "![garden plan]", caret: "](images/image-")
+                await settle(controller.editor)
+            },
+            note("image-link-only", "images.md") { controller in
+                let board = NSPasteboard(name: NSPasteboard.Name("ancla-snapshot-\(UUID().uuidString)"))
+                defer { board.releaseGlobally() }
+                board.clearContents()
+                let item = NSPasteboardItem()
+                item.setString("https://example.com/garden.png", forType: .URL)
+                item.setString("https://example.com/garden.png", forType: .string)
+                board.writeObjects([item])
+                let before = controller.editor.textView.string
+                let content = PasteboardImages.classify(board, isDrop: true)
+                controller.insertImages(content, receivers: [], at: NSRange(location: 0, length: 0))
+                let unchanged = controller.editor.textView.string == before
+                check(content == .linkOnly && unchanged, "image-link-only", "nothing inserted")
+                let shown = controller.editor.passingNotice != nil && !controller.editor.noticeBar.isHidden
+                check(shown, "image-link-only", "the notice shows")
+                await settle(controller.editor)
+            },
+        ]
+    }
 
     private static var looks: [Step] {
         [
@@ -3084,6 +3161,9 @@ enum SnapshotMode {
         preferences.autoSave = true
         preferences.initialBranch = nil
         preferences.settingsPane = nil
+        preferences.imageFolder = .namedAfterNote
+        preferences.imageSubfolder = nil
+        preferences.imageRepositoryFolder = nil
         await look(theme: .typewriter, appearance: .day, scale: TextScale.standard)
     }
 

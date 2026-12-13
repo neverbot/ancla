@@ -95,6 +95,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.followLink = { [weak self] hit, command in self?.follow(hit, newWindow: command) }
         textView.onHover = { [weak self] point, modifiers in self?.hover(at: point, modifiers: modifiers) }
         textView.onKeyDown = { [weak self] in
+            self?.endPassingNotice()
             self?.endRest(reveal: true)
             self?.hideHoverLabel()
             self?.onKeyDown?()
@@ -430,10 +431,42 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
                 self?.onConvertToUTF8?()
             }
             noticeBar.show(session.notice?.text ?? "", detail: Localized.encodingName(encoding), actions: [convert])
+        } else if let passing = passingNotice {
+            let dismiss = NoticeBar.Action(title: String(localized: "OK")) { [weak self] in self?.endPassingNotice() }
+            noticeBar.show(passing, actions: [dismiss])
         } else {
             noticeBar.isHidden = true
         }
         if isViewLoaded, wasHidden != noticeBar.isHidden { view.needsLayout = true }
+    }
+
+    // MARK: - Passing notices
+
+    /// A sentence about something the user just did, shown in the notice bar while no notice about the note
+    /// shows, until OK, the next key or `passingNoticeDuration`.
+    private(set) var passingNotice: String?
+    private var passingNoticeTask: Task<Void, Never>?
+    static let passingNoticeDuration: Duration = .seconds(8)
+
+    func showPassingNotice(_ text: String) {
+        passingNotice = text
+        showNoticeBar()
+        passingNoticeTask?.cancel()
+        // Snapshots look at the bar after the run that showed it.
+        guard !SnapshotMode.isActive else { return }
+        passingNoticeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.passingNoticeDuration)
+            guard !Task.isCancelled else { return }
+            self?.endPassingNotice()
+        }
+    }
+
+    func endPassingNotice() {
+        guard passingNotice != nil else { return }
+        passingNotice = nil
+        passingNoticeTask?.cancel()
+        passingNoticeTask = nil
+        showNoticeBar()
     }
 
     /// Shows the session's text again after the file changed on disk while the note had no unsaved edits. The
