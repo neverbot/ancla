@@ -326,6 +326,9 @@
 "“%@” could not be moved back." = "No se ha podido devolver «%@» a su sitio.";
 "Their links can point to its new place. Nothing else in those notes changes." = "Sus enlaces pueden apuntar a su sitio nuevo. Nada más cambia en esas notas.";
 "Its own links are updated either way." = "Sus propios enlaces se actualizan en cualquier caso.";
+"One note links to it or to its folder." = "Una nota enlaza con ella o con su carpeta.";
+"%lld notes link to it or to its folder." = "%lld notas enlazan con ella o con su carpeta.";
+"Its folder “%@” moves with it, and the links in both are updated either way." = "Su carpeta «%@» se mueve con ella, y los enlaces de ambas se actualizan en cualquier caso.";
 "The links in the notes it holds are updated either way." = "Los enlaces de las notas que contiene se actualizan en cualquier caso.";
 "Some links still point to the old place." = "Algunos enlaces siguen apuntando al sitio antiguo.";
 
