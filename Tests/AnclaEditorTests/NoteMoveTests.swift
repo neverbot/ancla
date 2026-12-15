@@ -54,24 +54,66 @@ import Testing
         #expect(record.rewrites.isEmpty)
     }
 
-    @Test func aFolderWithNotesNamedAfterTheNoteStays() throws {
+    @Test func aNoteTakesItsFolderAlongWhateverItHolds() throws {
         let (temporary, files) = try folder([
-            "projects.md": "[a](projects/a.md)\n", "projects/a.md": "a", "archive/keep.md": "",
+            "readme.md": "[p](projects.md) [a](projects/a.md)\n",
+            "projects.md": "[a](projects/a.md) [home](readme.md)\n",
+            "projects/a.md": "[up](../projects.md) [b](b/c.md) [home](../readme.md)\n",
+            "projects/b/c.md": "c",
+            "archive/keep.md": "",
         ])
         defer { temporary.remove() }
         let plan = try NoteMove.plan(moving: "projects.md", to: "archive", files: files)
-        #expect(plan.move.items.count == 1)
-        _ = try plan.run(rewriting: ["projects.md"], files: files)
-        #expect(text(files, "archive/projects.md") == "[a](../projects/a.md)\n")
+        let paths = plan.move.items.map(\.newPath)
+        #expect(paths == ["archive/projects.md", "archive/projects"])
+        let record = try plan.run(
+            rewriting: ["readme.md", "projects.md", "projects/a.md", "projects/b/c.md"], files: files)
+        #expect(text(files, "readme.md") == "[p](archive/projects.md) [a](archive/projects/a.md)\n")
+        #expect(text(files, "archive/projects.md") == "[a](projects/a.md) [home](../readme.md)\n")
+        #expect(text(files, "archive/projects/a.md") == "[up](../projects.md) [b](b/c.md) [home](../../readme.md)\n")
+        #expect(text(files, "archive/projects/b/c.md") == "c")
+        #expect(text(files, "projects/a.md") == nil)
+
+        let skipped = try record.undo(files: files)
+        #expect(skipped == 0)
+        #expect(text(files, "readme.md") == "[p](projects.md) [a](projects/a.md)\n")
+        #expect(text(files, "projects.md") == "[a](projects/a.md) [home](readme.md)\n")
+        #expect(text(files, "projects/a.md") == "[up](../projects.md) [b](b/c.md) [home](../readme.md)\n")
+        #expect(text(files, "projects/b/c.md") == "c")
+        #expect(text(files, "archive/projects.md") == nil)
     }
 
-    @Test func movingIntoTheImageFolderLeavesItInPlace() throws {
+    @Test func aTakenNameForTheNoteOrItsFolderMovesNothing() throws {
+        let (temporary, files) = try folder([
+            "beans.md": "b", "beans/photo.png": "png", "one/Beans/x.md": "", "two/BEANS.md": "",
+        ])
+        defer { temporary.remove() }
+        #expect(throws: NoteMove.Problem.exists("beans")) { try NoteMove.plan(moving: "beans.md", to: "one", files: files) }
+        #expect(throws: NoteMove.Problem.exists("beans.md")) { try NoteMove.plan(moving: "beans.md", to: "two", files: files) }
+        #expect(text(files, "beans.md") == "b")
+        #expect(text(files, "beans/photo.png") == "png")
+    }
+
+    @Test func aNoteCannotMoveIntoItsOwnFolder() throws {
+        #expect(NoteMove.problem(moving: "garden/beans.md", to: "garden/beans") == .intoItself)
+        #expect(NoteMove.problem(moving: "garden/beans.md", to: "garden/beans/old") == .intoItself)
+        #expect(NoteMove.problem(moving: "garden/beans.md", to: "garden/beanstalk") == nil)
+        #expect(NoteMove.problem(moving: "beans.md", to: "beans") == .intoItself)
+        let folders = ["", "beans", "beans/old", "garden"]
+        let kept = NoteMove.destinations(moving: "beans.md", among: folders)
+        #expect(kept == ["garden"])
         let (temporary, files) = try folder(["beans.md": "![p](beans/photo.png)\n", "beans/photo.png": "png"])
         defer { temporary.remove() }
-        let plan = try NoteMove.plan(moving: "beans.md", to: "beans", files: files)
-        #expect(plan.move.items.count == 1)
-        _ = try plan.run(rewriting: ["beans.md"], files: files)
-        #expect(text(files, "beans/beans.md") == "![p](photo.png)\n")
+        #expect(throws: NoteMove.Problem.intoItself) { try NoteMove.plan(moving: "beans.md", to: "beans", files: files) }
+    }
+
+    @Test func onlyAFolderWithTheExactNameMoves() throws {
+        let (temporary, files) = try folder(["beans.md": "b", "Beans/x.md": "", "peas.md": "p", "peas": "", "c/k.md": ""])
+        defer { temporary.remove() }
+        let beans = try NoteMove.plan(moving: "beans.md", to: "c", files: files)
+        #expect(beans.move.items.count == 1)
+        let peas = try NoteMove.plan(moving: "peas.md", to: "c", files: files)
+        #expect(peas.move.items.count == 1)
     }
 
     @Test func runRewritesLinkingNotesAndUndoAndRedoRestoreBytes() throws {

@@ -5,7 +5,7 @@ import AppKit
 /// Moving notes and folders of the note list into other folders, by dragging their rows or with Move to…. When
 /// other notes link to what moves, the user chooses whether their links follow it; the relative links inside what
 /// moves are always written from its new place, so they keep reaching their targets. A note takes along the folder
-/// of images named after it. One Undo takes the whole move back, Redo makes it again. Nothing is committed: the
+/// named after it beside it, whatever it holds. One Undo takes the whole move back, Redo makes it again. Nothing is committed: the
 /// move is a change to the folder's files like any other.
 extension NoteWindowController {
     /// Moves the item at `path` into `folder` (`""` is the root), asking first when other notes link to it.
@@ -38,7 +38,8 @@ extension NoteWindowController {
             performMove(plan, updating: [])
             return
         }
-        let alert = moveQuestion(path, isFolder: isFolder, count: linking.count)
+        let companion = move.items.count > 1 ? move.items[1].path : nil
+        let alert = moveQuestion(path, isFolder: isFolder, companion: companion, count: linking.count)
         window.makeKeyAndOrderFront(nil)
         alert.beginSheetModal(for: window) { [weak self] response in
             MainActor.assumeIsolated {
@@ -51,19 +52,28 @@ extension NoteWindowController {
         }
     }
 
-    /// The question asked before a move when `count` notes link to the item.
-    func moveQuestion(_ path: String, isFolder: Bool, count: Int) -> NSAlert {
+    /// The question asked before a move when `count` notes link to the item, or to the folder `companion` that
+    /// moves with the note.
+    func moveQuestion(_ path: String, isFolder: Bool, companion: String? = nil, count: Int) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = String(format: String(localized: "Update the links to “%@”?"), Self.shownName(path))
         let links: String = switch (isFolder, count) {
+        case (false, 1) where companion != nil: String(localized: "One note links to it or to its folder.")
+        case (false, _) where companion != nil:
+            String(format: String(localized: "%lld notes link to it or to its folder."), count)
         case (false, 1): String(localized: "One note links to it.")
         case (false, _): String(format: String(localized: "%lld notes link to it."), count)
         case (true, 1): String(localized: "One note links to it or to what it holds.")
         case (true, _): String(format: String(localized: "%lld notes link to it or to what it holds."), count)
         }
-        let own = isFolder
-            ? String(localized: "The links in the notes it holds are updated either way.")
-            : String(localized: "Its own links are updated either way.")
+        let own = if isFolder {
+            String(localized: "The links in the notes it holds are updated either way.")
+        } else if let companion {
+            String(format: String(localized: "Its folder “%@” moves with it, and the links in both are updated either way."),
+                   Self.shownName(companion))
+        } else {
+            String(localized: "Its own links are updated either way.")
+        }
         alert.informativeText = links + " "
             + String(localized: "Their links can point to its new place. Nothing else in those notes changes.") + " "
             + own

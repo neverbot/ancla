@@ -20,11 +20,25 @@ public struct NoteMove: Sendable, Equatable {
     }
 
     /// Why the item at `path` cannot move into `folder` (`""` is the root), whatever the folder holds; nil when it
-    /// can.
+    /// can. A note cannot move into the folder named after it beside it, which moves with it, or into a folder
+    /// inside that one.
     public static func problem(moving path: String, to folder: String) -> Problem? {
         if folder == path || folder.hasPrefix(path + "/") { return .intoItself }
+        if let companion = companionPath(of: path), folder == companion || folder.hasPrefix(companion + "/") {
+            return .intoItself
+        }
         if ImagePlacement.parent(of: path) == folder { return .sameFolder }
         return nil
+    }
+
+    /// The path of the folder named after the note at `path`, beside it: `garden/beans` for `garden/beans.md`.
+    /// Nil when `path` is not a markdown note or its name has nothing before the extension.
+    public static func companionPath(of path: String) -> String? {
+        guard LinkResolver.isMarkdown(path) else { return nil }
+        var stem = (lastComponent(path) as NSString).deletingPathExtension
+        while stem.unicodeScalars.first == "." { stem.unicodeScalars.removeFirst() }
+        guard !stem.isEmpty else { return nil }
+        return join(ImagePlacement.parent(of: path), stem)
     }
 
     /// The folders of `folders` that the item at `path` can move to, in their order, keeping those whose path
@@ -42,9 +56,9 @@ public struct NoteMove: Sendable, Equatable {
         }
     }
 
-    /// The move of the item at `path` into `folder`. A note takes along the folder named after it beside it, where
-    /// its images go by default, when that folder holds only images and `folder` has no item with its name.
-    /// `readmeOf` is the folder whose links open the note. Throws `Problem`, or the error of reading a folder.
+    /// The move of the item at `path` into `folder`. A note takes along the folder named after it beside it,
+    /// whatever that folder holds; when `folder` has an item named like either of them, nothing moves. `readmeOf`
+    /// is the folder whose links open the note. Throws `Problem`, or the error of reading a folder.
     public static func plan(
         moving path: String, to folder: String, readmeOf: String? = nil, files: RepositoryFiles
     ) throws -> NoteMove {
@@ -55,26 +69,22 @@ public struct NoteMove: Sendable, Equatable {
         if isTaken(name, among: taken) { throw Problem.exists(name) }
         var items = [LinkRewriter.Move.Item(
             path: path, newPath: join(folder, name), readmeOf: kind == .file ? readmeOf : nil)]
-        if kind == .file, let images = imageFolder(of: path, files: files), problem(moving: images, to: folder) == nil,
-           !isTaken(lastComponent(images), among: taken)
-        {
-            items.append(LinkRewriter.Move.Item(path: images, newPath: join(folder, lastComponent(images))))
+        if kind == .file, let companion = try companionFolder(of: path, files: files) {
+            let companionName = lastComponent(companion)
+            if isTaken(companionName, among: taken) { throw Problem.exists(companionName) }
+            items.append(LinkRewriter.Move.Item(path: companion, newPath: join(folder, companionName)))
         }
         return NoteMove(move: LinkRewriter.Move(items))
     }
 
-    /// The folder named after the note at `note`, beside it, when it holds images and nothing else but hidden files.
-    public static func imageFolder(of note: String, files: RepositoryFiles) -> String? {
-        let folder = ImagePlacement(choice: .namedAfterNote).folder(forNote: note)
-        guard folder != note, (try? files.kind(of: folder)) == .folder, let names = try? files.names(in: folder) else {
-            return nil
-        }
-        let shown = names.filter { $0.unicodeScalars.first != "." }
-        guard !shown.isEmpty else { return nil }
-        for name in shown {
-            guard ImageNaming.isImage(name), (try? files.kind(of: folder + "/" + name)) == .file else { return nil }
-        }
-        return folder
+    /// The folder named after the note at `note`, beside it, when there is one with exactly that name. Throws the
+    /// error of reading the note's folder.
+    public static func companionFolder(of note: String, files: RepositoryFiles) throws -> String? {
+        guard let companion = companionPath(of: note),
+              try files.names(in: ImagePlacement.parent(of: note)).contains(lastComponent(companion)),
+              (try? files.kind(of: companion)) == .folder
+        else { return nil }
+        return companion
     }
 
     /// What a move changed: enough to take it back and make it again.
