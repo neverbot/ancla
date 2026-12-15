@@ -1,0 +1,116 @@
+import AnclaCore
+import AnclaEditor
+import Foundation
+import Testing
+
+@Suite struct NoteMoveTests {
+    private func folder(_ files: [String: String]) throws -> (TemporaryFolder, RepositoryFiles) {
+        let folder = try TemporaryFolder(files: files)
+        return (folder, RepositoryFiles(root: folder.url))
+    }
+
+    private func text(_ files: RepositoryFiles, _ path: String) -> String? {
+        (try? files.read(path)).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    @Test func refusesTheSameFolderAndMovesIntoItself() {
+        #expect(NoteMove.problem(moving: "garden/beans.md", to: "garden") == .sameFolder)
+        #expect(NoteMove.problem(moving: "beans.md", to: "") == .sameFolder)
+        #expect(NoteMove.problem(moving: "garden", to: "garden") == .intoItself)
+        #expect(NoteMove.problem(moving: "garden", to: "garden/sub") == .intoItself)
+        #expect(NoteMove.problem(moving: "garden", to: "gardens") == nil)
+        #expect(NoteMove.problem(moving: "garden/sub", to: "") == nil)
+    }
+
+    @Test func refusesATakenNameIgnoringCase() throws {
+        let (temporary, files) = try folder(["a/Beans.md": "x", "b/beans.md": "y"])
+        defer { temporary.remove() }
+        #expect(throws: NoteMove.Problem.exists("Beans.md")) { try NoteMove.plan(moving: "a/Beans.md", to: "b", files: files) }
+    }
+
+    @Test func aNoteTakesItsImageFolderAlong() throws {
+        let (temporary, files) = try folder([
+            "garden/beans.md": "![p](beans/photo.png)\n", "garden/beans/photo.png": "png", "archive/keep.md": "",
+        ])
+        defer { temporary.remove() }
+        let plan = try NoteMove.plan(moving: "garden/beans.md", to: "archive", files: files)
+        let paths = plan.move.items.map(\.newPath)
+        #expect(paths == ["archive/beans.md", "archive/beans"])
+        let record = try plan.run(rewriting: ["garden/beans.md"], files: files)
+        #expect(text(files, "archive/beans.md") == "![p](beans/photo.png)\n")
+        #expect(text(files, "archive/beans/photo.png") == "png")
+        #expect(record.rewrites.isEmpty)
+    }
+
+    @Test func aFolderWithNotesNamedAfterTheNoteStays() throws {
+        let (temporary, files) = try folder([
+            "projects.md": "[a](projects/a.md)\n", "projects/a.md": "a", "archive/keep.md": "",
+        ])
+        defer { temporary.remove() }
+        let plan = try NoteMove.plan(moving: "projects.md", to: "archive", files: files)
+        #expect(plan.move.items.count == 1)
+        _ = try plan.run(rewriting: ["projects.md"], files: files)
+        #expect(text(files, "archive/projects.md") == "[a](../projects/a.md)\n")
+    }
+
+    @Test func movingIntoTheImageFolderLeavesItInPlace() throws {
+        let (temporary, files) = try folder(["beans.md": "![p](beans/photo.png)\n", "beans/photo.png": "png"])
+        defer { temporary.remove() }
+        let plan = try NoteMove.plan(moving: "beans.md", to: "beans", files: files)
+        #expect(plan.move.items.count == 1)
+        _ = try plan.run(rewriting: ["beans.md"], files: files)
+        #expect(text(files, "beans/beans.md") == "![p](photo.png)\n")
+    }
+
+    @Test func runRewritesLinkingNotesAndUndoAndRedoRestoreBytes() throws {
+        let (temporary, files) = try folder([
+            "readme.md": "See [beans](garden/beans.md).\n",
+            "garden/beans.md": "[home](../readme.md) [peas](peas.md)\n",
+            "garden/peas.md": "[beans](beans.md)\n",
+            "archive/keep.md": "",
+        ])
+        defer { temporary.remove() }
+        let plan = try NoteMove.plan(moving: "garden/beans.md", to: "archive", files: files)
+        let record = try plan.run(rewriting: ["readme.md", "garden/peas.md", "garden/beans.md"], files: files)
+        #expect(text(files, "readme.md") == "See [beans](archive/beans.md).\n")
+        #expect(text(files, "garden/peas.md") == "[beans](../archive/beans.md)\n")
+        #expect(text(files, "archive/beans.md") == "[home](../readme.md) [peas](../garden/peas.md)\n")
+        #expect(record.rewrites.count == 3)
+        #expect(record.failed == 0)
+
+        let skipped = try record.undo(files: files)
+        #expect(skipped == 0)
+        #expect(text(files, "readme.md") == "See [beans](garden/beans.md).\n")
+        #expect(text(files, "garden/beans.md") == "[home](../readme.md) [peas](peas.md)\n")
+        #expect(text(files, "archive/beans.md") == nil)
+
+        let again = try record.redo(files: files)
+        #expect(again == 0)
+        #expect(text(files, "archive/beans.md") == "[home](../readme.md) [peas](../garden/peas.md)\n")
+        #expect(text(files, "garden/peas.md") == "[beans](../archive/beans.md)\n")
+    }
+
+    @Test func undoLeavesANoteChangedSince() throws {
+        let (temporary, files) = try folder(["readme.md": "[b](b/x.md)\n", "b/x.md": "x", "c/keep.md": ""])
+        defer { temporary.remove() }
+        let record = try NoteMove.plan(moving: "b", to: "c", files: files).run(rewriting: ["readme.md"], files: files)
+        #expect(text(files, "readme.md") == "[b](c/b/x.md)\n")
+        try files.write(Data("[b](c/b/x.md) more\n".utf8), to: "readme.md")
+        let skipped = try record.undo(files: files)
+        #expect(skipped == 1)
+        #expect(text(files, "readme.md") == "[b](c/b/x.md) more\n")
+        #expect(text(files, "b/x.md") == "x")
+    }
+
+    @Test func moveRefusesSymbolicLinksAndATakenName() throws {
+        let (temporary, files) = try folder(["a.md": "a", "b/a.md": "b", "real/x.md": ""])
+        defer { temporary.remove() }
+        try FileManager.default.createSymbolicLink(
+            at: temporary.url.appendingPathComponent("link"), withDestinationURL: temporary.url.appendingPathComponent("real"))
+        #expect(throws: RepositoryFileError.alreadyExists) { try files.move("a.md", to: "b/a.md") }
+        #expect(throws: (any Error).self) { try files.move("a.md", to: "link/a.md") }
+        #expect(throws: (any Error).self) { try files.move("b", to: "b/c/b") }
+        try files.move("a.md", to: "real/a.md")
+        #expect(text(files, "real/a.md") == "a")
+    }
+}
