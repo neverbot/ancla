@@ -79,6 +79,10 @@ final class PanelModel {
     var marked: String?
     /// The note-list row whose name is being edited in place.
     var renaming: String?
+    /// The note-list row a drag is over, nil when none; see `dropFolder`.
+    var dropRow: String?
+    /// True while a drag is over the note list outside its rows.
+    var dropOnList = false
     /// Room above each panel's header, so the left one starts below the window buttons.
     var leftTopPadding: CGFloat = 38
     var rightTopPadding: CGFloat = 14
@@ -98,6 +102,12 @@ final class PanelModel {
     @ObservationIgnored var onMenu: ((FolderNode) -> NSMenu?)?
     /// An item just made, whose name is edited in place once its row shows.
     @ObservationIgnored var pendingRename: String?
+    /// The path of the note-list item being dragged, from the start of its drag.
+    @ObservationIgnored var dragging: String?
+    /// An item was dropped on a folder of the note list: its path and the folder, `""` for the root.
+    @ObservationIgnored var onMove: ((String, String) -> Void)?
+    /// Opens a folder the drag rests on; bumped by every row the drag enters.
+    @ObservationIgnored private var springGeneration = 0
     /// VoiceOver asked for the menu of the note-list row at this path.
     @ObservationIgnored var onShowMenu: ((String) -> Void)?
     /// The note list's rows changed after the folder's index was built again.
@@ -206,5 +216,63 @@ final class PanelModel {
     private func updateBacklinks() {
         let built = index.map { BacklinkGroups.build($0, target: current) } ?? []
         if built != backlinks { backlinks = built }
+    }
+
+    // MARK: - Dragging items
+
+    /// How long a drag rests on a closed folder before it opens.
+    static let springDelay: Duration = .milliseconds(700)
+
+    /// The folder a drop on the row at `row` (`""` for the list outside its rows) moves the dragged item to: the
+    /// folder itself, or the folder holding a note. Nil when the dragged item cannot go there.
+    func dropFolder(for row: String) -> String? {
+        let folder: String
+        if row.isEmpty {
+            folder = ""
+        } else {
+            guard let node = node(row) else { return nil }
+            folder = node.isFolder ? row : ImagePlacement.parent(of: row)
+        }
+        if let dragging, NoteMove.problem(moving: dragging, to: folder) != nil { return nil }
+        return folder
+    }
+
+    /// The folder the drag would drop into now, nil when none: the one under the pointer, or the root.
+    var dropFolder: String? {
+        if let dropRow { return dropFolder(for: dropRow) }
+        return dropOnList ? dropFolder(for: "") : nil
+    }
+
+    func dragEntered(_ row: String) {
+        guard !row.isEmpty else {
+            dropOnList = true
+            return
+        }
+        dropRow = row
+        springGeneration += 1
+        guard let node = node(row), node.isFolder, !expanded.contains(row) else { return }
+        let generation = springGeneration
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.springDelay)
+            guard let self, self.springGeneration == generation, self.dropRow == row else { return }
+            let animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(animated ? .easeOut(duration: 0.15) : nil) { self.expand(row) }
+        }
+    }
+
+    func dragExited(_ row: String) {
+        if row.isEmpty {
+            dropOnList = false
+        } else if dropRow == row {
+            dropRow = nil
+            springGeneration += 1
+        }
+    }
+
+    func dragEnded() {
+        dropRow = nil
+        dropOnList = false
+        dragging = nil
+        springGeneration += 1
     }
 }

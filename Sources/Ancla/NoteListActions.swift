@@ -49,6 +49,7 @@ extension NoteWindowController {
         let model = panels.model
         model.onMenu = { [weak self] node in self?.noteListMenu(for: node) }
         model.onRowsChange = { [weak self] in self?.startPendingRename() }
+        model.onMove = { [weak self] path, folder in self?.move(path, to: folder) }
     }
 
     // MARK: - Menu
@@ -71,6 +72,7 @@ extension NoteWindowController {
             add(String(localized: "New Folder"), enabled: canChange) { $0.newFolder(in: path) }
             menu.addItem(.separator())
             add(String(localized: "Rename…"), enabled: canChange) { $0.beginRename(path, isFolder: true) }
+            add(String(localized: "Move to…"), enabled: canChange) { $0.chooseFolder(moving: path) }
             add(String(localized: "Show in Finder")) { $0.revealInFinder(path) }
             menu.addItem(.separator())
             add(String(localized: "Copy Path")) { $0.copyPath(path) }
@@ -79,6 +81,7 @@ extension NoteWindowController {
             add(String(localized: "Show in Finder")) { $0.revealInFinder(path) }
             menu.addItem(.separator())
             add(String(localized: "Rename…"), enabled: canChange) { $0.beginRename(path, isFolder: false) }
+            add(String(localized: "Move to…"), enabled: canChange) { $0.chooseFolder(moving: path) }
             add(String(localized: "Duplicate"), enabled: canChange) { $0.duplicate(path) }
             menu.addItem(.separator())
             add(String(localized: "New Note"), enabled: canChange) { $0.newNote(in: parent) }
@@ -289,7 +292,7 @@ extension NoteWindowController {
             showError(String(format: String(localized: "“%@” could not be renamed."), Self.shownName(rename.path)), error)
             return
         }
-        workspace.itemRenamed(rename)
+        workspace.itemsMoved(rename.moved)
         var changed = [rename.path, rename.newPath]
         var failed = 0
         let parser = MarkdownParser()
@@ -322,13 +325,14 @@ extension NoteWindowController {
         }
     }
 
-    /// The window follows a rename of its note or of a folder holding it; its history and open folders move along.
-    func itemRenamed(_ rename: LinkRewriter.Rename) {
-        session.history.movePaths(rename.moved)
-        panels.model.moveExpanded(rename.moved)
-        let moved = rename.moved(session.path)
-        if moved != session.path { noteRenamed(to: moved) }
-        if let marked = panels.model.marked { panels.model.marked = rename.moved(marked) }
+    /// The window follows a rename or move of its note or of a folder holding it; its history and open folders
+    /// move along. `moved` gives a path's new place.
+    func itemsMoved(_ moved: (String) -> String) {
+        session.history.movePaths(moved)
+        panels.model.moveExpanded(moved)
+        let path = moved(session.path)
+        if path != session.path { noteRenamed(to: path) }
+        if let marked = panels.model.marked { panels.model.marked = moved(marked) }
         updateNavigation()
     }
 
@@ -342,7 +346,10 @@ extension NoteWindowController {
         return folder
     }
 
-    private func showNameProblem(_ problem: ItemName.Problem, name: String, then retry: @escaping @MainActor () -> Void) {
+    func showNameProblem(
+        _ problem: ItemName.Problem, name: String, detail: String = String(localized: "Choose another name."),
+        then retry: @escaping @MainActor () -> Void
+    ) {
         guard let window else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -353,7 +360,7 @@ extension NoteWindowController {
         case .tooLong: String(localized: "The name is too long.")
         case .exists: String(format: String(localized: "The name “%@” is already taken."), name)
         }
-        alert.informativeText = String(localized: "Choose another name.")
+        alert.informativeText = detail
         window.makeKeyAndOrderFront(nil)
         alert.beginSheetModal(for: window) { _ in MainActor.assumeIsolated { retry() } }
     }

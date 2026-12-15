@@ -27,6 +27,21 @@ public struct NoteMove: Sendable, Equatable {
         return nil
     }
 
+    /// The folders of `folders` that the item at `path` can move to, in their order, keeping those whose path
+    /// holds `filter` (letter case and accents aside) when it is not empty. `""`, the root, is kept when it is in
+    /// `folders` and `filter` is empty or `rootName` holds it.
+    public static func destinations(
+        moving path: String, among folders: [String], filter: String = "", rootName: String = ""
+    ) -> [String] {
+        let wanted = filter.trimmingCharacters(in: .whitespaces)
+        func matches(_ text: String) -> Bool {
+            wanted.isEmpty || text.range(of: wanted, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+        return folders.filter { folder in
+            problem(moving: path, to: folder) == nil && matches(folder.isEmpty ? rootName : folder)
+        }
+    }
+
     /// The move of the item at `path` into `folder`. A note takes along the folder named after it beside it, where
     /// its images go by default, when that folder holds only images and `folder` has no item with its name.
     /// `readmeOf` is the folder whose links open the note. Throws `Problem`, or the error of reading a folder.

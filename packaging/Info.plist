@@ -41,5 +41,18 @@
 	<string>© 2026 Iván Alonso. MIT licence.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Ancla note list item</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.neverbot.ancla.note-list-item</string>
+		</dict>
+	</array>
 </dict>
 </plist>

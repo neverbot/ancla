@@ -316,6 +316,18 @@
 "Those links will be broken." = "Esos enlaces quedarán rotos.";
 "You can bring it back from the Trash." = "Puedes recuperarla desde la Papelera.";
 "Move “%@” to the Trash?" = "¿Trasladar «%@» a la Papelera?";
+"Move to…" = "Mover a…";
+"Move" = "Mover";
+"Move “%@” to:" = "Mover «%@» a:";
+"Filter Folders" = "Filtrar carpetas";
+"Folders" = "Carpetas";
+"Choose another folder." = "Elige otra carpeta.";
+"“%@” could not be moved." = "No se ha podido mover «%@».";
+"“%@” could not be moved back." = "No se ha podido devolver «%@» a su sitio.";
+"Their links can point to its new place. Nothing else in those notes changes." = "Sus enlaces pueden apuntar a su sitio nuevo. Nada más cambia en esas notas.";
+"Its own links are updated either way." = "Sus propios enlaces se actualizan en cualquier caso.";
+"The links in the notes it holds are updated either way." = "Los enlaces de las notas que contiene se actualizan en cualquier caso.";
+"Some links still point to the old place." = "Algunos enlaces siguen apuntando al sitio antiguo.";
 
 /* Images */
 "Images" = "Imágenes";

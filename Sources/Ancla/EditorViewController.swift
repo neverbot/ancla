@@ -471,7 +471,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     /// Shows the session's text again after the file changed on disk while the note had no unsaved edits. The
     /// selection (clamped) and the scroll position stay; Undo starts afresh, since the old edits no longer apply.
-    func reloadKeepingPlace(previousNotice: NoteSession.Notice?) {
+    func reloadKeepingPlace(previousNotice: NoteSession.Notice?, clearingUndo: Bool = true) {
         guard previousNotice == nil, session.notice == nil, let storage = textView.textStorage else {
             let location = currentLocation()
             let wasResting = rest.isResting
@@ -488,7 +488,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         storage.replaceCharacters(
             in: NSRange(location: 0, length: storage.length),
             with: NSAttributedString(string: session.text, attributes: pageAttributes))
-        textView.undoManager?.removeAllActions()
+        if clearingUndo { textView.undoManager?.removeAllActions() }
         restore(selection: selection, origin: origin)
         renderAll()
     }
