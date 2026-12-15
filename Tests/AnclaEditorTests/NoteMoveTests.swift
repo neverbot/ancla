@@ -22,6 +22,18 @@ import Testing
         #expect(NoteMove.problem(moving: "garden/sub", to: "") == nil)
     }
 
+    @Test func destinationsLeaveOutTheCurrentFolderAndTheItemsOwn() {
+        let folders = ["", "garden", "garden/beds", "journal", "journal/2026"]
+        let forNote = NoteMove.destinations(moving: "garden/beans.md", among: folders)
+        #expect(forNote == ["", "garden/beds", "journal", "journal/2026"])
+        let forFolder = NoteMove.destinations(moving: "garden", among: folders)
+        #expect(forFolder == ["journal", "journal/2026"])
+        let filtered = NoteMove.destinations(moving: "garden/beans.md", among: folders, filter: "JOUR", rootName: "x")
+        #expect(filtered == ["journal", "journal/2026"])
+        let root = NoteMove.destinations(moving: "garden/beans.md", among: folders, filter: "notés", rootName: "My Notes")
+        #expect(root == [""])
+    }
+
     @Test func refusesATakenNameIgnoringCase() throws {
         let (temporary, files) = try folder(["a/Beans.md": "x", "b/beans.md": "y"])
         defer { temporary.remove() }

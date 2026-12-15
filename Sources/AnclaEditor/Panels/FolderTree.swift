@@ -77,6 +77,17 @@ public enum FolderTree {
         return result
     }
 
+    /// Every folder of `tree`, each right after the folder holding it, in list order, with its depth.
+    public static func folders(_ tree: [FolderNode]) -> [Row] {
+        var result: [Row] = []
+        var stack: [(node: FolderNode, depth: Int)] = tree.filter(\.isFolder).reversed().map { ($0, 0) }
+        while let (node, depth) = stack.popLast() {
+            result.append(Row(node: node, depth: depth))
+            stack.append(contentsOf: node.children.filter(\.isFolder).reversed().map { ($0, depth + 1) })
+        }
+        return result
+    }
+
     /// The note to show once the note or folder at `removed` is gone: the next note in list order in the same
     /// folder, else the one before it there, else the next note anywhere, else the one before it; never one in
     /// `excluded`. Nil when no other note is left.

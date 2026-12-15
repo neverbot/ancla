@@ -1016,7 +1016,8 @@ enum SnapshotMode {
             let titles = menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
             print("snapshot: list-menu-note: \(titles.joined(separator: " | "))")
             let expected = [
-                "Open in New Window", "Show in Finder", "-", "Rename…", "Duplicate", "-", "New Note", "New Folder", "-",
+                "Open in New Window", "Show in Finder", "-", "Rename…", "Move to…", "Duplicate", "-", "New Note",
+                "New Folder", "-",
                 "Copy Markdown Link", "Copy Path", "-", "Move to Trash",
             ].map { $0 == "-" ? "-" : Bundle.main.localizedString(forKey: $0, value: nil, table: nil) }
             check(titles == expected, "list-menu-note", "the note's menu lists its items in order")
@@ -1032,7 +1033,8 @@ enum SnapshotMode {
             let titles = menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
             print("snapshot: list-menu-folder: \(titles.joined(separator: " | "))")
             let expected = [
-                "New Note", "New Folder", "-", "Rename…", "Show in Finder", "-", "Copy Path", "-", "Move to Trash",
+                "New Note", "New Folder", "-", "Rename…", "Move to…", "Show in Finder", "-", "Copy Path", "-",
+                "Move to Trash",
             ].map { $0 == "-" ? "-" : Bundle.main.localizedString(forKey: $0, value: nil, table: nil) }
             check(titles == expected, "list-menu-folder", "the folder's menu lists its items in order")
             checkRowHit(controller, "guides", "list-menu-folder")
@@ -1092,6 +1094,87 @@ enum SnapshotMode {
             check(links.contains("(manuals/setup.md#install)") && links.contains("(manuals/water.md)"),
                   "list-rename-folder", "links into the folder follow it, a missing note's too")
             check(controller.panels.model.expanded.contains("manuals"), "list-rename-folder", "the folder stays open")
+        },
+        note("list-move-drop-folder", cleanup: { $0.panels.model.dragEnded() }) { controller in
+            await showListRow(controller, "guides/setup.md")
+            let model = controller.panels.model
+            model.dragging = "guides/setup.md"
+            model.dragEntered("compost.md")
+            check(model.dropFolder == "", "list-move-drop-folder", "a note row takes the drop into its folder")
+            model.dragEntered("guides")
+            check(model.dropFolder == nil, "list-move-drop-folder", "the folder the note sits in refuses it")
+            model.dragging = "journal"
+            check(model.dropFolder(for: "journal") == nil, "list-move-drop-folder", "a folder refuses itself")
+            model.dragging = "guides/setup.md"
+            model.dragEntered("journal")
+            check(model.dropFolder == "journal", "list-move-drop-folder", "another folder takes the drop")
+            try? await Task.sleep(for: PanelModel.springDelay + .milliseconds(300))
+            check(model.expanded.contains("journal"), "list-move-drop-folder", "a closed folder opens under the drag")
+        },
+        note("list-move-drop-root", cleanup: { $0.panels.model.dragEnded() }) { controller in
+            await showListRow(controller, "guides/setup.md")
+            let model = controller.panels.model
+            model.dragging = "guides/setup.md"
+            model.dragEntered("")
+            check(model.dropFolder == "", "list-move-drop-root", "the list outside the rows takes the drop into the root")
+            try? await Task.sleep(for: .milliseconds(200))
+        },
+        note("list-move-sheet", window: { $0.window?.attachedSheet }, cleanup: { endSheet($0) }) { controller in
+            await showListRow(controller, "guides/setup.md")
+            controller.chooseFolder(moving: "guides/setup.md")
+            await waitUntil { controller.window?.attachedSheet != nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            let sheet = controller.window?.attachedSheet
+            let typing = sheet?.firstResponder is NSTextView
+            check(typing, "list-move-sheet", "the filter field has the keyboard")
+        },
+        note("list-move-question", window: { $0.window?.attachedSheet }, cleanup: { endSheet($0) }) { controller in
+            await showListRow(controller, "guides/setup.md")
+            controller.move("guides/setup.md", to: "journal")
+            await waitUntil { controller.window?.attachedSheet != nil }
+            check(controller.window?.attachedSheet != nil, "list-move-question", "moving a linked note asks first")
+        },
+        note("list-move-refused", window: { $0.window?.attachedSheet }, cleanup: { endSheet($0) }) { controller in
+            await showListRow(controller, "guides/setup.md")
+            _ = try? workspace?.files?.create(Data("x".utf8), at: "journal/setup.md")
+            controller.move("guides/setup.md", to: "journal")
+            await waitUntil { controller.window?.attachedSheet != nil }
+            check(read("guides/setup.md") != nil, "list-move-refused", "a taken name leaves the note where it is")
+        },
+        note("list-move-links", "guides/setup.md") { controller in
+            await showListRow(controller, "guides/setup.md")
+            guard let files = workspace?.files,
+                  let plan = try? NoteMove.plan(moving: "guides/setup.md", to: "journal/2026", files: files)
+            else { return check(false, "list-move-links", "the move has a plan") }
+            let readme = read("readme.md") ?? ""
+            let note = read("guides/setup.md") ?? ""
+            let sources = workspace?.index.map { LinkRewriter.sources(in: $0, linkingTo: plan.move) } ?? []
+            controller.performMove(plan, updating: sources)
+            await waitUntil { controller.panels.model.node("journal/2026/setup.md") != nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            let expected = readme.replacingOccurrences(
+                of: "(guides/setup.md#install)", with: "(journal/2026/setup.md#install)")
+            check(read("readme.md") == expected && expected != readme, "list-move-links", "links to the note follow it")
+            let moved = note.replacingOccurrences(of: "(../readme.md)", with: "(../../readme.md)")
+            check(read("journal/2026/setup.md") == moved, "list-move-links", "the note's own links keep their target")
+            check(controller.session.path == "journal/2026/setup.md", "list-move-links", "the window follows its note")
+            check(controller.editor.textView.string == moved, "list-move-links", "the window shows the rewritten note")
+            check(!controller.session.isEdited, "list-move-links", "the note has no edits after the move")
+            let canUndo = controller.editor.textView.undoManager?.canUndo ?? false
+            check(canUndo, "list-move-links", "the move can be undone")
+            controller.editor.textView.undoManager?.undo()
+            await waitUntil { controller.panels.model.node("guides/setup.md") != nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            check(read("readme.md") == readme && read("guides/setup.md") == note, "list-move-links",
+                  "Undo puts the note and the links back")
+            check(controller.session.path == "guides/setup.md", "list-move-links", "the window follows the Undo")
+            check(controller.editor.textView.string == note, "list-move-links", "the window shows the note as it was")
+            controller.editor.textView.undoManager?.redo()
+            await waitUntil { controller.panels.model.node("journal/2026/setup.md") != nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            check(read("journal/2026/setup.md") == moved && read("readme.md") == expected, "list-move-links",
+                  "Redo moves it again")
+            check(!controller.session.isEdited, "list-move-links", "the note has no edits after Redo")
         },
         note("list-trash-question", window: { $0.window?.attachedSheet }, cleanup: { endSheet($0) }) { controller in
             await showListRow(controller, "guides/setup.md")

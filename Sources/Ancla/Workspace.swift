@@ -458,14 +458,14 @@ final class Workspace {
         noteTextChanged()
     }
 
-    /// Windows showing a note at the renamed item, or inside it, follow it to its new path, and the remembered
-    /// paths move with it.
-    func itemRenamed(_ rename: LinkRewriter.Rename) {
+    /// Windows showing a note at a renamed or moved item, or inside it, follow it to its new path, and the
+    /// remembered paths move with it. `moved` gives a path's new place.
+    func itemsMoved(_ moved: (String) -> String) {
         for controller in Array(windows.values) where controller.session.files.root == files?.root {
-            controller.itemRenamed(rename)
+            controller.itemsMoved(moved)
         }
-        recentPaths = recentPaths.map(rename.moved)
-        if let last = preferences.lastNotePath { preferences.lastNotePath = rename.moved(last) }
+        recentPaths = recentPaths.map(moved)
+        if let last = preferences.lastNotePath { preferences.lastNotePath = moved(last) }
     }
 
     func presentOpenPanel() {

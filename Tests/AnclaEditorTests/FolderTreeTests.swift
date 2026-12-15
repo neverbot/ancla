@@ -105,4 +105,13 @@ import Testing
         let open = FolderTree.expanded(["x"], showing: "d.md")
         #expect(open == ["x"])
     }
+
+    @Test func foldersInListOrderWithDepth() {
+        let snapshot = RepositorySnapshot(files: ["b/x/n.md", "a/n.md", "top.md", "b/m.md"], directories: [])
+        let rows = FolderTree.folders(FolderTree.build(snapshot))
+        let paths = rows.map(\.node.path)
+        let depths = rows.map(\.depth)
+        #expect(paths == ["a", "b", "b/x"])
+        #expect(depths == [0, 0, 1])
+    }
 }

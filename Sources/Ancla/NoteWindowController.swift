@@ -316,6 +316,21 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     /// False while the folder is unavailable: the window keeps its note, whose text cannot be saved.
     var canLeaveNote: Bool { session.diskNotice != .folderUnavailable }
 
+    /// The app itself rewrote the note's file while undoing or redoing a move, and the text has no edits: shows the
+    /// file's text in place, keeping the Undo history, whose entries below the move were cleared when the move
+    /// rewrote the note. A note with a notice, or with edits, is left to the usual comparison with its file.
+    func adoptRewrite() {
+        guard !session.isEdited, session.notice == nil, let bytes = try? session.files.read(session.path),
+              bytes != session.onDisk
+        else { return }
+        session.load()
+        guard session.notice == nil else {
+            editor.reloadKeepingPlace(previousNotice: nil)
+            return
+        }
+        editor.reloadKeepingPlace(previousNotice: nil, clearingUndo: false)
+    }
+
     /// Reads the note again and shows it where the page was.
     private func reload() {
         let previous = session.notice

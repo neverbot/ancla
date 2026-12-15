@@ -1,11 +1,13 @@
 import AnclaEditor
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The folder's notes in their folders. A click on a note shows it (⌘-click: in a new window); a click on a folder
 /// opens or closes it. The window's own note is marked across the row. A secondary click opens the row's menu
 /// (`PanelHostingView`), and the row it targets is outlined while the menu shows; a row being renamed hides its name
-/// under the field that edits it.
+/// under the field that edits it. A row dragged onto a folder, or onto the list outside the rows for the root, moves
+/// there; the folder it would land in is outlined, and a closed folder opens when the drag rests on it.
 struct NoteListView: View {
     let model: PanelModel
 
@@ -22,6 +24,12 @@ struct NoteListView: View {
             }
         }
         .scrollIndicators(.automatic)
+        .overlay(model.dropFolder == ""
+            ? RoundedRectangle(cornerRadius: Self.currentCornerRadius).strokeBorder(colors.ink, lineWidth: 1.5)
+                .padding(-6)
+                .allowsHitTesting(false)
+            : nil)
+        .onDrop(of: [NoteListDrag.type], delegate: NoteListDropDelegate(model: model, row: ""))
         .panelToolTipList()
     }
 
@@ -32,6 +40,7 @@ struct NoteListView: View {
         let isCurrent = !node.isFolder && node.path == model.current
         let isMarked = model.marked == node.path
         let isRenaming = model.renaming == node.path
+        let isDropTarget = node.isFolder && model.dropFolder == node.path
         return HStack(spacing: 0) {
             Group {
                 if node.isFolder {
@@ -57,12 +66,19 @@ struct NoteListView: View {
         .padding(.leading, CGFloat(row.depth) * CGFloat(type.indent))
         .frame(height: CGFloat(type.rowHeight))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isCurrent ? RoundedRectangle(cornerRadius: Self.currentCornerRadius).fill(colors.code) : nil)
-        .overlay(isMarked
-            ? RoundedRectangle(cornerRadius: Self.currentCornerRadius).strokeBorder(colors.muted, lineWidth: 1.5)
+        .background(isCurrent || isDropTarget
+            ? RoundedRectangle(cornerRadius: Self.currentCornerRadius).fill(colors.code) : nil)
+        .overlay(isDropTarget || isMarked
+            ? RoundedRectangle(cornerRadius: Self.currentCornerRadius)
+                .strokeBorder(isDropTarget ? colors.ink : colors.muted, lineWidth: 1.5)
             : nil)
         .panelRow(node.path, isFolder: node.isFolder)
         .contentShape(Rectangle())
+        .onDrag {
+            model.dragging = node.path
+            return NoteListDrag.provider(for: node.path)
+        }
+        .onDrop(of: [NoteListDrag.type], delegate: NoteListDropDelegate(model: model, row: node.path))
         .onTapGesture {
             defer { model.onInteraction?() }
             if node.isFolder {
@@ -77,5 +93,54 @@ struct NoteListView: View {
         .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
         .accessibilityValue(node.isFolder ? (isOpen ? String(localized: "Expanded") : String(localized: "Collapsed")) : "")
         .accessibilityAction(.showMenu) { model.onShowMenu?(node.path) }
+    }
+}
+
+/// What a note-list drag carries: the item's path, for this app only.
+enum NoteListDrag {
+    static let type = UTType(exportedAs: "com.neverbot.ancla.note-list-item", conformingTo: .data)
+
+    static func provider(for path: String) -> NSItemProvider {
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .ownProcess) { done in
+            done(Data(path.utf8), nil)
+            return nil
+        }
+        return provider
+    }
+}
+
+/// Drops on a note-list row, or on the list outside its rows when `row` is `""`. The moved item is read from the
+/// drag itself, so a drag that ended elsewhere leaves nothing behind.
+struct NoteListDropDelegate: DropDelegate {
+    let model: PanelModel
+    let row: String
+
+    func validateDrop(info: DropInfo) -> Bool {
+        info.hasItemsConforming(to: [NoteListDrag.type])
+    }
+
+    func dropEntered(info: DropInfo) {
+        model.dragEntered(row)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: model.dropFolder(for: row) == nil ? .forbidden : .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        model.dragExited(row)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let folder = model.dropFolder(for: row)
+        model.dragEnded()
+        guard let folder, let provider = info.itemProviders(for: [NoteListDrag.type]).first else { return false }
+        let model = model
+        _ = provider.loadDataRepresentation(forTypeIdentifier: NoteListDrag.type.identifier) { data, _ in
+            guard let data, let path = String(data: data, encoding: .utf8) else { return }
+            Task { @MainActor in model.onMove?(path, folder) }
+        }
+        return true
     }
 }
