@@ -59,6 +59,22 @@ extension RepositoryFiles {
         _ = fsync(folder)
     }
 
+    /// Moves the file or folder at `path` to `newPath`, in any folder of the repository. Both paths are walked from
+    /// the root, so a symbolic link on either way is refused, and so is a name already in use at `newPath` or a
+    /// folder moved into itself.
+    public func move(_ path: String, to newPath: String) throws {
+        guard newPath != path, !newPath.hasPrefix(path + "/") else { throw RepositoryFileError.invalidPath }
+        let (from, oldName) = try openParent(of: path)
+        defer { close(from) }
+        _ = try Self.kind(of: oldName, in: from)
+        let (to, newName) = try openParent(of: newPath)
+        defer { close(to) }
+        try Self.checkName(newName)
+        guard renameatx_np(from, oldName, to, newName, UInt32(RENAME_EXCL)) == 0 else { throw Self.changeError(errno) }
+        _ = fsync(to)
+        _ = fsync(from)
+    }
+
     /// Writes `data` to a new file at `path`; refuses a name already in use.
     public func create(_ data: Data, at path: String, mode: mode_t = 0o644) throws {
         let (folder, name) = try openParent(of: path)
