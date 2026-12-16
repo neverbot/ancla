@@ -334,6 +334,10 @@
 "Its note “%@” moves with it, and the links in that note and in the folder are updated either way." = "Su nota «%@» se mueve con ella, y los enlaces de esa nota y de la carpeta se actualizan en cualquier caso.";
 "The links in the notes it holds are updated either way." = "Los enlaces de las notas que contiene se actualizan en cualquier caso.";
 "Some links still point to the old place." = "Algunos enlaces siguen apuntando al sitio antiguo.";
+"Rename" = "Renombrar";
+"“%@” could not get its name back." = "No se ha podido devolver su nombre a «%@».";
+"Its folder “%@” is renamed with it, and the links in both are updated either way." = "Su carpeta «%@» se renombra con ella, y los enlaces de ambas se actualizan en cualquier caso.";
+"Its note “%@” is renamed with it, and the links in that note and in the folder are updated either way." = "Su nota «%@» se renombra con ella, y los enlaces de esa nota y de la carpeta se actualizan en cualquier caso.";
 
 /* Images */
 "Images" = "Imágenes";

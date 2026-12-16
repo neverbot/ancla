@@ -8,6 +8,27 @@ import AppKit
 /// after it beside it always move together, whichever of them is moved. One Undo takes the whole move back, Redo
 /// makes it again. Nothing is committed: the move is a change to the folder's files like any other.
 extension NoteWindowController {
+    /// Whether the items of a plan go to another folder or get new names in their own.
+    enum ItemChange {
+        case move, rename
+
+        var actionName: String {
+            self == .rename ? String(localized: "Rename") : String(localized: "Move")
+        }
+
+        func failure(_ name: String) -> String {
+            self == .rename
+                ? String(format: String(localized: "“%@” could not be renamed."), name)
+                : String(format: String(localized: "“%@” could not be moved."), name)
+        }
+
+        func backFailure(_ name: String) -> String {
+            self == .rename
+                ? String(format: String(localized: "“%@” could not get its name back."), name)
+                : String(format: String(localized: "“%@” could not be moved back."), name)
+        }
+    }
+
     /// Moves the item at `path` into `folder` (`""` is the root), asking first when other notes link to it.
     func move(_ path: String, to folder: String) {
         guard let workspace, let files = workspace.files, !workspace.isFolderUnavailable else { return }
@@ -29,6 +50,16 @@ extension NoteWindowController {
             showError(failure, error)
             return
         }
+        askAboutLinks(plan, change: .move) { [weak self] count in
+            let companion = plan.move.items.count > 1 ? plan.move.items[1].path : nil
+            return self?.moveQuestion(path, isFolder: isFolder, companion: companion, count: count) ?? NSAlert()
+        }
+    }
+
+    /// Carries out `plan` after asking with `question`, given how many notes link to what changes, whether their
+    /// links follow it. Nothing is asked when no other note's links would change.
+    func askAboutLinks(_ plan: NoteMove, change: ItemChange, question: (Int) -> NSAlert) {
+        guard let workspace, let files = workspace.files else { return }
         let move = plan.move
         let sources = workspace.index.map { LinkRewriter.sources(in: $0, linkingTo: move) } ?? []
         let linking = sources.filter { source in
@@ -36,17 +67,16 @@ extension NoteWindowController {
             return (LinkRewriter.rewrite(bytes, notePath: source, move: move)?.changes ?? 0) > 0
         }
         guard !linking.isEmpty, let window else {
-            performMove(plan, updating: [])
+            performMove(plan, updating: [], change: change)
             return
         }
-        let companion = move.items.count > 1 ? move.items[1].path : nil
-        let alert = moveQuestion(path, isFolder: isFolder, companion: companion, count: linking.count)
+        let alert = question(linking.count)
         window.makeKeyAndOrderFront(nil)
         alert.beginSheetModal(for: window) { [weak self] response in
             MainActor.assumeIsolated {
                 switch response {
-                case .alertFirstButtonReturn: self?.performMove(plan, updating: linking)
-                case .alertSecondButtonReturn: self?.performMove(plan, updating: [])
+                case .alertFirstButtonReturn: self?.performMove(plan, updating: linking, change: change)
+                case .alertSecondButtonReturn: self?.performMove(plan, updating: [], change: change)
                 default: break
                 }
             }
@@ -92,7 +122,7 @@ extension NoteWindowController {
 
     /// Moves the items of `plan`, after writing every note's edits, and rewrites the links of `sources` (paths
     /// before the move) and of every note that moves. Windows showing a note that moves follow it.
-    func performMove(_ plan: NoteMove, updating sources: [String]) {
+    func performMove(_ plan: NoteMove, updating sources: [String], change: ItemChange = .move) {
         guard let workspace, let files = workspace.files else { return }
         guard workspace.saveAllNotes() else { return }
         let move = plan.move
@@ -102,8 +132,7 @@ extension NoteWindowController {
         do {
             record = try workspace.changingFiles { try plan.run(rewriting: sources + moving, files: files) }
         } catch {
-            let path = move.items.first?.path ?? ""
-            showError(String(format: String(localized: "“%@” could not be moved."), Self.shownName(path)), error)
+            showError(change.failure(Self.shownName(move.items.first?.path ?? "")), error)
             return
         }
         workspace.itemsMoved(move.moved)
@@ -115,64 +144,62 @@ extension NoteWindowController {
         workspace.itemsChanged(record.changedPaths)
         if let undo = editor.textView.undoManager {
             undo.beginUndoGrouping()
-            registerMoveUndo(record)
+            registerMoveUndo(record, change)
             undo.endUndoGrouping()
         }
         if let item = move.items.first {
             panels.model.expand(Self.parent(of: item.newPath))
             mark(item.newPath)
         }
-        if record.failed > 0 { showLinksNotUpdated(record.failed) }
+        if record.failed > 0 { showLinksNotUpdated(record.failed, change) }
     }
 
-    private func registerMoveUndo(_ record: NoteMove.Record) {
+    private func registerMoveUndo(_ record: NoteMove.Record, _ change: ItemChange) {
         guard let undo = editor.textView.undoManager else { return }
         undo.registerUndo(withTarget: self) { controller in
-            MainActor.assumeIsolated { controller.undoMove(record) }
+            MainActor.assumeIsolated { controller.undoMove(record, change) }
         }
-        undo.setActionName(String(localized: "Move"))
+        undo.setActionName(change.actionName)
     }
 
-    private func registerMoveRedo(_ record: NoteMove.Record) {
+    private func registerMoveRedo(_ record: NoteMove.Record, _ change: ItemChange) {
         guard let undo = editor.textView.undoManager else { return }
         undo.registerUndo(withTarget: self) { controller in
-            MainActor.assumeIsolated { controller.redoMove(record) }
+            MainActor.assumeIsolated { controller.redoMove(record, change) }
         }
-        undo.setActionName(String(localized: "Move"))
+        undo.setActionName(change.actionName)
     }
 
     /// Takes the move back: the items go back to their folders, and the notes it rewrote get their bytes back
     /// unless they changed since.
-    private func undoMove(_ record: NoteMove.Record) {
+    private func undoMove(_ record: NoteMove.Record, _ change: ItemChange) {
         guard let workspace, let files = workspace.files, workspace.saveAllNotes() else { return }
         let back = record.move.reversed
         do {
             _ = try workspace.changingFiles { try record.undo(files: files) }
         } catch {
-            let path = back.items.first?.path ?? ""
-            showError(String(format: String(localized: "“%@” could not be moved back."), Self.shownName(path)), error)
+            showError(change.backFailure(Self.shownName(back.items.first?.path ?? "")), error)
             return
         }
         workspace.itemsMoved(back.moved)
         adoptRewrite()
-        registerMoveRedo(record)
+        registerMoveRedo(record, change)
         workspace.itemsChanged(record.changedPaths + record.rewrites.map { back.moved($0.path) })
         if let item = back.items.last { mark(item.newPath) }
     }
 
     /// Makes the move again after an Undo.
-    private func redoMove(_ record: NoteMove.Record) {
+    private func redoMove(_ record: NoteMove.Record, _ change: ItemChange) {
         guard let workspace, let files = workspace.files, workspace.saveAllNotes() else { return }
         do {
             _ = try workspace.changingFiles { try record.redo(files: files) }
         } catch {
-            let path = record.move.items.first?.path ?? ""
-            showError(String(format: String(localized: "“%@” could not be moved."), Self.shownName(path)), error)
+            showError(change.failure(Self.shownName(record.move.items.first?.path ?? "")), error)
             return
         }
         workspace.itemsMoved(record.move.moved)
         adoptRewrite()
-        registerMoveUndo(record)
+        registerMoveUndo(record, change)
         workspace.itemsChanged(record.changedPaths + record.rewrites.map { record.move.reversed.moved($0.path) })
         if let item = record.move.items.first {
             panels.model.expand(Self.parent(of: item.newPath))
@@ -180,11 +207,13 @@ extension NoteWindowController {
         }
     }
 
-    private func showLinksNotUpdated(_ failed: Int) {
+    private func showLinksNotUpdated(_ failed: Int, _ change: ItemChange) {
         guard let window else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = String(localized: "Some links still point to the old place.")
+        alert.messageText = change == .rename
+            ? String(localized: "Some links still point to the old name.")
+            : String(localized: "Some links still point to the old place.")
         alert.informativeText = failed == 1
             ? String(localized: "One note could not be read or written, so its links were not updated.")
             : String(format: String(localized: "%lld notes could not be read or written, so their links were not updated."), failed)

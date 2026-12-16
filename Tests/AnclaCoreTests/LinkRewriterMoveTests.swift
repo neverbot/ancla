@@ -22,6 +22,18 @@ import Testing
         #expect(count == 3)
     }
 
+    @Test func aNewLetterCaseReachesTheLinks() {
+        let items = [("garden/beans.md", "garden/Beans.md"), ("garden/beans", "garden/Beans")]
+        let (outside, count) = rewrite("[a](garden/beans.md) [b](garden/beans/x.md) [c](garden/peas.md)\n",
+                                       at: "readme.md", items)
+        #expect(outside == "[a](garden/Beans.md) [b](garden/Beans/x.md) [c](garden/peas.md)\n")
+        #expect(count == 2)
+        let (own, _) = rewrite("[x](beans/x.md) [up](../readme.md)\n", at: "garden/beans.md", items)
+        #expect(own == "[x](Beans/x.md) [up](../readme.md)\n")
+        let (inside, _) = rewrite("[back](../beans.md) [y](y.md)\n", at: "garden/beans/x.md", items)
+        #expect(inside == "[back](../Beans.md) [y](y.md)\n")
+    }
+
     @Test func linksFromADeeperNoteClimb() {
         let (text, _) = rewrite("[a](../garden/beans.md)\n", at: "journal/day.md", [("garden/beans.md", "beans.md")])
         #expect(text == "[a](../beans.md)\n")
