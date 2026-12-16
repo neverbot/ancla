@@ -57,8 +57,9 @@ public struct NoteMove: Sendable, Equatable {
     }
 
     /// The move of the item at `path` into `folder`. A note takes along the folder named after it beside it,
-    /// whatever that folder holds; when `folder` has an item named like either of them, nothing moves. `readmeOf`
-    /// is the folder whose links open the note. Throws `Problem`, or the error of reading a folder.
+    /// whatever that folder holds, and a folder takes along the note named after it beside it; when `folder` has an
+    /// item named like either of them, nothing moves. `readmeOf` is the folder whose links open the note that
+    /// moves: the item itself, or the note moving with a folder. Throws `Problem`, or the error of reading a folder.
     public static func plan(
         moving path: String, to folder: String, readmeOf: String? = nil, files: RepositoryFiles
     ) throws -> NoteMove {
@@ -73,6 +74,11 @@ public struct NoteMove: Sendable, Equatable {
             let companionName = lastComponent(companion)
             if isTaken(companionName, among: taken) { throw Problem.exists(companionName) }
             items.append(LinkRewriter.Move.Item(path: companion, newPath: join(folder, companionName)))
+        } else if kind == .folder, let companion = try companionNote(of: path, files: files) {
+            let companionName = lastComponent(companion)
+            if isTaken(companionName, among: taken) { throw Problem.exists(companionName) }
+            items.append(LinkRewriter.Move.Item(
+                path: companion, newPath: join(folder, companionName), readmeOf: readmeOf))
         }
         return NoteMove(move: LinkRewriter.Move(items))
     }
@@ -85,6 +91,22 @@ public struct NoteMove: Sendable, Equatable {
               (try? files.kind(of: companion)) == .folder
         else { return nil }
         return companion
+    }
+
+    /// The note named after the folder at `folder`, beside it: `garden/beans.md` for `garden/beans`. A markdown
+    /// note whose name is exactly the folder's followed by an extension; `.md` is preferred when there are several.
+    /// Throws the error of reading the folder's parent.
+    public static func companionNote(of folder: String, files: RepositoryFiles) throws -> String? {
+        let parent = ImagePlacement.parent(of: folder)
+        let name = lastComponent(folder)
+        let candidates = try files.names(in: parent).filter { candidate in
+            candidate.unicodeScalars.first != "." && candidate != name
+                && (candidate as NSString).deletingPathExtension == name
+                && LinkResolver.isMarkdown(candidate)
+                && (try? files.kind(of: join(parent, candidate))) == .file
+        }.sorted()
+        guard let note = candidates.first(where: { $0 == name + ".md" }) ?? candidates.first else { return nil }
+        return join(parent, note)
     }
 
     /// What a move changed: enough to take it back and make it again.
