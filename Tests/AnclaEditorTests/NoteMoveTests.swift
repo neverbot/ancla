@@ -116,6 +116,77 @@ import Testing
         #expect(peas.move.items.count == 1)
     }
 
+    @Test func aFolderTakesItsNoteAlong() throws {
+        let (temporary, files) = try folder([
+            "readme.md": "[p](projects.md) [a](projects/a.md)\n",
+            "projects.md": "[a](projects/a.md) [home](readme.md)\n",
+            "projects/a.md": "[up](../projects.md) [b](b/c.md) [home](../readme.md)\n",
+            "projects/b/c.md": "c",
+            "archive/keep.md": "",
+        ])
+        defer { temporary.remove() }
+        let plan = try NoteMove.plan(moving: "projects", to: "archive", files: files)
+        let paths = plan.move.items.map(\.newPath)
+        #expect(paths == ["archive/projects", "archive/projects.md"])
+        let record = try plan.run(
+            rewriting: ["readme.md", "projects.md", "projects/a.md", "projects/b/c.md"], files: files)
+        #expect(text(files, "readme.md") == "[p](archive/projects.md) [a](archive/projects/a.md)\n")
+        #expect(text(files, "archive/projects.md") == "[a](projects/a.md) [home](../readme.md)\n")
+        #expect(text(files, "archive/projects/a.md") == "[up](../projects.md) [b](b/c.md) [home](../../readme.md)\n")
+        #expect(text(files, "archive/projects/b/c.md") == "c")
+        #expect(text(files, "projects.md") == nil)
+        #expect(text(files, "projects/a.md") == nil)
+
+        let skipped = try record.undo(files: files)
+        #expect(skipped == 0)
+        #expect(text(files, "readme.md") == "[p](projects.md) [a](projects/a.md)\n")
+        #expect(text(files, "projects.md") == "[a](projects/a.md) [home](readme.md)\n")
+        #expect(text(files, "projects/a.md") == "[up](../projects.md) [b](b/c.md) [home](../readme.md)\n")
+        #expect(text(files, "archive/projects.md") == nil)
+        #expect(text(files, "archive/projects/a.md") == nil)
+
+        let again = try record.redo(files: files)
+        #expect(again == 0)
+        #expect(text(files, "readme.md") == "[p](archive/projects.md) [a](archive/projects/a.md)\n")
+        #expect(text(files, "archive/projects.md") == "[a](projects/a.md) [home](../readme.md)\n")
+    }
+
+    @Test func aTakenNameForTheFolderOrItsNoteMovesNothing() throws {
+        let (temporary, files) = try folder([
+            "beans.md": "b", "beans/photo.png": "png", "one/BEANS.md": "", "two/Beans/x.md": "",
+        ])
+        defer { temporary.remove() }
+        #expect(throws: NoteMove.Problem.exists("beans.md")) { try NoteMove.plan(moving: "beans", to: "one", files: files) }
+        #expect(throws: NoteMove.Problem.exists("beans")) { try NoteMove.plan(moving: "beans", to: "two", files: files) }
+        #expect(throws: NoteMove.Problem.intoItself) { try NoteMove.plan(moving: "beans", to: "beans", files: files) }
+        #expect(text(files, "beans.md") == "b")
+        #expect(text(files, "beans/photo.png") == "png")
+    }
+
+    @Test func onlyANoteWithTheExactNameMovesWithAFolder() throws {
+        let (temporary, files) = try folder([
+            "beans/x.md": "", "Beans.md": "", "beans.txt": "", "peas/x.md": "", "peas.md/y.md": "",
+            "corn/x.md": "", ".corn.md": "", "c/k.md": "",
+        ])
+        defer { temporary.remove() }
+        for folder in ["beans", "peas", "corn"] {
+            let plan = try NoteMove.plan(moving: folder, to: "c", files: files)
+            let count = plan.move.items.count
+            #expect(count == 1, "\(folder)")
+        }
+    }
+
+    @Test func aFolderPrefersTheMdNoteNamedAfterIt() throws {
+        let (temporary, files) = try folder(["beans/x.md": "", "beans.markdown": "", "beans.md": ""])
+        defer { temporary.remove() }
+        let note = try NoteMove.companionNote(of: "beans", files: files)
+        #expect(note == "beans.md")
+        let (other, otherFiles) = try folder(["garden/beans/x.md": "", "garden/beans.markdown": ""])
+        defer { other.remove() }
+        let only = try NoteMove.companionNote(of: "garden/beans", files: otherFiles)
+        #expect(only == "garden/beans.markdown")
+    }
+
     @Test func runRewritesLinkingNotesAndUndoAndRedoRestoreBytes() throws {
         let (temporary, files) = try folder([
             "readme.md": "See [beans](garden/beans.md).\n",

@@ -4,9 +4,9 @@ import AppKit
 
 /// Moving notes and folders of the note list into other folders, by dragging their rows or with Move to…. When
 /// other notes link to what moves, the user chooses whether their links follow it; the relative links inside what
-/// moves are always written from its new place, so they keep reaching their targets. A note takes along the folder
-/// named after it beside it, whatever it holds. One Undo takes the whole move back, Redo makes it again. Nothing is committed: the
-/// move is a change to the folder's files like any other.
+/// moves are always written from its new place, so they keep reaching their targets. A note and the folder named
+/// after it beside it always move together, whichever of them is moved. One Undo takes the whole move back, Redo
+/// makes it again. Nothing is committed: the move is a change to the folder's files like any other.
 extension NoteWindowController {
     /// Moves the item at `path` into `folder` (`""` is the root), asking first when other notes link to it.
     func move(_ path: String, to folder: String) {
@@ -16,7 +16,8 @@ extension NoteWindowController {
         let plan: NoteMove
         do {
             isFolder = try files.kind(of: path) == .folder
-            let readmeOf = isFolder ? nil : workspace.index.flatMap { Self.folderOpening(path, in: $0) }
+            let note = isFolder ? try NoteMove.companionNote(of: path, files: files) : path
+            let readmeOf = note.flatMap { note in workspace.index.flatMap { Self.folderOpening(note, in: $0) } }
             plan = try NoteMove.plan(moving: path, to: folder, readmeOf: readmeOf, files: files)
         } catch NoteMove.Problem.exists(let name) {
             showNameProblem(.exists, name: name, detail: String(localized: "Choose another folder.")) {}
@@ -52,8 +53,8 @@ extension NoteWindowController {
         }
     }
 
-    /// The question asked before a move when `count` notes link to the item, or to the folder `companion` that
-    /// moves with the note.
+    /// The question asked before a move when `count` notes link to the item, or to `companion`, the folder that
+    /// moves with the note or the note that moves with the folder.
     func moveQuestion(_ path: String, isFolder: Bool, companion: String? = nil, count: Int) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = String(format: String(localized: "Update the links to “%@”?"), Self.shownName(path))
@@ -63,10 +64,16 @@ extension NoteWindowController {
             String(format: String(localized: "%lld notes link to it or to its folder."), count)
         case (false, 1): String(localized: "One note links to it.")
         case (false, _): String(format: String(localized: "%lld notes link to it."), count)
+        case (true, 1) where companion != nil: String(localized: "One note links to it, to what it holds or to its note.")
+        case (true, _) where companion != nil:
+            String(format: String(localized: "%lld notes link to it, to what it holds or to its note."), count)
         case (true, 1): String(localized: "One note links to it or to what it holds.")
         case (true, _): String(format: String(localized: "%lld notes link to it or to what it holds."), count)
         }
-        let own = if isFolder {
+        let own = if isFolder, let companion {
+            String(format: String(localized: "Its note “%@” moves with it, and the links in that note and in the folder are updated either way."),
+                   Self.shownName(companion))
+        } else if isFolder {
             String(localized: "The links in the notes it holds are updated either way.")
         } else if let companion {
             String(format: String(localized: "Its folder “%@” moves with it, and the links in both are updated either way."),
