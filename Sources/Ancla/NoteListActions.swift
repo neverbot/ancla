@@ -219,7 +219,8 @@ extension NoteWindowController {
     }
 
     /// Renames the item at `path` to the typed name. When other notes link to it, asks first whether their links
-    /// should follow.
+    /// should follow. A note and the folder named after it beside it are renamed together, whichever of them is
+    /// renamed; their links to each other always follow, and one Undo gives both their names back.
     func rename(_ path: String, isFolder: Bool, typed: String) {
         guard let workspace, let files = workspace.files else { return }
         let oldName = (path as NSString).lastPathComponent
@@ -239,6 +240,29 @@ extension NoteWindowController {
             return
         }
         let index = workspace.index
+        let plan: NoteMove
+        do {
+            let note = isFolder ? try NoteMove.companionNote(of: path, files: files) : path
+            let readmeOf = note.flatMap { note in index.flatMap { Self.folderOpening(note, in: $0) } }
+            plan = try NoteMove.plan(renaming: path, to: name, readmeOf: readmeOf, files: files)
+        } catch NoteMove.Problem.exists(let taken) {
+            showNameProblem(.exists, name: taken) { [weak self] in self?.beginRename(path, isFolder: isFolder, text: typed) }
+            return
+        } catch let problem as ItemName.Problem {
+            showNameProblem(problem, name: name) { [weak self] in self?.beginRename(path, isFolder: isFolder, text: typed) }
+            return
+        } catch {
+            showError(String(format: String(localized: "“%@” could not be renamed."), Self.shownName(path)), error)
+            return
+        }
+        if plan.move.items.count > 1 {
+            // A note and the folder named after it beside it get their new names together, as one change.
+            let companion = plan.move.items[1].path
+            askAboutLinks(plan, change: .rename) { [weak self] count in
+                self?.linkQuestion(for: path, isFolder: isFolder, companion: companion, count: count) ?? NSAlert()
+            }
+            return
+        }
         let rename = LinkRewriter.Rename(
             path: path, newName: name, readmeOf: isFolder ? nil : index.flatMap { Self.folderOpening(path, in: $0) })
         let sources = index.map { LinkRewriter.sources(in: $0, linkingTo: path) } ?? []
@@ -250,7 +274,7 @@ extension NoteWindowController {
             performRename(rename, updating: [])
             return
         }
-        let alert = linkQuestion(for: rename, isFolder: isFolder, count: linking.count)
+        let alert = linkQuestion(for: path, isFolder: isFolder, count: linking.count)
         window.makeKeyAndOrderFront(nil)
         alert.beginSheetModal(for: window) { [weak self] response in
             MainActor.assumeIsolated {
@@ -263,18 +287,33 @@ extension NoteWindowController {
         }
     }
 
-    /// The question asked before a rename when `count` notes link to the item.
-    func linkQuestion(for rename: LinkRewriter.Rename, isFolder: Bool, count: Int) -> NSAlert {
+    /// The question asked before a rename when `count` notes link to the item, or to `companion`, the folder renamed
+    /// with the note or the note renamed with the folder.
+    func linkQuestion(for path: String, isFolder: Bool, companion: String? = nil, count: Int) -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = String(format: String(localized: "Update the links to “%@”?"), Self.shownName(rename.path))
+        alert.messageText = String(format: String(localized: "Update the links to “%@”?"), Self.shownName(path))
         let links: String = switch (isFolder, count) {
+        case (false, 1) where companion != nil: String(localized: "One note links to it or to its folder.")
+        case (false, _) where companion != nil:
+            String(format: String(localized: "%lld notes link to it or to its folder."), count)
         case (false, 1): String(localized: "One note links to it.")
         case (false, _): String(format: String(localized: "%lld notes link to it."), count)
+        case (true, 1) where companion != nil: String(localized: "One note links to it, to what it holds or to its note.")
+        case (true, _) where companion != nil:
+            String(format: String(localized: "%lld notes link to it, to what it holds or to its note."), count)
         case (true, 1): String(localized: "One note links to it or to what it holds.")
         case (true, _): String(format: String(localized: "%lld notes link to it or to what it holds."), count)
         }
-        alert.informativeText = links + " "
+        var text = links + " "
             + String(localized: "Their links can point to the new name. Nothing else in those notes changes.")
+        if let companion {
+            text += " " + (isFolder
+                ? String(format: String(localized: "Its note “%@” is renamed with it, and the links in that note and in the folder are updated either way."),
+                         Self.shownName(companion))
+                : String(format: String(localized: "Its folder “%@” is renamed with it, and the links in both are updated either way."),
+                         Self.shownName(companion)))
+        }
+        alert.informativeText = text
         alert.addButton(withTitle: String(localized: "Update Links"))
         alert.addButton(withTitle: String(localized: "Don’t Update"))
         alert.addButton(withTitle: String(localized: "Cancel"))

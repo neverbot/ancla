@@ -1095,6 +1095,71 @@ enum SnapshotMode {
                   "list-rename-folder", "links into the folder follow it, a missing note's too")
             check(controller.panels.model.expanded.contains("manuals"), "list-rename-folder", "the folder stays open")
         },
+        note("list-rename-pair-question", window: { $0.window?.attachedSheet }, cleanup: { endSheet($0) }) {
+            controller in
+            await showListRow(controller, "guides/setup.md")
+            await addSetupFolder()
+            controller.rename("guides/setup.md", isFolder: false, typed: "planting")
+            await waitUntil { controller.window?.attachedSheet != nil }
+            check(controller.window?.attachedSheet != nil, "list-rename-pair-question", "renaming a linked pair asks first")
+            let text = controller.linkQuestion(
+                for: "guides/setup.md", isFolder: false, companion: "guides/setup", count: 1).informativeText
+            let expected = String(format: String(localized: "Its folder “%@” is renamed with it, and the links in both are updated either way."), "setup")
+            check(text.hasSuffix(expected), "list-rename-pair-question", "the question says the folder is renamed along")
+        },
+        note("list-rename-pair-refused", window: { $0.window?.attachedSheet }, cleanup: { controller in
+            endSheet(controller)
+            try? await Task.sleep(for: .milliseconds(200))
+            controller.panels.renameField?.finish(nil)
+        }) { controller in
+            await showListRow(controller, "guides/setup.md")
+            await addSetupFolder()
+            _ = try? workspace?.files?.createFolder("guides/Planting")
+            controller.rename("guides/setup.md", isFolder: false, typed: "planting")
+            await waitUntil { controller.window?.attachedSheet != nil }
+            check(read("guides/setup.md") != nil && read("guides/setup/tips.md") != nil, "list-rename-pair-refused",
+                  "a name taken for the folder renames neither")
+            check(read("guides/planting.md") == nil, "list-rename-pair-refused", "the note keeps its name")
+        },
+        note("list-rename-pair", "guides/setup.md") { controller in
+            await showListRow(controller, "guides/setup.md")
+            await addSetupFolder()
+            guard let files = workspace?.files,
+                  let plan = try? NoteMove.plan(renaming: "guides/setup.md", to: "planting.md", files: files)
+            else { return check(false, "list-rename-pair", "the rename has a plan") }
+            let count = plan.move.items.count
+            check(count == 2, "list-rename-pair", "the folder is renamed with the note")
+            let readme = read("readme.md") ?? ""
+            let note = read("guides/setup.md") ?? ""
+            let sources = workspace?.index.map { LinkRewriter.sources(in: $0, linkingTo: plan.move) } ?? []
+            controller.performMove(plan, updating: sources, change: .rename)
+            await waitUntil { controller.panels.model.node("guides/planting.md") != nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            let expected = readme.replacingOccurrences(
+                of: "(guides/setup.md#install)", with: "(guides/planting.md#install)")
+            check(read("readme.md") == expected && expected != readme, "list-rename-pair", "links to the note follow it")
+            check(read("guides/planting/tips.md") == "[back](../planting.md)\n", "list-rename-pair",
+                  "the folder's note links to the renamed note")
+            check(read("guides/planting.md") == note, "list-rename-pair", "the note keeps its bytes")
+            check(read("guides/setup.md") == nil && read("guides/setup/tips.md") == nil, "list-rename-pair",
+                  "the old names are gone")
+            check(controller.session.path == "guides/planting.md", "list-rename-pair", "the window follows its note")
+            check(!controller.session.isEdited, "list-rename-pair", "the note has no edits after the rename")
+            let undo = controller.editor.textView.undoManager
+            check(undo?.undoActionName == String(localized: "Rename"), "list-rename-pair", "Undo names the rename")
+            undo?.undo()
+            await waitUntil { controller.panels.model.node("guides/setup.md") != nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            check(read("readme.md") == readme && read("guides/setup/tips.md") == "[back](../setup.md)\n",
+                  "list-rename-pair", "one Undo gives both their names and the links back")
+            check(read("guides/planting.md") == nil, "list-rename-pair", "the new names are gone after Undo")
+            check(controller.session.path == "guides/setup.md", "list-rename-pair", "the window follows the Undo")
+            undo?.redo()
+            await waitUntil { controller.panels.model.node("guides/planting.md") != nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            check(read("guides/planting/tips.md") == "[back](../planting.md)\n" && read("readme.md") == expected,
+                  "list-rename-pair", "Redo renames both again")
+        },
         note("list-move-drop-folder", cleanup: { $0.panels.model.dragEnded() }) { controller in
             await showListRow(controller, "guides/setup.md")
             let model = controller.panels.model
@@ -1263,6 +1328,15 @@ enum SnapshotMode {
         }
         let hit = hosting.row(at: NSPoint(x: frame.midX, y: frame.midY))?.path
         check(hit == path, step, "a secondary click on the row of \(path) targets it")
+    }
+
+    /// Adds the folder named after `guides/setup.md` beside it, holding a note that links back to it, and waits
+    /// until the index knows that note.
+    private static func addSetupFolder() async {
+        _ = try? workspace?.files?.createFolder("guides/setup")
+        _ = try? workspace?.files?.create(Data("[back](../setup.md)\n".utf8), at: "guides/setup/tips.md")
+        workspace?.itemsChanged(["guides/setup", "guides/setup/tips.md"])
+        await waitUntil { workspace?.index?.notes["guides/setup/tips.md"] != nil }
     }
 
     private static func endSheet(_ controller: NoteWindowController) {

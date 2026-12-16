@@ -265,10 +265,15 @@ public enum LinkRewriter {
         let folded = target.map(RepositoryPath.fold)
         var newTarget = target
         var opensReadme = false
+        // An item that only changes the letter case of its name: its links are rewritten even where they read the
+        // same letter case aside.
+        var newCase = false
         for item in move.items {
             let path = RepositoryPath.components(item.path)
             if folded.count >= path.count, Array(folded.prefix(path.count)) == path.map(RepositoryPath.fold) {
-                newTarget = RepositoryPath.components(item.newPath) + target.dropFirst(path.count)
+                let newItemPath = RepositoryPath.components(item.newPath)
+                newTarget = newItemPath + target.dropFirst(path.count)
+                newCase = newItemPath != path && newItemPath.map(RepositoryPath.fold) == path.map(RepositoryPath.fold)
                 break
             }
             if let readme = item.readmeOf, folded == RepositoryPath.components(readme).map(RepositoryPath.fold) {
@@ -301,7 +306,7 @@ public enum LinkRewriter {
             // A note and its target moved together: the link reads the same from the new place.
             let before = Array(repeating: "..", count: oldFrom.count - oldCommon) + folded[oldCommon...]
             let after = Array(repeating: "..", count: from.count - common) + to[common...]
-            if before == after { return nil }
+            if before == after, !newCase { return nil }
             let parts = Array(repeating: "..", count: newFolder.count - common) + newTarget[common...].map(spelled)
             newPath = parts.isEmpty ? "." : parts.joined(separator: "/")
             if rawPath.hasPrefix("./"), parts.first != ".." { newPath = "./" + newPath }

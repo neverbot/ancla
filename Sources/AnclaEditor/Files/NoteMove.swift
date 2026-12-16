@@ -1,8 +1,8 @@
 import AnclaCore
 import Foundation
 
-/// A note or folder of the notes folder moving into another folder: where it may go, what moves along with it, and
-/// the record that takes the move back and makes it again.
+/// A note or folder of the notes folder moving into another folder, or getting a new name in its own: where it may
+/// go, what moves along with it, and the record that takes the move back and makes it again.
 public struct NoteMove: Sendable, Equatable {
     public enum Problem: Error, Equatable, Sendable {
         /// The item already sits in that folder.
@@ -79,6 +79,41 @@ public struct NoteMove: Sendable, Equatable {
             if isTaken(companionName, among: taken) { throw Problem.exists(companionName) }
             items.append(LinkRewriter.Move.Item(
                 path: companion, newPath: join(folder, companionName), readmeOf: readmeOf))
+        }
+        return NoteMove(move: LinkRewriter.Move(items))
+    }
+
+    /// The rename of the item at `path` to `name`, in the same folder: a move within its parent. A note's folder
+    /// named after it beside it gets the note's new name without its extension, and a folder's note named after
+    /// it gets the folder's new name followed by the note's own extension. When either new name cannot be used,
+    /// nothing is renamed. `readmeOf` is the folder whose links open the note that is renamed: the item itself, or
+    /// the note renamed with a folder. Throws `Problem.exists` for a name in use, letter case aside, unless it is the
+    /// item's own name; `ItemName.Problem` for another unusable name; or the error of reading a folder.
+    public static func plan(
+        renaming path: String, to name: String, readmeOf: String? = nil, files: RepositoryFiles
+    ) throws -> NoteMove {
+        let parent = ImagePlacement.parent(of: path)
+        let kind = try files.kind(of: path)
+        let siblings = try files.names(in: parent)
+        func check(_ name: String, current: String) throws {
+            switch ItemName.problem(name, siblings: siblings, current: current) {
+            case nil: return
+            case .exists: throw Problem.exists(name)
+            case let problem?: throw problem
+            }
+        }
+        try check(name, current: lastComponent(path))
+        let newPath = join(parent, name)
+        var items = [LinkRewriter.Move.Item(path: path, newPath: newPath, readmeOf: kind == .file ? readmeOf : nil)]
+        if kind == .file, let companion = try companionFolder(of: path, files: files),
+           let newCompanion = companionPath(of: newPath)
+        {
+            try check(lastComponent(newCompanion), current: lastComponent(companion))
+            items.append(LinkRewriter.Move.Item(path: companion, newPath: newCompanion))
+        } else if kind == .folder, let companion = try companionNote(of: path, files: files) {
+            let companionName = name + "." + (lastComponent(companion) as NSString).pathExtension
+            try check(companionName, current: lastComponent(companion))
+            items.append(LinkRewriter.Move.Item(path: companion, newPath: join(parent, companionName), readmeOf: readmeOf))
         }
         return NoteMove(move: LinkRewriter.Move(items))
     }
@@ -167,13 +202,23 @@ public struct NoteMove: Sendable, Equatable {
             var done: [LinkRewriter.Move.Item] = []
             do {
                 for item in move.items {
-                    try files.move(item.path, to: item.newPath)
+                    try NoteMove.place(item.path, at: item.newPath, files: files)
                     done.append(item)
                 }
             } catch {
-                for item in done.reversed() { try? files.move(item.newPath, to: item.path) }
+                for item in done.reversed() { try? NoteMove.place(item.newPath, at: item.path, files: files) }
                 throw error
             }
+        }
+    }
+
+    /// Moves the item at `path` to `newPath`. Within one folder this is a rename, which also takes a new spelling
+    /// of the same name's letter case.
+    private static func place(_ path: String, at newPath: String, files: RepositoryFiles) throws {
+        if ImagePlacement.parent(of: path) == ImagePlacement.parent(of: newPath) {
+            try files.rename(path, to: lastComponent(newPath))
+        } else {
+            try files.move(path, to: newPath)
         }
     }
 

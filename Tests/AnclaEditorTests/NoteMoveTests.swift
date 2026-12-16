@@ -238,4 +238,92 @@ import Testing
         try files.move("a.md", to: "real/a.md")
         #expect(text(files, "real/a.md") == "a")
     }
+
+    @Test func aNoteRenamesItsFolderAlong() throws {
+        let readme = "[b](garden/beans.md) [p](garden/beans/photo.png) [d](garden/beans/)\n"
+        let note = "[p](beans/photo.png) [n](./beans/notes.md) [home](../readme.md)\n"
+        let inside = "[up](../beans.md) [p](photo.png)\n"
+        let (temporary, files) = try folder([
+            "readme.md": readme, "garden/beans.md": note, "garden/beans/notes.md": inside,
+            "garden/beans/photo.png": "png",
+        ])
+        defer { temporary.remove() }
+        let plan = try NoteMove.plan(renaming: "garden/beans.md", to: "peas.md", files: files)
+        let paths = plan.move.items.map(\.newPath)
+        #expect(paths == ["garden/peas.md", "garden/peas"])
+        let record = try plan.run(
+            rewriting: ["readme.md", "garden/beans.md", "garden/beans/notes.md"], files: files)
+        #expect(text(files, "readme.md") == "[b](garden/peas.md) [p](garden/peas/photo.png) [d](garden/peas/)\n")
+        #expect(text(files, "garden/peas.md") == "[p](peas/photo.png) [n](./peas/notes.md) [home](../readme.md)\n")
+        #expect(text(files, "garden/peas/notes.md") == "[up](../peas.md) [p](photo.png)\n")
+        #expect(text(files, "garden/peas/photo.png") == "png")
+        #expect(text(files, "garden/beans.md") == nil)
+
+        let skipped = try record.undo(files: files)
+        #expect(skipped == 0)
+        #expect(text(files, "readme.md") == readme)
+        #expect(text(files, "garden/beans.md") == note)
+        #expect(text(files, "garden/beans/notes.md") == inside)
+        #expect(text(files, "garden/peas.md") == nil)
+
+        let again = try record.redo(files: files)
+        #expect(again == 0)
+        #expect(text(files, "garden/peas/notes.md") == "[up](../peas.md) [p](photo.png)\n")
+    }
+
+    @Test func aFolderRenamesItsNoteAlongKeepingItsExtension() throws {
+        let (temporary, files) = try folder([
+            "beans.markdown": "[x](beans/x.md)\n", "beans/x.md": "[up](../beans.markdown)\n",
+        ])
+        defer { temporary.remove() }
+        let plan = try NoteMove.plan(renaming: "beans", to: "peas", files: files)
+        let paths = plan.move.items.map(\.newPath)
+        #expect(paths == ["peas", "peas.markdown"])
+        _ = try plan.run(rewriting: ["beans.markdown", "beans/x.md"], files: files)
+        #expect(text(files, "peas.markdown") == "[x](peas/x.md)\n")
+        #expect(text(files, "peas/x.md") == "[up](../peas.markdown)\n")
+    }
+
+    @Test func aLoneItemRenamesAlone() throws {
+        let (temporary, files) = try folder(["beans.md": "", "Beans/x.md": "", "peas/x.md": ""])
+        defer { temporary.remove() }
+        let note = try NoteMove.plan(renaming: "beans.md", to: "corn.md", files: files)
+        let folder = try NoteMove.plan(renaming: "peas", to: "corn", files: files)
+        let noteCount = note.move.items.count
+        let folderCount = folder.move.items.count
+        #expect(noteCount == 1)
+        #expect(folderCount == 1)
+    }
+
+    @Test func aTakenOrUnusableNameForEitherRenamesNothing() throws {
+        let (temporary, files) = try folder([
+            "beans.md": "b", "beans/x.md": "x", "PEAS/y.md": "", "corn.md": "",
+            "rye.markdown": "", "rye/w.md": "",
+        ])
+        defer { temporary.remove() }
+        #expect(throws: NoteMove.Problem.exists("peas")) {
+            try NoteMove.plan(renaming: "beans.md", to: "peas.md", files: files)
+        }
+        #expect(throws: NoteMove.Problem.exists("corn.md")) {
+            try NoteMove.plan(renaming: "beans", to: "corn", files: files)
+        }
+        let long = String(repeating: "a", count: 250)
+        #expect(throws: ItemName.Problem.tooLong) { try NoteMove.plan(renaming: "rye", to: long, files: files) }
+        #expect(text(files, "beans.md") == "b")
+        #expect(text(files, "beans/x.md") == "x")
+    }
+
+    @Test func aPairTakesANewLetterCase() throws {
+        let (temporary, files) = try folder(["beans.md": "[x](beans/x.md)\n", "beans/x.md": "x"])
+        defer { temporary.remove() }
+        let plan = try NoteMove.plan(renaming: "beans.md", to: "Beans.md", files: files)
+        let record = try plan.run(rewriting: ["beans.md"], files: files)
+        let renamed = Set(try files.names(in: ""))
+        #expect(renamed == ["Beans.md", "Beans"])
+        #expect(text(files, "Beans.md") == "[x](Beans/x.md)\n")
+        _ = try record.undo(files: files)
+        let back = Set(try files.names(in: ""))
+        #expect(back == ["beans.md", "beans"])
+        #expect(text(files, "beans.md") == "[x](beans/x.md)\n")
+    }
 }
