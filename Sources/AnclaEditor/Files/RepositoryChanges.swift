@@ -223,13 +223,18 @@ public enum ItemName {
         return taken ? .exists : nil
     }
 
-    /// `base` with `fileExtension`, or followed by " 2", " 3"… until no name in `taken` matches it ignoring case.
-    public static func unique(_ base: String, fileExtension: String? = nil, among taken: [String]) -> String {
+    /// `base` with `fileExtension`, or followed by " 2", " 3"… until no name in `taken` matches it ignoring case,
+    /// and no name of `stems` matches it without its extension, ignoring case.
+    public static func unique(
+        _ base: String, fileExtension: String? = nil, among taken: [String], avoidingStems stems: [String] = []
+    ) -> String {
         let folded = Set(taken.map(fold))
+        let foldedStems = Set(stems.map(fold))
         func named(_ stem: String) -> String { fileExtension.map { stem + "." + $0 } ?? stem }
-        if !folded.contains(fold(named(base))) { return named(base) }
+        func isFree(_ stem: String) -> Bool { !folded.contains(fold(named(stem))) && !foldedStems.contains(fold(stem)) }
+        if isFree(base) { return named(base) }
         var number = 2
-        while folded.contains(fold(named("\(base) \(number)"))) { number += 1 }
+        while !isFree("\(base) \(number)") { number += 1 }
         return named("\(base) \(number)")
     }
 

@@ -378,4 +378,18 @@ import Testing
         _ = try plan.run(rewriting: ["readme.md"], files: files)
         #expect(text(files, "readme.md") == "[g](guides/intro.md) [h](guides/intro.md#top) [r](guides/intro.md)\n")
     }
+
+    @Test func newNamesNeverMakeAPair() throws {
+        let (temporary, files) = try folder([
+            "Untitled/x.md": "", "untitled 2.md": "", "untitled folder.md": "", "untitled folder 2/y.md": "",
+            "untitled folder 3.txt": "",
+        ])
+        defer { temporary.remove() }
+        let note = try NoteMove.newNoteName("Untitled", in: "", files: files)
+        #expect(note == "Untitled 3.md")
+        let folder = try NoteMove.newFolderName("untitled folder", in: "", files: files)
+        #expect(folder == "untitled folder 3")
+        let plain = try NoteMove.newNoteName("Untitled", in: "Untitled", files: files)
+        #expect(plain == "Untitled.md")
+    }
 }

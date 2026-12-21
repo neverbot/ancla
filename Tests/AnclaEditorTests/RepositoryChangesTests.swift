@@ -134,6 +134,10 @@ import Testing
         #expect(ItemName.unique("Untitled", fileExtension: "md", among: ["a.md"]) == "Untitled.md")
         #expect(ItemName.unique("Untitled", fileExtension: "md", among: ["untitled.md", "Untitled 2.md"]) == "Untitled 3.md")
         #expect(ItemName.unique("untitled folder", among: ["untitled folder"]) == "untitled folder 2")
+        let avoided = ItemName.unique("Untitled", fileExtension: "md", among: ["untitled"], avoidingStems: ["untitled"])
+        #expect(avoided == "Untitled 2.md")
+        let folder = ItemName.unique("new", among: ["new.md"], avoidingStems: ["New", "new 2"])
+        #expect(folder == "new 3")
     }
 
     @Test func copyNames() {

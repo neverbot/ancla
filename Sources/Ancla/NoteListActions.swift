@@ -132,12 +132,12 @@ extension NoteWindowController {
 
     // MARK: - New notes and folders
 
-    /// Makes an empty note in `folder`, shows it in this window and starts editing its name in the list.
+    /// Makes an empty note in `folder`, shows it in this window and starts editing its name in the list. Its name is
+    /// one no item of the folder has, and no folder beside it is named after it.
     func newNote(in folder: String) {
         guard let workspace, let files = workspace.files else { return }
         do {
-            let name = ItemName.unique(
-                String(localized: "Untitled"), fileExtension: "md", among: try files.names(in: folder))
+            let name = try NoteMove.newNoteName(String(localized: "Untitled"), in: folder, files: files)
             let path = Self.join(folder, name)
             try workspace.changingFiles { try files.create(Data(), at: path) }
             workspace.itemsChanged([path])
@@ -150,11 +150,12 @@ extension NoteWindowController {
         }
     }
 
-    /// Makes an empty folder in `folder` and starts editing its name in the list.
+    /// Makes an empty folder in `folder` and starts editing its name in the list. Its name is one no item of the
+    /// folder has, and no note beside it is named after it.
     func newFolder(in folder: String) {
         guard let workspace, let files = workspace.files else { return }
         do {
-            let name = ItemName.unique(String(localized: "untitled folder"), among: try files.names(in: folder))
+            let name = try NoteMove.newFolderName(String(localized: "untitled folder"), in: folder, files: files)
             let path = Self.join(folder, name)
             try workspace.changingFiles { try files.createFolder(path) }
             workspace.itemsChanged([path])

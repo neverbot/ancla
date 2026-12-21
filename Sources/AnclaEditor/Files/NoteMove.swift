@@ -118,6 +118,28 @@ public struct NoteMove: Sendable, Equatable {
         return NoteMove(move: LinkRewriter.Move(items))
     }
 
+    /// The name of a new note in `folder`: `base` with `fileExtension`, numbered when needed, taken by no item of the
+    /// folder and by no folder named like it without its extension, so the new note has no folder named after it.
+    /// Throws the error of reading the folder.
+    public static func newNoteName(
+        _ base: String, fileExtension: String = "md", in folder: String, files: RepositoryFiles
+    ) throws -> String {
+        let names = try files.names(in: folder)
+        let folders = names.filter { (try? files.kind(of: join(folder, $0))) == .folder }
+        return ItemName.unique(base, fileExtension: fileExtension, among: names, avoidingStems: folders)
+    }
+
+    /// The name of a new folder in `folder`: `base`, numbered when needed, taken by no item of the folder and by no
+    /// markdown note named like it followed by an extension, so the new folder has no note named after it. Throws
+    /// the error of reading the folder.
+    public static func newFolderName(_ base: String, in folder: String, files: RepositoryFiles) throws -> String {
+        let names = try files.names(in: folder)
+        let notes = names.filter { name in
+            LinkResolver.isMarkdown(name) && (try? files.kind(of: join(folder, name))) == .file
+        }
+        return ItemName.unique(base, among: names, avoidingStems: notes.map { ($0 as NSString).deletingPathExtension })
+    }
+
     /// The folder named after the note at `note`, beside it, when there is one with exactly that name. Throws the
     /// error of reading the note's folder.
     public static func companionFolder(of note: String, files: RepositoryFiles) throws -> String? {
