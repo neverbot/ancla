@@ -1,43 +1,15 @@
 import Foundation
 
-/// Rewrites the destinations of the links that point at a file or folder being renamed, and nothing else.
+/// Rewrites the destinations of the links that point at files or folders being renamed or moved, and nothing else.
 ///
-/// Only markdown link destinations change: inline links, images and link reference definitions. Within a destination
-/// only the path component that names the renamed item is replaced, so `./`, `../`, a leading `/`, a trailing `/`,
-/// `<…>` brackets, the `?query` and `#anchor`, and the percent-encoding of every other component stay as written.
+/// Only markdown link destinations change: inline links, images and link reference definitions. When items are only
+/// renamed, only the path component that names a renamed item is replaced within a destination, so `./`, `../`, a
+/// leading `/`, a trailing `/`, `<…>` brackets, the `?query` and `#anchor`, and the percent-encoding of every other
+/// component stay as written. Moved items get their links written from the note to their new place, keeping the
+/// brackets, the `?query` and `#anchor`, and the spelling of the names that stay.
 /// Wiki links and raw HTML are left as written. Links inside code spans and code blocks are not links and never
 /// change.
 public enum LinkRewriter {
-    /// A file or folder of the repository that gets a new name in the same folder.
-    public struct Rename: Sendable, Equatable {
-        /// The item's repository-relative path before the rename.
-        public let path: String
-        /// The item's new name, a single path component.
-        public let newName: String
-        /// The folder whose readme the item is, when links to that folder open it: such links get the new file
-        /// name appended, so they keep opening the same note. `""` is the repository root.
-        public let readmeOf: String?
-
-        public init(path: String, newName: String, readmeOf: String? = nil) {
-            self.path = path
-            self.newName = newName
-            self.readmeOf = readmeOf
-        }
-
-        /// The item's path after the rename.
-        public var newPath: String {
-            let parent = LinkResolver.folder(of: path)
-            return parent.isEmpty ? newName : parent + "/" + newName
-        }
-
-        /// Where `path`, a path of the repository before the rename, is after it.
-        public func moved(_ other: String) -> String {
-            if other == path { return newPath }
-            guard other.hasPrefix(path + "/") else { return other }
-            return newPath + other.dropFirst(path.count)
-        }
-    }
-
     /// Files and folders of the repository that move to new paths, in any folders, all at once.
     public struct Move: Sendable, Equatable {
         public struct Item: Sendable, Equatable {
@@ -74,6 +46,11 @@ public enum LinkRewriter {
                 if other.hasPrefix(item.path + "/") { return item.newPath + other.dropFirst(item.path.count) }
             }
             return other
+        }
+
+        /// True when every item keeps its folder and only gets a new name.
+        public var isRename: Bool {
+            !items.isEmpty && items.allSatisfy { LinkResolver.folder(of: $0.path) == LinkResolver.folder(of: $0.newPath) }
         }
 
         /// True when `other`, a path before the move, is one of the items or inside one.
@@ -113,30 +90,6 @@ public enum LinkRewriter {
             found.formUnion(sources(in: index, linkingTo: item.path).filter { !move.contains($0) })
         }
         return found.sorted()
-    }
-
-    /// The text of the note at `notePath` with the links to the renamed item rewritten, and how many destinations
-    /// changed. `notePath` is the note's path before the rename. Nil when `bytes` are not UTF-8 text.
-    public static func rewrite(
-        _ bytes: Data, notePath: String, rename: Rename, parser: MarkdownParser = MarkdownParser()
-    ) -> (bytes: Data, changes: Int)? {
-        // Decoding replaces invalid bytes, so a text that does not come back byte for byte is not UTF-8. A byte order
-        // mark stays in the string.
-        let text = SourceText(String(decoding: bytes, as: UTF8.self))
-        guard text.bytes.elementsEqual(bytes) else { return nil }
-        var edits: [(range: ByteRange, replacement: String)] = []
-        for range in destinations(in: parser.parse(text).root, text: text) {
-            let raw = text.substring(range)
-            if let replacement = rewritten(raw, from: notePath, rename: rename), replacement != raw {
-                edits.append((range, replacement))
-            }
-        }
-        guard !edits.isEmpty else { return (bytes, 0) }
-        var result = text.bytes
-        for edit in edits.sorted(by: { $0.range.start > $1.range.start }) {
-            result.replaceSubrange(edit.range.start..<edit.range.end, with: Array(edit.replacement.utf8))
-        }
-        return (Data(result), edits.count)
     }
 
     /// The notes whose links may point at `path` or into it: the sources of the index's inline, image and reference
@@ -180,9 +133,11 @@ public enum LinkRewriter {
         kind == .inline || kind == .image || kind == .reference
     }
 
-    /// `raw`, a destination as written in the note at `notePath`, pointing at the item's new place; nil when it does
-    /// not point at the item, or cannot be rewritten without changing more than one component.
-    static func rewritten(_ raw: String, from notePath: String, rename: Rename) -> String? {
+    /// `raw`, a destination as written in the note at `notePath` (its path before the rename), pointing at the new
+    /// name of the renamed item it reaches; nil when it reaches none, or cannot be rewritten without changing more
+    /// than one component. Every item keeps its folder: only the component that names it changes, the rest of the
+    /// destination stays as written. A link to a folder whose readme is renamed gets the readme's new name appended.
+    static func renamed(_ raw: String, from notePath: String, items: [Move.Item]) -> String? {
         guard case .local(let decoded, _) = LinkReference(destination: raw), !decoded.isEmpty else { return nil }
         var inner = Substring(raw)
         let bracketed = raw.count >= 2 && raw.hasPrefix("<") && raw.hasSuffix(">")
@@ -196,9 +151,10 @@ public enum LinkRewriter {
 
         var parts = rawPath.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false)
             .map { String(String.UnicodeScalarView($0)) }
-        let target = RepositoryPath.components(rename.path).map(RepositoryPath.fold)
+        let targets = items.map { RepositoryPath.components($0.path).map(RepositoryPath.fold) }
         var stack = RepositoryPath.isRooted(rawPath) ? [] : RepositoryPath.components(LinkResolver.folder(of: notePath))
-        var hit: Int?
+        // The last component of the link that names each item.
+        var hits: [Int: Int] = [:]
         for (position, part) in parts.enumerated() where !part.isEmpty {
             let name = decode(part)
             guard !RepositoryPath.containsSeparator(name) else { return nil }
@@ -209,21 +165,25 @@ public enum LinkRewriter {
                 continue
             }
             stack.append(name)
-            if stack.count == target.count, stack.map(RepositoryPath.fold) == target { hit = position }
+            let folded = stack.map(RepositoryPath.fold)
+            if let item = targets.firstIndex(of: folded) { hits[item] = position }
         }
         let folded = stack.map(RepositoryPath.fold)
         let encodesNonASCII = hasEncodedNonASCII(rawPath)
-        let newName = encode(rename.newName, bracketed: bracketed, nonASCII: encodesNonASCII)
+        func newName(_ item: Move.Item) -> String {
+            let name = RepositoryPath.components(item.newPath).last ?? item.newPath
+            return encode(name, bracketed: bracketed, nonASCII: encodesNonASCII)
+        }
         var newPath: String
-        if folded.count >= target.count, Array(folded.prefix(target.count)) == target {
-            // A link from inside the renamed folder that never names it needs no change.
-            guard let hit else { return nil }
-            parts[hit] = newName
+        if let item = targets.firstIndex(where: { folded.count >= $0.count && Array(folded.prefix($0.count)) == $0 }) {
+            // A link from inside a renamed folder that never names it needs no change.
+            guard let hit = hits[item] else { return nil }
+            parts[hit] = newName(items[item])
             newPath = parts.joined(separator: "/")
-        } else if let folder = rename.readmeOf,
-                  folded == RepositoryPath.components(folder).map(RepositoryPath.fold)
-        {
-            newPath = rawPath.unicodeScalars.last == "/" ? rawPath + newName : rawPath + "/" + newName
+        } else if let item = items.first(where: { item in
+            item.readmeOf.map { folded == RepositoryPath.components($0).map(RepositoryPath.fold) } ?? false
+        }) {
+            newPath = rawPath.unicodeScalars.last == "/" ? rawPath + newName(item) : rawPath + "/" + newName(item)
         } else {
             return nil
         }
@@ -235,6 +195,7 @@ public enum LinkRewriter {
     /// pointed before the move; nil when it needs no change or cannot be read as a path inside the repository.
     /// Components that keep their name keep their spelling; new ones are encoded in the style of the link.
     static func rewritten(_ raw: String, from notePath: String, move: Move) -> String? {
+        if move.isRename { return renamed(raw, from: notePath, items: move.items) }
         guard case .local(let decoded, _) = LinkReference(destination: raw), !decoded.isEmpty else { return nil }
         var inner = Substring(raw)
         let bracketed = raw.count >= 2 && raw.hasPrefix("<") && raw.hasSuffix(">")

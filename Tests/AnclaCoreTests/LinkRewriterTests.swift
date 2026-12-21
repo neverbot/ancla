@@ -3,16 +3,21 @@ import Foundation
 import Testing
 
 @Suite struct LinkRewriterTests {
-    /// The text of `note` at `notePath` after renaming, and the number of destinations changed.
+    /// The text of `note` at `notePath` after renaming the item at `path` to `name` in its folder, and the number of
+    /// destinations changed.
     private func rewrite(
         _ note: String, at notePath: String = "notes/source.md", _ path: String, to name: String,
         readmeOf: String? = nil
     ) -> (String, Int) {
-        let rename = LinkRewriter.Rename(path: path, newName: name, readmeOf: readmeOf)
-        guard let result = LinkRewriter.rewrite(Data(note.utf8), notePath: notePath, rename: rename) else {
-            return ("<not UTF-8>", -1)
-        }
+        let item = LinkRewriter.Move.Item(path: path, newPath: renamed(path, to: name), readmeOf: readmeOf)
+        guard let result = LinkRewriter.rewrite(Data(note.utf8), notePath: notePath, move: LinkRewriter.Move([item]))
+        else { return ("<not UTF-8>", -1) }
         return (String(decoding: result.bytes, as: UTF8.self), result.changes)
+    }
+
+    private func renamed(_ path: String, to name: String) -> String {
+        guard let slash = path.lastIndex(of: "/") else { return name }
+        return String(path[...slash]) + name
     }
 
     @Test func bareAndDotSlashLinksKeepTheirStyle() {
@@ -98,6 +103,44 @@ import Testing
         #expect(count == 4)
     }
 
+    @Test func pathsThatClimbAndComeBackKeepTheirShape() {
+        let note = "[a](../notes/target.md) [b](./../notes/./target.md) [c](sub/../target.md) [d](notes//x.md)\n"
+        let (text, count) = rewrite(note, "notes/target.md", to: "new.md")
+        #expect(text == "[a](../notes/new.md) [b](./../notes/./new.md) [c](sub/../new.md) [d](notes//x.md)\n")
+        #expect(count == 3)
+    }
+
+    @Test func linksFromInsideARenamedFolderNamingItFollow() {
+        let note = "[a](../guides/deep/x.md) [b](../guides/../guides/y.md) [c](./../guides)\n"
+        let (text, count) = rewrite(note, at: "guides/deep/setup.md", "guides", to: "manuals")
+        #expect(text == note)
+        #expect(count == 0)
+        let (inner, innerCount) = rewrite(note, at: "guides/setup.md", "guides", to: "manuals")
+        #expect(inner == "[a](../manuals/deep/x.md) [b](../guides/../manuals/y.md) [c](./../manuals)\n")
+        #expect(innerCount == 3)
+    }
+
+    @Test func aRenamedNoteRewritesItsOwnLinksToItself() {
+        let note = "[top](target.md#top) [here](./target.md) [anchor](#top)\n"
+        let (text, count) = rewrite(note, at: "notes/target.md", "notes/target.md", to: "new.md")
+        #expect(text == "[top](new.md#top) [here](./new.md) [anchor](#top)\n")
+        #expect(count == 2)
+    }
+
+    @Test func rootFolderLinksOpeningARenamedReadme() {
+        let note = "[a](/) [b](./) [c](../)\n"
+        let (text, count) = rewrite(note, at: "notes/source.md", "readme.md", to: "home.md", readmeOf: "")
+        #expect(text == "[a](/home.md) [b](./) [c](../home.md)\n")
+        #expect(count == 2)
+    }
+
+    @Test func aNewLetterCaseIsWritten() {
+        let note = "[a](target.md) [b](../notes/TARGET.md#x) [c](targets.md)\n"
+        let (text, count) = rewrite(note, "notes/target.md", to: "Target.md")
+        #expect(text == "[a](Target.md) [b](../notes/Target.md#x) [c](targets.md)\n")
+        #expect(count == 2)
+    }
+
     @Test func letterCaseMismatchesAreFollowed() {
         let (text, _) = rewrite("[a](Target.md)\n", "notes/target.md", to: "new.md")
         #expect(text == "[a](new.md)\n")
@@ -125,17 +168,19 @@ import Testing
     }
 
     @Test func notUTF8IsRefused() {
-        let rename = LinkRewriter.Rename(path: "notes/target.md", newName: "new.md")
-        let result = LinkRewriter.rewrite(Data([0x5B, 0xFF, 0x5D]), notePath: "notes/source.md", rename: rename)
+        let move = LinkRewriter.Move([.init(path: "notes/target.md", newPath: "notes/new.md")])
+        let result = LinkRewriter.rewrite(Data([0x5B, 0xFF, 0x5D]), notePath: "notes/source.md", move: move)
         #expect(result == nil)
     }
 
     @Test func movedPaths() {
-        let rename = LinkRewriter.Rename(path: "a/b", newName: "c")
-        #expect(rename.newPath == "a/c")
+        let rename = LinkRewriter.Move([.init(path: "a/b", newPath: "a/c")])
+        #expect(rename.isRename)
         #expect(rename.moved("a/b/x.md") == "a/c/x.md")
         #expect(rename.moved("a/bx.md") == "a/bx.md")
         #expect(rename.moved("a/b") == "a/c")
+        let move = LinkRewriter.Move([.init(path: "a/b", newPath: "c/b")])
+        #expect(!move.isRename)
     }
 
     @Test func sourcesAndLinkingNotes() throws {

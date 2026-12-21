@@ -326,4 +326,56 @@ import Testing
         #expect(back == ["beans.md", "beans"])
         #expect(text(files, "beans.md") == "[x](beans/x.md)\n")
     }
+
+    @Test func aLoneNoteRenameIsUndoneAndRedone() throws {
+        let readme = "[a](guides/setup.md#install) [b](<./guides/setup.md>) [c](/guides/setup.md?x=1)\n"
+        let setup = "[self](setup.md#top) [tips](tips.md)\n"
+        let tips = "[back](../guides/setup.md) [s](setup.md)\n"
+        let (temporary, files) = try folder(["readme.md": readme, "guides/setup.md": setup, "guides/tips.md": tips])
+        defer { temporary.remove() }
+        let plan = try NoteMove.plan(renaming: "guides/setup.md", to: "planting notes.md", files: files)
+        let count = plan.move.items.count
+        #expect(count == 1)
+        let record = try plan.run(rewriting: ["readme.md", "guides/setup.md", "guides/tips.md"], files: files)
+        let renamedReadme = "[a](guides/planting%20notes.md#install) [b](<./guides/planting notes.md>) "
+            + "[c](/guides/planting%20notes.md?x=1)\n"
+        #expect(text(files, "readme.md") == renamedReadme)
+        #expect(text(files, "guides/planting notes.md") == "[self](planting%20notes.md#top) [tips](tips.md)\n")
+        #expect(text(files, "guides/tips.md") == "[back](../guides/planting%20notes.md) [s](planting%20notes.md)\n")
+        #expect(text(files, "guides/setup.md") == nil)
+
+        let skipped = try record.undo(files: files)
+        #expect(skipped == 0)
+        #expect(text(files, "readme.md") == readme)
+        #expect(text(files, "guides/setup.md") == setup)
+        #expect(text(files, "guides/tips.md") == tips)
+        #expect(text(files, "guides/planting notes.md") == nil)
+
+        let again = try record.redo(files: files)
+        #expect(again == 0)
+        #expect(text(files, "readme.md") == renamedReadme)
+    }
+
+    @Test func aLoneFolderRenameRewritesLinksNamingItFromInside() throws {
+        let readme = "[s](guides/setup.md) [g](guides/)\n"
+        let setup = "[t](tips.md) [named](../guides/tips.md) [home](../readme.md)\n"
+        let (temporary, files) = try folder(["readme.md": readme, "guides/setup.md": setup, "guides/tips.md": ""])
+        defer { temporary.remove() }
+        let plan = try NoteMove.plan(renaming: "guides", to: "manuals", files: files)
+        let record = try plan.run(rewriting: ["readme.md", "guides/setup.md", "guides/tips.md"], files: files)
+        #expect(text(files, "readme.md") == "[s](manuals/setup.md) [g](manuals/)\n")
+        #expect(text(files, "manuals/setup.md") == "[t](tips.md) [named](../manuals/tips.md) [home](../readme.md)\n")
+        _ = try record.undo(files: files)
+        #expect(text(files, "readme.md") == readme)
+        #expect(text(files, "guides/setup.md") == setup)
+    }
+
+    @Test func aRenamedReadmeKeepsFolderLinksOpeningIt() throws {
+        let readme = "[g](guides/) [h](guides#top) [r](guides/readme.md)\n"
+        let (temporary, files) = try folder(["readme.md": readme, "guides/readme.md": "", "guides/x.md": ""])
+        defer { temporary.remove() }
+        let plan = try NoteMove.plan(renaming: "guides/readme.md", to: "intro.md", readmeOf: "guides", files: files)
+        _ = try plan.run(rewriting: ["readme.md"], files: files)
+        #expect(text(files, "readme.md") == "[g](guides/intro.md) [h](guides/intro.md#top) [r](guides/intro.md)\n")
+    }
 }

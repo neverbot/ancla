@@ -220,7 +220,7 @@ extension NoteWindowController {
 
     /// Renames the item at `path` to the typed name. When other notes link to it, asks first whether their links
     /// should follow. A note and the folder named after it beside it are renamed together, whichever of them is
-    /// renamed; their links to each other always follow, and one Undo gives both their names back.
+    /// renamed, and their links to each other always follow. One Undo gives back every name and link it changed.
     func rename(_ path: String, isFolder: Bool, typed: String) {
         guard let workspace, let files = workspace.files else { return }
         let oldName = (path as NSString).lastPathComponent
@@ -255,35 +255,9 @@ extension NoteWindowController {
             showError(String(format: String(localized: "“%@” could not be renamed."), Self.shownName(path)), error)
             return
         }
-        if plan.move.items.count > 1 {
-            // A note and the folder named after it beside it get their new names together, as one change.
-            let companion = plan.move.items[1].path
-            askAboutLinks(plan, change: .rename) { [weak self] count in
-                self?.linkQuestion(for: path, isFolder: isFolder, companion: companion, count: count) ?? NSAlert()
-            }
-            return
-        }
-        let rename = LinkRewriter.Rename(
-            path: path, newName: name, readmeOf: isFolder ? nil : index.flatMap { Self.folderOpening(path, in: $0) })
-        let sources = index.map { LinkRewriter.sources(in: $0, linkingTo: path) } ?? []
-        let linking = sources.filter { source in
-            guard let bytes = try? files.read(source) else { return false }
-            return (LinkRewriter.rewrite(bytes, notePath: source, rename: rename)?.changes ?? 0) > 0
-        }
-        guard !linking.isEmpty, let window else {
-            performRename(rename, updating: [])
-            return
-        }
-        let alert = linkQuestion(for: path, isFolder: isFolder, count: linking.count)
-        window.makeKeyAndOrderFront(nil)
-        alert.beginSheetModal(for: window) { [weak self] response in
-            MainActor.assumeIsolated {
-                switch response {
-                case .alertFirstButtonReturn: self?.performRename(rename, updating: linking)
-                case .alertSecondButtonReturn: self?.performRename(rename, updating: [])
-                default: break
-                }
-            }
+        let companion = plan.move.items.count > 1 ? plan.move.items[1].path : nil
+        askAboutLinks(plan, change: .rename) { [weak self] count in
+            self?.linkQuestion(for: path, isFolder: isFolder, companion: companion, count: count) ?? NSAlert()
         }
     }
 
@@ -312,56 +286,14 @@ extension NoteWindowController {
                          Self.shownName(companion))
                 : String(format: String(localized: "Its folder “%@” is renamed with it, and the links in both are updated either way."),
                          Self.shownName(companion)))
+        } else if isFolder {
+            text += " " + String(localized: "The links in the notes it holds are updated either way.")
         }
         alert.informativeText = text
         alert.addButton(withTitle: String(localized: "Update Links"))
         alert.addButton(withTitle: String(localized: "Don’t Update"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         return alert
-    }
-
-    /// Renames the item, after writing every note's edits, then rewrites the links in `sources` (paths before the
-    /// rename). Windows showing the item, or notes inside it, follow it.
-    func performRename(_ rename: LinkRewriter.Rename, updating sources: [String]) {
-        guard let workspace, let files = workspace.files else { return }
-        guard workspace.saveAllNotes() else { return }
-        do {
-            try workspace.changingFiles { try files.rename(rename.path, to: rename.newName) }
-        } catch {
-            showError(String(format: String(localized: "“%@” could not be renamed."), Self.shownName(rename.path)), error)
-            return
-        }
-        workspace.itemsMoved(rename.moved)
-        var changed = [rename.path, rename.newPath]
-        var failed = 0
-        let parser = MarkdownParser()
-        workspace.changingFiles {
-            for source in sources {
-                let path = rename.moved(source)
-                do {
-                    let bytes = try files.read(path)
-                    guard let result = LinkRewriter.rewrite(bytes, notePath: source, rename: rename, parser: parser) else {
-                        failed += 1
-                        continue
-                    }
-                    guard result.changes > 0 else { continue }
-                    try files.write(result.bytes, to: path)
-                    changed.append(path)
-                } catch {
-                    failed += 1
-                }
-            }
-        }
-        workspace.itemsChanged(changed)
-        if failed > 0, let window {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = String(localized: "Some links still point to the old name.")
-            alert.informativeText = failed == 1
-                ? String(localized: "One note could not be read or written, so its links were not updated.")
-                : String(format: String(localized: "%lld notes could not be read or written, so their links were not updated."), failed)
-            alert.beginSheetModal(for: window) { _ in }
-        }
     }
 
     /// The window follows a rename or move of its note or of a folder holding it; its history and open folders

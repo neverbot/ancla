@@ -1068,9 +1068,11 @@ enum SnapshotMode {
         note("list-rename-links", "guides/setup.md") { controller in
             await showListRow(controller, "guides/setup.md")
             let before = read("readme.md") ?? ""
-            let rename = LinkRewriter.Rename(path: "guides/setup.md", newName: "planting.md")
-            let sources = workspace?.index.map { LinkRewriter.sources(in: $0, linkingTo: rename.path) } ?? []
-            controller.performRename(rename, updating: sources)
+            guard let files = workspace?.files,
+                  let plan = try? NoteMove.plan(renaming: "guides/setup.md", to: "planting.md", files: files)
+            else { return check(false, "list-rename-links", "the rename has a plan") }
+            let sources = workspace?.index.map { LinkRewriter.sources(in: $0, linkingTo: plan.move) } ?? []
+            controller.performMove(plan, updating: sources, change: .rename)
             await waitUntil { controller.panels.model.node("guides/planting.md") != nil }
             try? await Task.sleep(for: .milliseconds(300))
             let after = read("readme.md") ?? ""
@@ -1081,12 +1083,28 @@ enum SnapshotMode {
             check(controller.session.path == "guides/planting.md", "list-rename-links", "the window follows its note")
             check(controller.window?.title == "planting.md", "list-rename-links", "the title follows")
             check(!controller.session.isEdited, "list-rename-links", "the note has no edits after the rename")
+            let undo = controller.editor.textView.undoManager
+            check(undo?.undoActionName == String(localized: "Rename"), "list-rename-links", "Undo names the rename")
+            undo?.undo()
+            await waitUntil { controller.panels.model.node("guides/setup.md") != nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            check(read("readme.md") == before && read("guides/planting.md") == nil, "list-rename-links",
+                  "Undo gives the note its name and the links back")
+            check(controller.session.path == "guides/setup.md", "list-rename-links", "the window follows the Undo")
+            undo?.redo()
+            await waitUntil { controller.panels.model.node("guides/planting.md") != nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            check(read("readme.md") == expected && read("guides/setup.md") == nil, "list-rename-links",
+                  "Redo renames it again")
         },
         note("list-rename-folder", "guides/setup.md") { controller in
             await showListRow(controller, "guides/setup.md")
-            let rename = LinkRewriter.Rename(path: "guides", newName: "manuals")
-            let sources = workspace?.index.map { LinkRewriter.sources(in: $0, linkingTo: rename.path) } ?? []
-            controller.performRename(rename, updating: sources)
+            let before = read("links.md") ?? ""
+            guard let files = workspace?.files,
+                  let plan = try? NoteMove.plan(renaming: "guides", to: "manuals", files: files)
+            else { return check(false, "list-rename-folder", "the rename has a plan") }
+            let sources = workspace?.index.map { LinkRewriter.sources(in: $0, linkingTo: plan.move) } ?? []
+            controller.performMove(plan, updating: sources, change: .rename)
             await waitUntil { controller.panels.model.node("manuals/setup.md") != nil }
             try? await Task.sleep(for: .milliseconds(300))
             check(controller.session.path == "manuals/setup.md", "list-rename-folder", "the window follows the folder")
@@ -1094,6 +1112,16 @@ enum SnapshotMode {
             check(links.contains("(manuals/setup.md#install)") && links.contains("(manuals/water.md)"),
                   "list-rename-folder", "links into the folder follow it, a missing note's too")
             check(controller.panels.model.expanded.contains("manuals"), "list-rename-folder", "the folder stays open")
+            let undo = controller.editor.textView.undoManager
+            check(undo?.undoActionName == String(localized: "Rename"), "list-rename-folder", "Undo names the rename")
+            undo?.undo()
+            await waitUntil { controller.panels.model.node("guides/setup.md") != nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            check(read("links.md") == before && controller.session.path == "guides/setup.md", "list-rename-folder",
+                  "Undo gives the folder its name and the links back")
+            undo?.redo()
+            await waitUntil { controller.panels.model.node("manuals/setup.md") != nil }
+            check(controller.session.path == "manuals/setup.md", "list-rename-folder", "Redo renames it again")
         },
         note("list-rename-pair-question", window: { $0.window?.attachedSheet }, cleanup: { endSheet($0) }) {
             controller in
