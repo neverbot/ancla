@@ -37,6 +37,7 @@ Ancla is a macOS app for writing notes as plain markdown files in a folder. Each
 
 | Keys | Action |
 |---|---|
+| ⌘N | New note in the folder of the note shown |
 | ⌘O | Open a folder |
 | ⌘P | Quick open |
 | ⌘S | Save: write the notes, record the changes, send them to the remote |
@@ -50,6 +51,27 @@ Ancla is a macOS app for writing notes as plain markdown files in a folder. Each
 | ⌘F, ⌘G, ⇧⌘G, ⌘E | Find, find next, find previous, use selection for find |
 | ⌘, | Settings |
 | ⌃⌘F | Full screen |
+
+The Format menu writes markdown around the selection, or around the word at the caret, and on every selected line. Inline styles, links, lists and quotes come off when given again. One ⌘Z undoes each command.
+
+| Keys | Format |
+|---|---|
+| ⌘B | Bold, `**text**` |
+| ⌘I | Italic, `*text*` |
+| ⇧⌘X | Strikethrough, `~~text~~` |
+| ⇧⌘C | Inline code, `` `text` `` |
+| ⌘K | Link, `[text]()`, with the caret in the parentheses; inside a link, keeps only its text |
+| ⌥⌘1 to ⌥⌘6 | Heading 1 to 6 |
+| ⌥⌘0 | Paragraph |
+| ⇧⌘7 | Numbered list |
+| ⇧⌘8 | Bulleted list |
+| ⌘↩ | Task: makes the line a task, or checks and unchecks it |
+| ⇧⌘9 | Quote |
+| ⌥⌘C | Code block |
+| Tab / ⇧Tab in a list | Indent / outdent the item |
+| ⌥⌘↑ / ⌥⌘↓ | Move the line up / down |
+
+Every command is in a menu, so its shortcut can be changed in System Settings › Keyboard › Keyboard Shortcuts › App Shortcuts.
 
 ## Saving and syncing
 
