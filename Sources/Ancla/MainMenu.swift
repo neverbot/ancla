@@ -28,6 +28,8 @@ enum MainMenu {
         app.addItem(withTitle: String(localized: "Quit Ancla"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = submenu(main, String(localized: "File"))
+        item(file, String(localized: "New Note"), #selector(AppDelegate.newNote(_:)), "n", target)
+        file.addItem(.separator())
         item(file, String(localized: "Open Folder…"), #selector(AppDelegate.openFolder(_:)), "o", target)
         item(file, String(localized: "Quick Open…"), #selector(AppDelegate.quickOpen(_:)), "p", target)
         file.addItem(.separator())
@@ -73,6 +75,8 @@ enum MainMenu {
             withTitle: String(localized: "Check Spelling While Typing"),
             action: #selector(NSTextView.toggleContinuousSpellChecking(_:)), keyEquivalent: "")
 
+        buildFormat(submenu(main, String(localized: "Format")))
+
         let view = submenu(main, String(localized: "View"))
         item(view, String(localized: "Note List"), #selector(AppDelegate.toggleNoteList(_:)), "1", target)
         item(view, String(localized: "Backlinks"), #selector(AppDelegate.toggleBacklinks(_:)), "2", target)
@@ -111,6 +115,46 @@ enum MainMenu {
         NSApp.helpMenu = submenu(main, String(localized: "Help"))
 
         return main
+    }
+
+    /// The markdown commands, sent to the text view that has the keyboard.
+    private static func buildFormat(_ menu: NSMenu) {
+        typealias Text = EditorTextView
+        format(menu, String(localized: "Bold"), #selector(Text.formatBold(_:)), "b")
+        format(menu, String(localized: "Italic"), #selector(Text.formatItalic(_:)), "i")
+        format(menu, String(localized: "Strikethrough"), #selector(Text.formatStrikethrough(_:)), "x", [.command, .shift])
+        format(menu, String(localized: "Inline Code"), #selector(Text.formatInlineCode(_:)), "c", [.command, .shift])
+        format(menu, String(localized: "Link"), #selector(Text.formatLink(_:)), "k")
+        menu.addItem(.separator())
+        format(menu, String(localized: "Paragraph"), #selector(Text.formatHeading(_:)), "0", [.command, .option])
+        for level in 1...6 {
+            let title = String(format: String(localized: "Heading %lld"), level)
+            let item = format(menu, title, #selector(Text.formatHeading(_:)), "\(level)", [.command, .option])
+            item.tag = level
+        }
+        menu.addItem(.separator())
+        format(menu, String(localized: "Numbered List"), #selector(Text.formatNumberedList(_:)), "7", [.command, .shift])
+        format(menu, String(localized: "Bulleted List"), #selector(Text.formatBulletedList(_:)), "8", [.command, .shift])
+        format(menu, String(localized: "Toggle Task"), #selector(Text.formatToggleTask(_:)), "\r")
+        format(menu, String(localized: "Quote"), #selector(Text.formatQuote(_:)), "9", [.command, .shift])
+        format(menu, String(localized: "Code Block"), #selector(Text.formatCodeBlock(_:)), "c", [.command, .option])
+        menu.addItem(.separator())
+        format(menu, String(localized: "Indent"), #selector(Text.formatIndent(_:)), "")
+        format(menu, String(localized: "Outdent"), #selector(Text.formatOutdent(_:)), "")
+        let up = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
+        let down = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!))
+        format(menu, String(localized: "Move Line Up"), #selector(Text.formatMoveLineUp(_:)), up, [.command, .option])
+        format(menu, String(localized: "Move Line Down"), #selector(Text.formatMoveLineDown(_:)), down, [.command, .option])
+    }
+
+    @discardableResult
+    private static func format(
+        _ menu: NSMenu, _ title: String, _ action: Selector, _ key: String,
+        _ modifiers: NSEvent.ModifierFlags = .command
+    ) -> NSMenuItem {
+        let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+        item.keyEquivalentModifierMask = modifiers
+        return item
     }
 
     private static func submenu(_ main: NSMenu, _ title: String) -> NSMenu {

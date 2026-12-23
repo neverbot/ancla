@@ -91,6 +91,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if settings == nil { settings = SettingsWindowController(workspace: workspace) }
         settings?.showWindow(nil)
     }
+    @objc func newNote(_ sender: Any?) {
+        keyNoteWindow?.newNoteBesideCurrent()
+    }
     @objc func openFolder(_ sender: Any?) {
         workspace.presentOpenPanel()
     }
@@ -132,6 +135,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         switch item.action {
         case #selector(openFolder(_:)):
             return true
+        case #selector(newNote(_:)):
+            return keyNoteWindow?.canMakeNote ?? false
         case #selector(saveNote(_:)):
             return keyNoteWindow.map { !$0.session.isReadOnly } ?? false
         case #selector(syncNow(_:)):

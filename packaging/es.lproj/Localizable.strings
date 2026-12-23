@@ -47,6 +47,22 @@
 "Zoom" = "Zoom";
 "Bring All to Front" = "Traer todo al frente";
 "Help" = "Ayuda";
+"Format" = "Formato";
+"Bold" = "Negrita";
+"Italic" = "Cursiva";
+"Strikethrough" = "Tachado";
+"Inline Code" = "Código en línea";
+"Link" = "Enlace";
+"Paragraph" = "Párrafo";
+"Heading %lld" = "Encabezado %lld";
+"Numbered List" = "Lista numerada";
+"Bulleted List" = "Lista con viñetas";
+"Quote" = "Cita";
+"Code Block" = "Bloque de código";
+"Indent" = "Aumentar sangría";
+"Outdent" = "Reducir sangría";
+"Move Line Up" = "Subir línea";
+"Move Line Down" = "Bajar línea";
 
 /* Welcome */
 "Open a folder of notes to begin." = "Abre una carpeta de notas para empezar.";

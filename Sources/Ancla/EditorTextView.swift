@@ -27,6 +27,14 @@ final class EditorTextView: NSTextView {
         breakLine(#selector(insertLineBreak(_:)))
     }
 
+    override func insertTab(_ sender: Any?) {
+        if !listIndent(outdent: false) { super.insertTab(sender) }
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        if !listIndent(outdent: true) { super.insertBacktab(sender) }
+    }
+
     private func breakLine(_ command: Selector) {
         let text = LineBreakCommand.text(for: NSStringFromSelector(command), in: lineEnding) ?? lineEnding.rawValue
         insertText(text, replacementRange: selectedRange())
@@ -54,8 +62,11 @@ final class EditorTextView: NSTextView {
         return true
     }
 
-    /// Paste is available for images too.
+    /// Paste is available for images too. The Format menu's commands need a note that can be edited.
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if let action = item.action, Self.formatActions.contains(action) {
+            return isEditable && !hasMarkedText()
+        }
         if item.action == #selector(paste(_:)), isEditable, onImages != nil,
            PasteboardImages.offersImages(NSPasteboard.general)
         {

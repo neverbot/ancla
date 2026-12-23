@@ -64,7 +64,7 @@ enum SnapshotMode {
     }
 
     static var steps: [Step] {
-        start + editing + blocks + frames + tables + math + scrolling + source + links + panels + noteList + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
+        start + editing + formatting + blocks + frames + tables + math + scrolling + source + links + panels + noteList + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
             + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (memoryNote != nil ? [memory] : [])
@@ -168,6 +168,122 @@ enum SnapshotMode {
             print("snapshot: note-crlf: a typed newline is CRLF \(after == before + 1)")
         },
     ] }
+
+    /// The Format menu and File ▸ New Note: their items and keys, and their commands on a synthetic note, undone.
+    private static var formatting: [Step] { [
+        note("format-menu", snaps: false) { controller in
+            let menus = NSApp.mainMenu?.items.compactMap(\.submenu) ?? []
+            let items = menus.flatMap(\.items)
+            typealias Text = EditorTextView
+            let option: NSEvent.ModifierFlags = [.command, .option]
+            let shift: NSEvent.ModifierFlags = [.command, .shift]
+            let up = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
+            let down = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!))
+            var expected: [(Selector, String, NSEvent.ModifierFlags, Int)] = [
+                (#selector(Text.formatBold(_:)), "b", .command, 0),
+                (#selector(Text.formatItalic(_:)), "i", .command, 0),
+                (#selector(Text.formatStrikethrough(_:)), "x", shift, 0),
+                (#selector(Text.formatInlineCode(_:)), "c", shift, 0),
+                (#selector(Text.formatCodeBlock(_:)), "c", option, 0),
+                (#selector(Text.formatLink(_:)), "k", .command, 0),
+                (#selector(Text.formatNumberedList(_:)), "7", shift, 0),
+                (#selector(Text.formatBulletedList(_:)), "8", shift, 0),
+                (#selector(Text.formatQuote(_:)), "9", shift, 0),
+                (#selector(Text.formatToggleTask(_:)), "\r", .command, 0),
+                (#selector(Text.formatIndent(_:)), "", .command, 0),
+                (#selector(Text.formatOutdent(_:)), "", .command, 0),
+                (#selector(Text.formatMoveLineUp(_:)), up, option, 0),
+                (#selector(Text.formatMoveLineDown(_:)), down, option, 0),
+                (#selector(AppDelegate.newNote(_:)), "n", .command, 0),
+            ]
+            for level in 0...6 { expected.append((#selector(Text.formatHeading(_:)), "\(level)", option, level)) }
+            for (action, key, modifiers, tag) in expected {
+                let item = items.first { $0.action == action && $0.tag == tag }
+                let keyed = item.map {
+                    $0.keyEquivalent == key && $0.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == modifiers
+                } ?? false
+                check(keyed, "format-menu", "\(NSStringFromSelector(action)) \(tag) is \"\(item?.title ?? "missing")\" with its key")
+            }
+            let format = NSApp.mainMenu?.items.first { $0.submenu?.items.contains { $0.action == #selector(Text.formatBold(_:)) } == true }
+            let titles = NSApp.mainMenu?.items.map(\.title) ?? []
+            print("snapshot: format-menu: menus \(titles.joined(separator: " | "))")
+            print("snapshot: format-menu: \(format?.submenu?.items.map { $0.isSeparatorItem ? "—" : $0.title }.joined(separator: " | ") ?? "none")")
+            let index = titles.firstIndex(of: format?.title ?? "")
+            check(index != nil && index == titles.firstIndex(of: String(localized: "Edit")).map { $0 + 1 }, "format-menu", "Format follows Edit")
+            if Bundle.main.preferredLocalizations.first == "es" {
+                check(format?.title == "Formato", "format-menu", "the menu is in Spanish")
+                let bold = items.first { $0.action == #selector(Text.formatBold(_:)) }?.title
+                let heading = items.first { $0.action == #selector(Text.formatHeading(_:)) && $0.tag == 2 }?.title
+                check(bold == "Negrita" && heading == "Encabezado 2", "format-menu", "its items are in Spanish")
+            }
+            let textView = controller.editor.textView
+            let formatItems = format?.submenu?.items.filter { !$0.isSeparatorItem } ?? []
+            check(!formatItems.isEmpty && formatItems.allSatisfy { textView.validateUserInterfaceItem($0) }, "format-menu",
+                  "every item is enabled in an editable note")
+            textView.isEditable = false
+            check(formatItems.allSatisfy { !textView.validateUserInterfaceItem($0) }, "format-menu",
+                  "every item is disabled in a read-only note")
+            textView.isEditable = true
+        },
+        note("format-apply", cleanup: { controller in
+            let textView = controller.editor.textView
+            for _ in 0..<formatUndoSteps { textView.undoManager?.undo() }
+            await settle(controller.editor)
+            check(textView.string == formatSample, "format-apply", "undoing every command gives the text back")
+        }) { controller in
+            let textView = controller.editor.textView
+            textView.setSelectedRange(NSRange(location: 0, length: (textView.string as NSString).length))
+            textView.insertText(formatSample, replacementRange: textView.selectedRange())
+            textView.undoManager?.removeAllActions()
+            await settle(controller.editor)
+            @MainActor func at(_ text: String, _ offset: Int = 1) {
+                caret(in: controller, after: text, offset: offset)
+            }
+            at("Title line")
+            let heading = NSMenuItem()
+            heading.tag = 2
+            textView.formatHeading(heading)
+            at("plain word", 7)
+            textView.formatBold(nil)
+            at("buy milk")
+            textView.formatToggleTask(nil)
+            textView.formatToggleTask(nil)
+            at("second")
+            textView.insertTab(nil)
+            at("move me")
+            textView.formatMoveLineUp(nil)
+            await passEvent()
+            await settle(controller.editor)
+            let text = textView.string
+            print("snapshot: format-apply: \(text.debugDescription)")
+            check(text.contains("## Title line\r\n"), "format-apply", "the heading is set")
+            check(text.contains("plain **word**"), "format-apply", "the word is bold")
+            check(text.contains("- [x] buy milk"), "format-apply", "the line is a checked task")
+            check(text.contains("- first\r\n  - second"), "format-apply", "Tab indents the list item")
+            check(text.contains("move me\r\nabove"), "format-apply", "the line moved up")
+            check(!text.replacingOccurrences(of: "\r\n", with: "").contains("\n"), "format-apply", "the note keeps CRLF")
+            let selected = (text as NSString).substring(with: textView.selectedRange())
+            check(textView.selectedRange().length == 0 && (text as NSString).substring(from: textView.selectedRange().location).hasPrefix("ove me"), "format-apply", "the caret moved with its line \(selected)")
+            check(controller.session.isEdited, "format-apply", "the note is edited")
+            let names = textView.undoManager?.undoActionName ?? ""
+            check(names == String(localized: "Move Line Up"), "format-apply", "the undo step is named \(names)")
+        },
+        note("format-new-note", "guides/setup.md", cleanup: { $0.panels.renameField?.finish(nil) }) { controller in
+            controller.newNoteBesideCurrent()
+            let path = "guides/" + String(localized: "Untitled") + ".md"
+            await waitUntil { controller.panels.renameField?.isHidden == false }
+            check(controller.session.path == path, "format-new-note", "the new note is in the shown note's folder")
+            check(read(path) != nil, "format-new-note", "its file exists")
+        },
+    ] }
+
+    /// The synthetic note the Format steps edit, with CRLF line endings.
+    private static let formatSample = [
+        "Title line", "", "A plain word here.", "", "buy milk", "", "- first", "- second", "", "above", "move me", "",
+    ].joined(separator: "\r\n")
+
+    /// The undoable commands `format-apply` makes.
+    private static let formatUndoSteps = 6
 
     private static var source: [Step] { [
         note("source-day") { controller in

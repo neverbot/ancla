@@ -150,6 +150,19 @@ extension NoteWindowController {
         }
     }
 
+    /// Makes an empty note in the folder of the note this window shows.
+    func newNoteBesideCurrent() {
+        guard canMakeNote else { return NSSound.beep() }
+        newNote(in: Self.parent(of: session.path))
+    }
+
+    /// A new note can be made beside the shown one: the folder is open and available, and the window can leave its
+    /// note.
+    var canMakeNote: Bool {
+        guard let workspace else { return false }
+        return workspace.files != nil && !workspace.isFolderUnavailable && canLeaveNote
+    }
+
     /// Makes an empty folder in `folder` and starts editing its name in the list. Its name is one no item of the
     /// folder has, and no note beside it is named after it.
     func newFolder(in folder: String) {
