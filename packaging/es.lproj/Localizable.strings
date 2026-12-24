@@ -73,7 +73,7 @@
 /* Editor */
 "Unsaved changes" = "Cambios sin guardar";
 "Saved" = "Guardado";
-"Toggle Task" = "Marcado de tarea";
+"Toggle Task" = "Marcar o desmarcar tarea";
 "This note is too large to open here." = "Esta nota es demasiado grande para abrirla aquí.";
 "This note could not be read. %@" = "No se ha podido leer esta nota. %@";
 "It holds bytes that are not text." = "Contiene bytes que no son texto.";
