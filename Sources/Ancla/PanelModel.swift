@@ -35,6 +35,8 @@ struct PanelFonts: Equatable {
     let current: Font
     /// Backlink snippets and notices.
     let small: Font
+    /// Matched text in search results.
+    let smallStrong: Font
     /// Panel headers.
     let header: Font
     /// The fonts of `name` and `current`, to measure names with.
@@ -55,6 +57,7 @@ struct PanelFonts: Equatable {
         name = Font(nameFont as CTFont)
         current = Font(currentFont as CTFont)
         small = font(.regular, type.smallSize)
+        smallStrong = font(.semibold, type.smallSize)
         header = font(.semibold, type.headerSize)
     }
 }
@@ -167,6 +170,7 @@ final class PanelModel {
         let built = index.map { FolderTree.build($0.snapshot) } ?? []
         if built != tree { tree = built }
         updateBacklinks()
+        if searching, searchQuery != nil { runSearch(delayed: false, refreshing: true) }
         onRowsChange?()
     }
 
@@ -313,5 +317,195 @@ final class PanelModel {
         dropOnList = false
         dragging = nil
         springGeneration += 1
+    }
+
+    // MARK: - Searching
+
+    /// How long typing must pause before a search starts.
+    static let searchDelay: Duration = .milliseconds(250)
+    /// The matches a note shows before a row that counts the rest.
+    static let searchShownLimit = 20
+
+    /// A match of the search results: the note and the match's position among its matches.
+    struct SearchPick: Hashable {
+        let path: String
+        let index: Int
+    }
+
+    /// The left panel shows the search field, and the matches in place of the note list while it holds a query.
+    private(set) var searching = false
+    /// The text of the search field.
+    private(set) var searchText = ""
+    /// The notes holding the query, by path, as found so far.
+    private(set) var searchResults: [SearchFileResult] = []
+    /// Every note was searched for the query, or the search stopped at the most matches it keeps.
+    private(set) var searchFinished = false
+    /// The search stopped at the most matches it keeps.
+    private(set) var searchCapped = false
+    /// Notes whose matches all show.
+    var searchExpanded: Set<String> = []
+    /// The match chosen with the arrow keys; Return opens it.
+    private(set) var searchSelection: SearchPick?
+
+    /// The texts of notes with unsaved edits, by path: searched in place of their files.
+    @ObservationIgnored var unsavedTexts: () -> [String: String] = { [:] }
+    /// The search field's button was clicked: the search ends.
+    @ObservationIgnored var onEndSearch: (() -> Void)?
+    /// A match was chosen: its note, its range and whether it opens in a new window.
+    @ObservationIgnored var onOpenMatch: ((String, UTF16Range, Bool) -> Void)?
+    /// Waits for typing to pause, then starts the search; replaced by every change of the query.
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    /// Stops the search running now.
+    @ObservationIgnored private var searchCancellation: IndexCancellation?
+    /// Bumped by every new search, so results that arrive late are dropped.
+    @ObservationIgnored private var searchGeneration = 0
+
+    var searchQuery: SearchQuery? { SearchQuery(searchText) }
+
+    func beginSearch() {
+        if !searching { searching = true }
+    }
+
+    /// Hides the search field and shows the note list again; the query is forgotten.
+    func endSearch() {
+        stopSearch()
+        if searching { searching = false }
+        if !searchText.isEmpty { searchText = "" }
+        clearSearchResults()
+    }
+
+    /// The field's text changed: the search starts once typing pauses. A query of whitespace shows the note list.
+    func setSearchText(_ text: String) {
+        guard text != searchText else { return }
+        searchText = text
+        runSearch(delayed: true, refreshing: false)
+    }
+
+    /// Searches again for the query, keeping the matches shown until the new ones are all found.
+    func refreshSearch() {
+        guard searching, searchQuery != nil else { return }
+        runSearch(delayed: false, refreshing: true)
+    }
+
+    /// The matches that show, in order: each note's first `searchShownLimit`, or all of them for an expanded note.
+    var shownSearchPicks: [SearchPick] {
+        searchResults.flatMap { result in
+            let count = searchExpanded.contains(result.path)
+                ? result.matches.count : min(result.matches.count, Self.searchShownLimit)
+            return (0..<count).map { SearchPick(path: result.path, index: $0) }
+        }
+    }
+
+    /// Chooses the match `delta` places after the chosen one (before it when negative); the first or the last when
+    /// none is chosen.
+    func moveSearchSelection(by delta: Int) {
+        let picks = shownSearchPicks
+        guard !picks.isEmpty else { return }
+        let next: Int
+        if let searchSelection, let position = picks.firstIndex(of: searchSelection) {
+            next = min(max(position + delta, 0), picks.count - 1)
+        } else {
+            next = delta >= 0 ? 0 : picks.count - 1
+        }
+        if picks[next] != searchSelection { searchSelection = picks[next] }
+    }
+
+    /// Opens the chosen match, or the first one when none is chosen. False when there is none.
+    @discardableResult
+    func openSearchSelection(newWindow: Bool) -> Bool {
+        guard let pick = searchSelection ?? shownSearchPicks.first else { return false }
+        openMatch(pick, newWindow: newWindow)
+        return true
+    }
+
+    func openMatch(_ pick: SearchPick, newWindow: Bool) {
+        guard let result = searchResults.first(where: { $0.path == pick.path }), pick.index < result.matches.count
+        else { return }
+        if searchSelection != pick { searchSelection = pick }
+        onOpenMatch?(pick.path, result.matches[pick.index].range, newWindow)
+    }
+
+    func toggleSearchExpanded(_ path: String) {
+        if searchExpanded.contains(path) { searchExpanded.remove(path) } else { searchExpanded.insert(path) }
+    }
+
+    private func stopSearch() {
+        searchTask?.cancel()
+        searchTask = nil
+        searchCancellation?.cancel()
+        searchCancellation = nil
+        searchGeneration += 1
+    }
+
+    private func clearSearchResults() {
+        if !searchResults.isEmpty { searchResults = [] }
+        if searchFinished { searchFinished = false }
+        if searchCapped { searchCapped = false }
+        if !searchExpanded.isEmpty { searchExpanded = [] }
+        if searchSelection != nil { searchSelection = nil }
+    }
+
+    /// Searches every note for the query off the main thread, after `searchDelay` when `delayed`. A new query shows
+    /// its matches as they are found; `refreshing` keeps the matches shown until the search ends, then replaces them.
+    private func runSearch(delayed: Bool, refreshing: Bool) {
+        stopSearch()
+        guard let query = searchQuery else {
+            clearSearchResults()
+            return
+        }
+        if !refreshing { clearSearchResults() }
+        let generation = searchGeneration
+        let cancellation = IndexCancellation()
+        searchCancellation = cancellation
+        searchTask = Task { [weak self] in
+            if delayed {
+                try? await Task.sleep(for: Self.searchDelay)
+                if Task.isCancelled { return }
+            }
+            guard let self, generation == self.searchGeneration, let index = self.index else { return }
+            let paths = index.snapshot.files.filter { LinkResolver.isMarkdown($0) }
+            let texts = self.unsavedTexts()
+            let files = self.files
+            Task.detached(priority: .utility) { [weak self] in
+                var gathered: [SearchFileResult] = []
+                let finished = NoteSearch.search(
+                    query, paths: paths, texts: texts, isCancelled: { cancellation.isCancelled },
+                    read: { try files.read($0, maxSize: RepositoryIndex.defaultMaxFileSize) }
+                ) { batch in
+                    if refreshing {
+                        gathered += batch
+                    } else {
+                        DispatchQueue.main.async {
+                            MainActor.assumeIsolated { self?.addSearchResults(batch, generation: generation) }
+                        }
+                    }
+                }
+                guard finished else { return }
+                let replacing = refreshing ? gathered : nil
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.finishSearch(replacing: replacing, generation: generation) }
+                }
+            }
+        }
+    }
+
+    private func addSearchResults(_ batch: [SearchFileResult], generation: Int) {
+        guard generation == searchGeneration else { return }
+        searchResults += batch
+    }
+
+    private func finishSearch(replacing results: [SearchFileResult]?, generation: Int) {
+        guard generation == searchGeneration else { return }
+        searchCancellation = nil
+        if let results, results != searchResults {
+            searchResults = results
+            let paths = Set(results.map(\.path))
+            searchExpanded = searchExpanded.intersection(paths)
+            if let selection = searchSelection, !shownSearchPicks.contains(selection) { searchSelection = nil }
+        }
+        let total = searchResults.reduce(0) { $0 + $1.matches.count }
+        let capped = total >= SearchOptions.defaultMaxMatches
+        if searchCapped != capped { searchCapped = capped }
+        if !searchFinished { searchFinished = true }
     }
 }

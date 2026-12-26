@@ -64,7 +64,7 @@ enum SnapshotMode {
     }
 
     static var steps: [Step] {
-        start + editing + formatting + blocks + frames + tables + math + scrolling + source + links + panels + noteList + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
+        start + editing + formatting + blocks + frames + tables + math + scrolling + source + links + panels + noteList + search + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
             + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (memoryNote != nil ? [memory] : [])
@@ -1683,6 +1683,119 @@ enum SnapshotMode {
             }
         }
     } }
+
+    private static var search: [Step] { [
+        note("search-pinned", "guides/setup.md") { controller in
+            await pinPanels(controller, sides: [.left])
+            await searchNotes(controller, "WATER")
+            checkSearch(controller, "search-pinned")
+            controller.panels.searchField.onMove?(1)
+            controller.panels.searchField.onMove?(1)
+            let second = controller.panels.model.searchSelection
+            check(second == controller.panels.model.shownSearchPicks.dropFirst().first, "search-pinned",
+                  "↓ twice chooses the second match")
+            try? await Task.sleep(for: .milliseconds(200))
+        },
+        note("search-pinned-night", "guides/setup.md") { controller in
+            await look(appearance: .night)
+            await pinPanels(controller, sides: [.left])
+            await searchNotes(controller, "soil")
+            checkSearch(controller, "search-pinned-night")
+        },
+        note("search-floating", "guides/setup.md") { controller in
+            await searchNotes(controller, "garden")
+            checkSearch(controller, "search-floating")
+            check(controller.panels.floatingWidth(.left) > 0, "search-floating", "the note list floats")
+        },
+        note("search-no-matches", "guides/setup.md") { controller in
+            await pinPanels(controller, sides: [.left])
+            await searchNotes(controller, "zzqx")
+            let model = controller.panels.model
+            check(model.searchFinished && model.searchResults.isEmpty, "search-no-matches", "no note matches")
+        },
+        note("search-open-match", "readme.md") { controller in
+            await pinPanels(controller, sides: [.left])
+            await searchNotes(controller, "spade")
+            let model = controller.panels.model
+            guard let result = model.searchResults.first(where: { $0.path == "guides/setup.md" }) else {
+                return check(false, "search-open-match", "the setup guide matches")
+            }
+            let target = model.shownSearchPicks.firstIndex { $0.path == "guides/setup.md" } ?? 0
+            for _ in 0...target { controller.panels.searchField.onMove?(1) }
+            controller.panels.searchField.onReturn?()
+            await waitUntil { controller.session.path == "guides/setup.md" }
+            await settle(controller.editor)
+            try? await Task.sleep(for: .milliseconds(200))
+            let textView = controller.editor.textView
+            let selected = (textView.string as NSString).substring(with: textView.selectedRange())
+            check(controller.session.path == "guides/setup.md", "search-open-match", "Return opens the note")
+            check(textView.selectedRange() == result.matches[0].range.nsRange && selected == "spade", "search-open-match",
+                  "the match is selected: \"\(selected)\"")
+            check(controller.panels.searchField.isEditing, "search-open-match", "the field keeps the keyboard")
+            check(controller.session.history.canGoBack, "search-open-match", "the history can go back")
+        },
+        note("search-escape", "guides/setup.md", snaps: false) { controller in
+            await pinPanels(controller, sides: [.left])
+            await searchNotes(controller, "water")
+            controller.panels.searchField.onEscape?()
+            try? await Task.sleep(for: .milliseconds(200))
+            let model = controller.panels.model
+            check(!model.searching && model.searchText.isEmpty && model.searchResults.isEmpty, "search-escape",
+                  "Escape ends the search")
+            check(model.leftVisible, "search-escape", "the pinned note list stays")
+            check(controller.window?.firstResponder === controller.editor.textView, "search-escape",
+                  "the keyboard goes back to the text")
+            await searchNotes(controller, "water")
+            controller.panels.searchField.stringValue = "  "
+            controller.panels.searchField.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+            check(model.searching && model.searchQuery == nil, "search-escape", "a blank query shows the note list")
+            controller.togglePanel(.left)
+            controller.togglePanel(.left)
+            check(!model.searching, "search-escape", "⌘1 opens the note list")
+        },
+        note("search-unsaved-text", "guides/setup.md", snaps: false) { controller in
+            type("unsavedword ", in: controller)
+            await settle(controller.editor)
+            await searchNotes(controller, "unsavedword")
+            let paths = controller.panels.model.searchResults.map(\.path)
+            check(paths == ["guides/setup.md"], "search-unsaved-text", "the edited text is searched: \(paths)")
+        },
+    ] }
+
+    /// Opens the search in the note list and types `query` in its field, then waits for the search to end.
+    private static func searchNotes(_ controller: NoteWindowController, _ query: String) async {
+        controller.showSearch()
+        let field = controller.panels.searchField
+        field.stringValue = query
+        field.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        await waitUntil { controller.panels.model.searchFinished }
+        try? await Task.sleep(for: .milliseconds(300))
+        // As after typing: the caret at the end, nothing selected.
+        field.currentEditor()?.selectedRange = NSRange(location: (query as NSString).length, length: 0)
+    }
+
+    /// Checks the search field and the results of a search with matches.
+    private static func checkSearch(_ controller: NoteWindowController, _ step: String) {
+        let model = controller.panels.model
+        let field = controller.panels.searchField
+        let hosting = controller.panels.panelContent(.left)
+        let matches = model.searchResults.reduce(0) { $0 + $1.matches.count }
+        print("snapshot: \(step): \(model.searchResults.count) notes, \(matches) matches, field \(field.frame) in \(hosting.bounds.size)")
+        check(model.searchFinished && !model.searchResults.isEmpty, step, "notes match")
+        let sorted = model.searchResults.map(\.path) == model.searchResults.map(\.path).sorted()
+        check(sorted, step, "notes are in path order")
+        check(!field.isHidden && hosting.bounds.contains(field.frame) && field.frame.width > 80, step,
+              "the field shows inside the panel")
+        check(field.isEditing, step, "the field holds the keyboard")
+        let highlighted = model.searchResults.allSatisfy { result in
+            result.matches.allSatisfy { match in
+                let text = match.excerpt.text as NSString
+                let shown = text.substring(with: NSRange(match.excerpt.highlight))
+                return shown.compare(model.searchText, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+            }
+        }
+        check(highlighted, step, "each excerpt marks the matched text")
+    }
 
     private static var quickOpen: [Step] { [
         note("quick-open") { controller in

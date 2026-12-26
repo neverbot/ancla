@@ -107,6 +107,19 @@
 "No notes link here." = "Ninguna nota enlaza aquí.";
 "%lld more" = "%lld más";
 
+/* Search */
+"Search in Notes…" = "Buscar en las notas…";
+"Search in Notes" = "Buscar en las notas";
+"Search in notes" = "Buscar en las notas";
+"Search" = "Buscar";
+"Show the Note List" = "Mostrar la lista de notas";
+"No matches" = "Sin coincidencias";
+"Searching…" = "Buscando…";
+"Only the first %@ matches show." = "Solo se muestran las primeras %@ coincidencias.";
+"1 match" = "1 coincidencia";
+"%lld matches" = "%lld coincidencias";
+"Line %lld" = "Línea %lld";
+
 /* Quick open */
 "Quick Open" = "Apertura rápida";
 "Open a note" = "Abrir una nota";

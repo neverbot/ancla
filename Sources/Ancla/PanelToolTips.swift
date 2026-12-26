@@ -29,6 +29,14 @@ struct PanelToolTips: Equatable, Sendable {
     var rows: [PanelRowFrame] = []
     /// The frames of the rows' names, by path.
     var labels: [String: CGRect] = [:]
+    /// Where the search field goes, when the panel shows one.
+    var searchField: CGRect?
+
+    /// `searchField` with the origin at the top left of the content.
+    var placedSearchField: CGRect? {
+        let origin = content?.origin ?? .zero
+        return searchField?.offsetBy(dx: -origin.x, dy: -origin.y)
+    }
 
     /// The tips cut to the list, without the parts outside it, with the origin at the top left of the content.
     var visible: [PanelToolTip] {
@@ -65,6 +73,7 @@ struct PanelToolTipsKey: PreferenceKey {
         value.tips += next.tips
         value.rows += next.rows
         value.labels.merge(next.labels) { _, new in new }
+        if let field = next.searchField { value.searchField = field }
     }
 }
 
@@ -105,6 +114,13 @@ extension View {
         background(GeometryReader { proxy in
             Color.clear.preference(
                 key: PanelToolTipsKey.self, value: PanelToolTips(labels: [path: proxy.frame(in: .global)]))
+        })
+    }
+
+    /// Marks this view as the place of the panel's search field.
+    func panelSearchField() -> some View {
+        background(GeometryReader { proxy in
+            Color.clear.preference(key: PanelToolTipsKey.self, value: PanelToolTips(searchField: proxy.frame(in: .global)))
         })
     }
 

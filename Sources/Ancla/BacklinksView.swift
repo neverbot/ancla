@@ -33,8 +33,8 @@ struct BacklinksView: View {
         return VStack(alignment: .leading, spacing: 4) {
             // Whole when both fit; otherwise the name gives way first and the folder keeps a readable width.
             ViewThatFits(in: .horizontal) {
-                titleRow(name: name, folder: folder, fonts: fonts, colors: colors, isWhole: true)
-                titleRow(name: name, folder: folder, fonts: fonts, colors: colors, isWhole: false)
+                Self.titleRow(name: name, folder: folder, fonts: fonts, colors: colors, isWhole: true)
+                Self.titleRow(name: name, folder: folder, fonts: fonts, colors: colors, isWhole: false)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -66,7 +66,7 @@ struct BacklinksView: View {
     }
 
     /// A note's name with its folder beside it, both at their full width when `isWhole`.
-    private func titleRow(
+    static func titleRow(
         name: String, folder: String, fonts: PanelFonts, colors: PanelColors, isWhole: Bool
     ) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {

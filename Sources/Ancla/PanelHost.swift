@@ -92,7 +92,52 @@ final class PanelHost: NSViewController {
         model.onToolTips = { [weak self] side, tips in
             self?.panel(side).setToolTips(tips.visible)
             self?.panel(side).contentView.setRows(tips.visibleRows)
+            if side == .left { self?.panel(side).contentView.placeSearchField(tips.placedSearchField) }
         }
+        setUpSearch()
+    }
+
+    // MARK: - Searching
+
+    /// The note list's search field, laid over its place in the panel while the panel searches.
+    let searchField = PanelSearchField()
+
+    private func setUpSearch() {
+        leftPanel.contentView.addSearchField(searchField)
+        let theme = editor.applier.theme
+        searchField.setStyle(font: model.fonts.nameFont, ink: theme.ink, muted: theme.muted)
+        searchField.onChange = { [weak self] text in self?.model.setSearchText(text) }
+        searchField.onMove = { [weak self] delta in self?.model.moveSearchSelection(by: delta) }
+        searchField.onReturn = { [weak self] in
+            if self?.model.openSearchSelection(newWindow: false) != true { NSSound.beep() }
+        }
+        searchField.onEscape = { [weak self] in self?.endSearch() }
+        model.onEndSearch = { [weak self] in self?.endSearch() }
+    }
+
+    /// Opens the note list, if needed, with the search field holding the keyboard and its text selected; a query
+    /// already there is searched again.
+    func beginSearch() {
+        model.beginSearch()
+        if !model.leftVisible {
+            model.setVisible(.left, true)
+            update(animated: true)
+        }
+        if searchField.stringValue != model.searchText { searchField.stringValue = model.searchText }
+        model.refreshSearch()
+        searchField.focus()
+    }
+
+    /// Hides the search field and shows the note list again; the keyboard goes back to the text.
+    func endSearch() {
+        returnKeyboardToText()
+        model.endSearch()
+        searchField.stringValue = ""
+    }
+
+    /// The field editor for `client` when it is the search field.
+    func searchFieldEditor(for client: Any?) -> NSTextView? {
+        (client as AnyObject?) === searchField ? searchField.fieldEditor : nil
     }
 
     /// Keeps the width a pinned panel was dragged to, for this window and every other.
@@ -230,6 +275,7 @@ final class PanelHost: NSViewController {
     func toggle(_ side: PanelSide) {
         model.setVisible(side, !model.isVisible(side))
         update(animated: true)
+        if !model.isVisible(side), searchField.isEditing { returnKeyboardToText() }
     }
 
     /// Closes the floating panels. Returns true when one was open.
@@ -241,11 +287,13 @@ final class PanelHost: NSViewController {
             closed = true
         }
         if closed { update(animated: true) }
+        if closed, searchField.isEditing, !model.leftVisible { returnKeyboardToText() }
         return closed
     }
 
     func setTheme(_ theme: ThemeAttributes) {
         model.setTheme(theme)
+        searchField.setStyle(font: model.fonts.nameFont, ink: theme.ink, muted: theme.muted)
         let appearance = NSAppearance(named: theme.variant == .night ? .darkAqua : .aqua)
         for panel in [leftPanel, rightPanel] {
             panel.appearance = appearance
@@ -594,6 +642,31 @@ final class PanelHostingView: NSHostingView<PanelView>, NSViewToolTipOwner {
     }
     private var texts: [NSView.ToolTipTag: String] = [:]
 
+    /// The search field, hidden until a place for it is given.
+    private(set) var searchField: PanelSearchField?
+
+    func addSearchField(_ field: PanelSearchField) {
+        searchField = field
+        field.isHidden = true
+        addSubview(field)
+    }
+
+    /// Lays the search field over `rect`, its place with the origin at the top left, vertically centred; hides it
+    /// for nil.
+    func placeSearchField(_ rect: CGRect?) {
+        guard let field = searchField else { return }
+        guard let rect, !rect.isEmpty else {
+            if !field.isHidden { field.isHidden = true }
+            return
+        }
+        let placed = placed(rect)
+        let height = ceil((field.font ?? .systemFont(ofSize: 12)).boundingRectForFont.height) + 2
+        let frame = NSRect(x: placed.minX, y: (placed.midY - height / 2).rounded(), width: placed.width, height: height)
+        if field.frame != frame { field.frame = frame }
+        if field.isHidden { field.isHidden = false }
+        field.takeFocusIfWanted()
+    }
+
     /// Registers `tips`, whose rectangles have the origin at the top left, in place of the earlier ones.
     func setToolTips(_ tips: [PanelToolTip]) {
         let placed = tips.map { tip in
@@ -683,6 +756,86 @@ final class RenameField: NSTextField, NSTextFieldDelegate {
 
     func controlTextDidEndEditing(_ notification: Notification) {
         finish(stringValue)
+    }
+}
+
+/// The field of the note list's search. Typing changes the query; ↑ and ↓ choose a match, Return opens it, Escape
+/// ends the search. It has its own field editor, so its caret colour never leaks into other fields of the window.
+@MainActor
+final class PanelSearchField: NSTextField, NSTextFieldDelegate {
+    var onChange: ((String) -> Void)?
+    var onMove: ((Int) -> Void)?
+    var onReturn: (() -> Void)?
+    var onEscape: (() -> Void)?
+    let fieldEditor = NSTextView()
+    /// The field takes the keyboard as soon as it shows in a window.
+    private var wantsFocus = false
+
+    init() {
+        super.init(frame: .zero)
+        isBordered = false
+        isBezeled = false
+        drawsBackground = false
+        focusRingType = .none
+        lineBreakMode = .byClipping
+        usesSingleLineMode = true
+        cell?.isScrollable = true
+        cell?.wraps = false
+        delegate = self
+        fieldEditor.isFieldEditor = true
+        fieldEditor.isRichText = false
+        setAccessibilityLabel(String(localized: "Search in Notes"))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    /// True while the field holds the keyboard.
+    var isEditing: Bool { currentEditor() != nil }
+
+    /// Takes the keyboard, with the text selected, now or once the field shows in a window.
+    func focus() {
+        wantsFocus = true
+        takeFocusIfWanted()
+    }
+
+    func takeFocusIfWanted() {
+        guard wantsFocus, let window, !isHidden else { return }
+        wantsFocus = false
+        if currentEditor() == nil { window.makeFirstResponder(self) }
+        currentEditor()?.selectAll(nil)
+    }
+
+    func setStyle(font: NSFont, ink: NSColor, muted: NSColor) {
+        self.font = font
+        textColor = ink
+        fieldEditor.insertionPointColor = ink
+        placeholderAttributedString = NSAttributedString(
+            string: String(localized: "Search in notes"), attributes: [.foregroundColor: muted, .font: font])
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        // A dead key shows its accent as marked text until the next key; the search waits for the composed letter.
+        if (currentEditor() as? NSTextView)?.hasMarkedText() == true { return }
+        onChange?(stringValue)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.moveUp(_:)):
+            onMove?(-1)
+        case #selector(NSResponder.moveDown(_:)):
+            onMove?(1)
+        case #selector(NSResponder.insertNewline(_:)):
+            onReturn?()
+        case #selector(NSResponder.cancelOperation(_:)):
+            onEscape?()
+        default:
+            return false
+        }
+        return true
     }
 }
 
@@ -873,14 +1026,21 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             PanelHeader(
-                title: side == .left ? String(localized: "Notes") : String(localized: "Backlinks"),
+                title: side == .right ? String(localized: "Backlinks")
+                    : model.searching ? String(localized: "Search") : String(localized: "Notes"),
                 pinned: model.isPinned(side), colors: model.colors, fonts: model.fonts
             ) {
                 model.onTogglePin?(side)
                 model.onInteraction?()
             }
             switch side {
-            case .left: NoteListView(model: model)
+            case .left:
+                if model.searching { SearchFieldSlot(model: model) }
+                if model.searching, model.searchQuery != nil {
+                    SearchResultsView(model: model)
+                } else {
+                    NoteListView(model: model)
+                }
             case .right: BacklinksView(model: model)
             }
         }

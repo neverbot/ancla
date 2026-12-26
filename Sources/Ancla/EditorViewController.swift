@@ -960,8 +960,13 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     /// Puts the caret at `location`, a place the user asked for, ending the rest: its line shows its markup.
     private func placeCaret(at location: Int) {
+        select(NSRange(location: location, length: 0))
+    }
+
+    /// Selects `range`, a place the user asked for, ending the rest: its lines show their markup.
+    private func select(_ range: NSRange) {
         rest.end()
-        textView.setSelectedRange(NSRange(location: location, length: 0))
+        textView.setSelectedRange(range)
         showSelectionReveal()
     }
 
@@ -1254,6 +1259,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         case location(NoteLocation)
         /// The start of a 1-based line, as the index numbers them.
         case line(Int)
+        /// A range of the text, in UTF-16 offsets, selected.
+        case range(UTF16Range)
     }
 
     private var pendingScroll: ScrollTarget?
@@ -1287,6 +1294,16 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             placeCaret(at: offset)
             let visible = scrollView.contentView.bounds.height - scrollView.contentInsets.top
             scrollLine(at: offset, below: (visible / 4).rounded())
+        case .range(let range):
+            let location = min(max(range.location, 0), length)
+            let end = min(max(range.end, location), length)
+            let text = textView.string as NSString
+            // Never cuts a character in two, should the text have changed since the range was found.
+            let start = location < length ? text.rangeOfComposedCharacterSequence(at: location).location : location
+            let stop = end > start && end < length ? NSMaxRange(text.rangeOfComposedCharacterSequence(at: end - 1)) : end
+            select(NSRange(location: start, length: stop - start))
+            let visible = scrollView.contentView.bounds.height - scrollView.contentInsets.top
+            scrollLine(at: start, below: (visible / 4).rounded())
         }
     }
 

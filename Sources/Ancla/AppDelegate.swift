@@ -100,6 +100,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func quickOpen(_ sender: Any?) {
         keyNoteWindow?.showQuickOpen()
     }
+    @objc func searchInNotes(_ sender: Any?) {
+        keyNoteWindow?.showSearch()
+    }
     @objc func saveNote(_ sender: Any?) {
         keyNoteWindow?.save()
     }
@@ -152,6 +155,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return keyNoteWindow != nil
         case #selector(quickOpen(_:)):
             return keyNoteWindow?.canLeaveNote ?? false
+        case #selector(searchInNotes(_:)):
+            return keyNoteWindow != nil && workspace.index != nil
         case #selector(showSettings(_:)):
             return true
         case #selector(actualSize(_:)):

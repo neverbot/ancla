@@ -784,6 +784,15 @@ final class Workspace {
         return QuickOpenList.paths(notes: QuickOpenList.notes(in: index.snapshot), recent: recentPaths, current: current)
     }
 
+    /// The texts of the open folder's notes with unsaved edits, by path, as their windows hold them.
+    func unsavedTexts() -> [String: String] {
+        var texts: [String: String] = [:]
+        for (path, controller) in windows where controller.session.isEdited && controller.session.files.root == files?.root {
+            texts[path] = controller.editor.textView.string
+        }
+        return texts
+    }
+
     /// A panel was pinned, let float or resized: every window moves its panels.
     func panelPreferencesDidChange() {
         for controller in windows.values { controller.panels.update(animated: false) }

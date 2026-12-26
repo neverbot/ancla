@@ -81,6 +81,10 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         model.onOpen = { [weak self] path, line, newWindow in
             self?.open(path, scrollingTo: line.map { .line($0) }, newWindow: newWindow)
         }
+        model.onOpenMatch = { [weak self] path, range, newWindow in
+            self?.open(path, scrollingTo: .range(range), newWindow: newWindow)
+        }
+        model.unsavedTexts = { [weak self] in self?.workspace?.unsavedTexts() ?? [:] }
         model.onTogglePin = { [weak self] side in self?.togglePin(side) }
         setUpNoteListActions()
         setUpImageInsertion()
@@ -482,9 +486,16 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         editor.setMode(editor.mode.toggled)
     }
 
-    /// Opens or closes the note list or the backlinks.
+    /// Opens or closes the note list or the backlinks. The note list opens on the list, never on a search.
     func togglePanel(_ side: PanelSide) {
+        if side == .left, !panels.model.leftVisible, panels.model.searching { panels.endSearch() }
         panels.toggle(side)
+    }
+
+    /// Opens the note list searching the notes' text, its field holding the keyboard.
+    func showSearch() {
+        quickOpen.close(restoringFocus: false)
+        panels.beginSearch()
     }
 
     /// Pins a floating panel beside the page, or lets a pinned one float, in every window.
@@ -738,7 +749,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillReturnFieldEditor(_ sender: NSWindow, to client: Any?) -> Any? {
-        quickOpen.fieldEditor(for: client)
+        quickOpen.fieldEditor(for: client) ?? panels.searchFieldEditor(for: client)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {

@@ -56,6 +56,8 @@ enum MainMenu {
         let find = NSMenu(title: String(localized: "Find"))
         edit.addItem(withTitle: String(localized: "Find"), action: nil, keyEquivalent: "").submenu = find
         findItem(find, String(localized: "Find…"), .showFindPanel, "f")
+        let search = item(find, String(localized: "Search in Notes…"), #selector(AppDelegate.searchInNotes(_:)), "f", target)
+        search.keyEquivalentModifierMask = [.command, .shift]
         findItem(find, String(localized: "Find Next"), .next, "g")
         findItem(find, String(localized: "Find Previous"), .previous, "G")
         findItem(find, String(localized: "Use Selection for Find"), .setFindString, "e")
