@@ -10,7 +10,7 @@ struct BacklinksView: View {
     var body: some View {
         let colors = model.colors
         let fonts = model.fonts
-        if model.hasIndex, model.backlinks.isEmpty {
+        if model.backlinksRead, model.backlinks.isEmpty {
             Text(String(localized: "No notes link here."))
                 .font(fonts.name)
                 .foregroundStyle(colors.muted)

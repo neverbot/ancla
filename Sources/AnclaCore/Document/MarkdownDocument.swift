@@ -35,7 +35,7 @@ public struct MathSpan: Sendable, Equatable {
 
 /// Not reported: bare URLs and `www.` autolinks, email autolinks, HTML that points outside the repository, and links
 /// whose text contains brackets.
-public struct Link: Sendable, Equatable {
+public struct Link: Sendable, Hashable {
     public enum Kind: String, Sendable, Codable {
         case inline, image, reference, autolink, wiki, wikiEmbed
         /// `<img src>` or `<a href>` in raw HTML, with a local path.

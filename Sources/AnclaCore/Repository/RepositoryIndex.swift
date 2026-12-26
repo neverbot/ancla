@@ -6,12 +6,19 @@ public enum LinkProblem: String, Sendable, Codable {
     case unescapedSpace
 }
 
-/// Every note of a repository, parsed, and every link resolved. Notes keep what their text holds, not the text.
+/// Every note of a repository, parsed, and every link resolved. Notes keep what resolving and checking links needs
+/// and where each link starts, not the text: `contexts(of:in:)` reads the lines around links from the text again.
 public struct RepositoryIndex: Sendable {
     public struct Note: Sendable {
         public let path: String
-        public let summary: DocumentSummary
+        public let summary: NoteSummary
         public let parseTime: Duration
+
+        public init(path: String, summary: NoteSummary, parseTime: Duration) {
+            self.path = path
+            self.summary = summary
+            self.parseTime = parseTime
+        }
     }
 
     public struct ResolvedLink: Sendable, Equatable {
@@ -19,21 +26,15 @@ public struct RepositoryIndex: Sendable {
         public let link: Link
         /// 1-based line where the link starts in its source note.
         public let line: Int
-        public let resolution: LinkResolution
-        public let problem: LinkProblem?
-        /// The source line where the link starts, without its line break, trimmed of surrounding whitespace and cut
-        /// to `contextLength` characters plus "…" when longer.
-        public let context: String
         /// Where the link starts in its source line, in UTF-16 code units from the line's start.
         public let column: Int
-        /// The source line around the link.
-        public let excerpt: LinkExcerpt
+        public let resolution: LinkResolution
+        public let problem: LinkProblem?
 
         /// The same link with another problem.
         func with(problem: LinkProblem?) -> ResolvedLink {
             ResolvedLink(
-                source: source, link: link, line: line, resolution: resolution, problem: problem, context: context,
-                column: column, excerpt: excerpt)
+                source: source, link: link, line: line, column: column, resolution: resolution, problem: problem)
         }
     }
 
@@ -158,31 +159,33 @@ public struct RepositoryIndex: Sendable {
         snapshot: RepositorySnapshot, maxFileSize: Int = defaultMaxFileSize, read: (String) throws -> Data
     ) -> RepositoryIndex {
         let parser = MarkdownParser()
-        let resolver = LinkResolver(snapshot: snapshot)
         var notes: [String: Note] = [:]
-        var contexts: [String: NoteContexts] = [:]
         var unreadable: [UnreadableFile] = []
         for path in snapshot.files where LinkResolver.isMarkdown(path) {
             switch readNote(path, maxFileSize: maxFileSize, parser: parser, read: read) {
-            case .success(let read):
-                notes[path] = read.note
-                contexts[path] = read.contexts
-            case .failure(let reason):
-                unreadable.append(UnreadableFile(path: path, reason: reason.reason))
+            case .success(let note): notes[path] = note
+            case .failure(let reason): unreadable.append(UnreadableFile(path: path, reason: reason.reason))
             }
         }
+        return assemble(snapshot: snapshot, notes: notes, unreadable: unreadable)
+    }
+
+    /// The index of `notes`, read from the markdown files of `snapshot`, with every link resolved against it.
+    static func assemble(
+        snapshot: RepositorySnapshot, notes: [String: Note], unreadable: [UnreadableFile]
+    ) -> RepositoryIndex {
+        let resolver = LinkResolver(snapshot: snapshot)
         var links: [ResolvedLink] = []
         var unescapedSpaces: [ResolvedLink] = []
         for path in notes.keys.sorted() {
-            guard let note = notes[path], let noteContexts = contexts[path] else { continue }
-            let resolved = resolveLinks(of: note, contexts: noteContexts, resolver: resolver, notes: notes)
+            guard let note = notes[path] else { continue }
+            let resolved = resolveLinks(of: note, resolver: resolver, notes: notes)
             links += resolved.links
             unescapedSpaces += resolved.unescapedSpaces
         }
-        unreadable.sort { $0.path < $1.path }
         return RepositoryIndex(
-            snapshot: snapshot, notes: notes, unreadable: unreadable, links: links, unescapedSpaces: unescapedSpaces,
-            resolver: resolver)
+            snapshot: snapshot, notes: notes, unreadable: unreadable.sorted { $0.path < $1.path }, links: links,
+            unescapedSpaces: unescapedSpaces, resolver: resolver)
     }
 
     /// The index with the notes at `paths` read again through `read`, equal to what `build` gives once their files
@@ -196,14 +199,17 @@ public struct RepositoryIndex: Sendable {
         guard !changed.isEmpty else { return self }
         let parser = MarkdownParser()
         var notes = self.notes
-        var contexts: [String: NoteContexts] = [:]
         for path in changed {
             guard notes[path] != nil,
-                  case .success(let read) = Self.readNote(path, maxFileSize: maxFileSize, parser: parser, read: read)
+                  case .success(let note) = Self.readNote(path, maxFileSize: maxFileSize, parser: parser, read: read)
             else { return nil }
-            notes[path] = read.note
-            contexts[path] = read.contexts
+            notes[path] = note
         }
+        return updating(changed: changed, notes: notes)
+    }
+
+    /// The index with `notes`, which differ from the current ones only at `changed` paths.
+    func updating(changed: Set<String>, notes: [String: Note]) -> RepositoryIndex {
         // Links of unchanged notes keep their resolution, which depends only on the snapshot; those that open a
         // changed note are checked again against its new headings.
         var linksBySource: [String: [ResolvedLink]] = [:]
@@ -222,8 +228,8 @@ public struct RepositoryIndex: Sendable {
         var unescapedSpaces: [ResolvedLink] = []
         links.reserveCapacity(self.links.count)
         for path in notes.keys.sorted() {
-            if let noteContexts = contexts[path], let note = notes[path] {
-                let resolved = Self.resolveLinks(of: note, contexts: noteContexts, resolver: resolver, notes: notes)
+            if changed.contains(path), let note = notes[path] {
+                let resolved = Self.resolveLinks(of: note, resolver: resolver, notes: notes)
                 links += resolved.links
                 unescapedSpaces += resolved.unescapedSpaces
             } else {
@@ -236,16 +242,10 @@ public struct RepositoryIndex: Sendable {
             resolver: resolver)
     }
 
-    /// The contexts of a note's links and of its text shaped like links with unescaped spaces, in their order.
-    struct NoteContexts {
-        let links: [LinkContext]
-        let unescapedSpaces: [LinkContext]
-    }
-
     /// Reads and parses the note at `path`, or says why it cannot be indexed.
-    private static func readNote(
+    static func readNote(
         _ path: String, maxFileSize: Int, parser: MarkdownParser, read: (String) throws -> Data
-    ) -> Result<(note: Note, contexts: NoteContexts), UnreadableReasonError> {
+    ) -> Result<Note, UnreadableReasonError> {
         let data: Data
         do {
             data = try read(path)
@@ -259,14 +259,8 @@ public struct RepositoryIndex: Sendable {
         let clock = ContinuousClock()
         let start = clock.now
         let document = MarkdownDocument(text: SourceText(string), parser: parser)
-        let note = Note(path: path, summary: document.summary, parseTime: clock.now - start)
-        let contexts = NoteContexts(
-            links: contextLines(
-                of: document.links, in: document.text, among: document.links, tables: document.summary.tables),
-            unescapedSpaces: contextLines(
-                of: document.summary.unescapedSpaces, in: document.text, among: document.links,
-                tables: document.summary.tables))
-        return .success((note, contexts))
+        let summary = NoteSummary(document)
+        return .success(Note(path: path, summary: summary, parseTime: clock.now - start))
     }
 
     /// Why a note was left out, as a `Result` failure.
@@ -276,26 +270,23 @@ public struct RepositoryIndex: Sendable {
 
     /// The links of `note` and its text shaped like links with unescaped spaces, resolved, in document order.
     private static func resolveLinks(
-        of note: Note, contexts: NoteContexts, resolver: LinkResolver, notes: [String: Note]
+        of note: Note, resolver: LinkResolver, notes: [String: Note]
     ) -> (links: [ResolvedLink], unescapedSpaces: [ResolvedLink]) {
         let path = note.path
         let summary = note.summary
         var links: [ResolvedLink] = []
         var unescapedSpaces: [ResolvedLink] = []
-        for (position, link) in summary.links.enumerated() {
+        links.reserveCapacity(summary.links.count)
+        for (link, place) in zip(summary.links, summary.linkPlaces) {
             let resolution = resolver.resolve(link, from: path)
-            let context = contexts.links[position]
             links.append(ResolvedLink(
-                source: path, link: link, line: summary.line(ofByte: link.range.start),
-                resolution: resolution, problem: problem(resolution, link: link, notes: notes),
-                context: context.line, column: context.column, excerpt: context.excerpt))
+                source: path, link: link, line: place.line, column: place.column, resolution: resolution,
+                problem: problem(resolution, link: link, notes: notes)))
         }
-        for (position, link) in summary.unescapedSpaces.enumerated() {
-            let context = contexts.unescapedSpaces[position]
+        for (link, place) in zip(summary.unescapedSpaces, summary.unescapedSpacePlaces) {
             unescapedSpaces.append(ResolvedLink(
-                source: path, link: link, line: summary.line(ofByte: link.range.start),
-                resolution: resolver.resolve(link, from: path), problem: .unescapedSpace,
-                context: context.line, column: context.column, excerpt: context.excerpt))
+                source: path, link: link, line: place.line, column: place.column,
+                resolution: resolver.resolve(link, from: path), problem: .unescapedSpace))
         }
         return (links, unescapedSpaces)
     }
@@ -306,113 +297,9 @@ public struct RepositoryIndex: Sendable {
     public func check(_ link: Link, from notePath: String, current: DocumentSummary? = nil) -> LinkCheck {
         let resolution = resolver.resolve(link, from: notePath)
         if let current, case .note(let path, _) = resolution, path == notePath {
-            return LinkCheck(resolution: resolution, problem: Self.problem(resolution, link: link) { _ in current })
+            return LinkCheck(resolution: resolution, problem: Self.problem(resolution, link: link) { _ in current.headings })
         }
         return LinkCheck(resolution: resolution, problem: Self.problem(resolution, link: link, notes: notes))
-    }
-
-    struct LinkContext {
-        let line: String
-        let column: Int
-        let excerpt: LinkExcerpt
-    }
-
-    /// The context of each of `links`, found in `text`, in their order: its line, its column and an excerpt
-    /// around it. Each line is read once, however many links start on it, and columns are counted forward from the
-    /// previous link of the same line when it starts earlier. Each excerpt carries the links of `among` (sorted by
-    /// start) that lie in it, and says whether its line is a row of one of `tables` (sorted, apart).
-    static func contextLines(
-        of links: [Link], in text: SourceText, among: [Link] = [], tables: [ByteRange] = []
-    ) -> [LinkContext] {
-        let bytes = text.bytes
-        let starts = among.map(\.range.start)
-        let tableStarts = tables.map(\.start)
-        var byLine: [Int: (start: Int, end: Int, context: String)] = [:]
-        var lastColumn: [Int: (byte: Int, column: Int)] = [:]
-        return links.map { link in
-            let lineNumber = text.line(ofByte: link.range.start)
-            let line: (start: Int, end: Int, context: String)
-            if let known = byLine[lineNumber] {
-                line = known
-            } else {
-                var start = link.range.start
-                while start > 0, !isLineBreak(bytes[start - 1]) { start -= 1 }
-                var end = link.range.start
-                while end < bytes.count, !isLineBreak(bytes[end]) { end += 1 }
-                let trimmed = String(decoding: bytes[start..<end], as: UTF8.self).trimmingCharacters(in: .whitespaces)
-                let context = trimmed.count > contextLength ? trimmed.prefix(contextLength) + "…" : trimmed
-                line = (start, end, context)
-                byLine[lineNumber] = line
-            }
-            var from = (byte: line.start, column: 0)
-            if let last = lastColumn[lineNumber], last.byte <= link.range.start { from = last }
-            let column = from.column + utf16Count(bytes[from.byte..<link.range.start])
-            lastColumn[lineNumber] = (link.range.start, column)
-            let first = lowerBound(of: line.start, in: starts)
-            var onLine: [ByteRange] = []
-            for index in first..<starts.count {
-                guard starts[index] < line.end else { break }
-                onLine.append(among[index].range)
-            }
-            let table = lowerBound(of: link.range.start + 1, in: tableStarts) - 1
-            let isTableRow = table >= 0 && link.range.start < tables[table].end
-            return LinkContext(
-                line: line.context, column: column,
-                excerpt: excerpt(
-                    of: link.range, in: bytes, lineStart: line.start, lineEnd: line.end, others: onLine,
-                    isTableRow: isTableRow))
-        }
-    }
-
-    /// The first index of sorted `values` holding a value of at least `value`.
-    private static func lowerBound(of value: Int, in values: [Int]) -> Int {
-        var low = 0, high = values.count
-        while low < high {
-            let middle = (low + high) / 2
-            if values[middle] < value { low = middle + 1 } else { high = middle }
-        }
-        return low
-    }
-
-    /// The window of the line `lineStart..<lineEnd` around `link`, cut on character boundaries, with those of
-    /// `others` that lie whole in it.
-    static func excerpt(
-        of link: ByteRange, in bytes: [UInt8], lineStart: Int, lineEnd: Int, others: [ByteRange] = [],
-        isTableRow: Bool = false
-    ) -> LinkExcerpt {
-        let linkEnd = min(link.end, lineEnd, link.start + excerptRadius)
-        var start = max(lineStart, link.start - excerptRadius)
-        while start < link.start, isContinuation(bytes[start]) { start += 1 }
-        var end = min(lineEnd, linkEnd + excerptRadius)
-        while end > linkEnd, end < lineEnd, isContinuation(bytes[end]) { end -= 1 }
-        var cutLinkEnd = linkEnd
-        while cutLinkEnd > link.start, cutLinkEnd < lineEnd, isContinuation(bytes[cutLinkEnd]) { cutLinkEnd -= 1 }
-        let lower = utf16Count(bytes[start..<link.start])
-        let upper = lower + utf16Count(bytes[link.start..<cutLinkEnd])
-        let links = others.filter { start <= $0.start && $0.end <= end }.map { other in
-            let otherLower = utf16Count(bytes[start..<other.start])
-            return otherLower..<otherLower + utf16Count(bytes[other.start..<other.end])
-        }
-        return LinkExcerpt(
-            text: String(decoding: bytes[start..<end], as: UTF8.self), link: lower..<upper,
-            isCutBefore: start > lineStart, isCutAfter: end < lineEnd, links: links, isTableRow: isTableRow)
-    }
-
-    private static func isContinuation(_ byte: UInt8) -> Bool {
-        byte & 0xC0 == 0x80
-    }
-
-    /// UTF-16 code units of valid UTF-8 `bytes`: one per scalar, two for scalars of four bytes.
-    private static func utf16Count(_ bytes: ArraySlice<UInt8>) -> Int {
-        var count = 0
-        for byte in bytes where !isContinuation(byte) {
-            count += byte >= 0xF0 ? 2 : 1
-        }
-        return count
-    }
-
-    private static func isLineBreak(_ byte: UInt8) -> Bool {
-        byte == UInt8(ascii: "\n") || byte == UInt8(ascii: "\r")
     }
 
     /// Reads a regular file without following a symbolic link in its last component, so a file replaced by a link
@@ -457,12 +344,12 @@ public struct RepositoryIndex: Sendable {
     /// heading's; a fragment whose last part is empty or a block reference (`Parent#^id`) is not checked. Block
     /// references (`#^id`) and fragments of notes that could not be read are not checked.
     static func problem(_ resolution: LinkResolution, link: Link, notes: [String: Note]) -> LinkProblem? {
-        problem(resolution, link: link) { notes[$0]?.summary }
+        problem(resolution, link: link) { notes[$0]?.summary.headings }
     }
 
-    /// The problem of `resolution`, reading a note's headings from `summary(path)`.
+    /// The problem of `resolution`, reading a note's headings from `headings(path)`.
     static func problem(
-        _ resolution: LinkResolution, link: Link, summary: (String) -> DocumentSummary?
+        _ resolution: LinkResolution, link: Link, headings: (String) -> [Heading]?
     ) -> LinkProblem? {
         switch resolution {
         case .external, .file, .directory:
@@ -476,7 +363,7 @@ public struct RepositoryIndex: Sendable {
         case .ambiguous:
             return .ambiguous
         case .note(let path, let fragment):
-            guard let note = summary(path), let fragment, !fragment.isEmpty, !fragment.hasPrefix("^") else {
+            guard let noteHeadings = headings(path), let fragment, !fragment.isEmpty, !fragment.hasPrefix("^") else {
                 return nil
             }
             let anchors: [String]
@@ -487,7 +374,7 @@ public struct RepositoryIndex: Sendable {
             } else {
                 anchors = [fragment.lowercased()]
             }
-            return note.headings.contains { anchors.contains($0.slug) } ? nil : .missingAnchor
+            return noteHeadings.contains { anchors.contains($0.slug) } ? nil : .missingAnchor
         }
     }
 

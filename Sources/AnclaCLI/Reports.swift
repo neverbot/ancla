@@ -25,7 +25,8 @@ struct ScanReport: Encodable {
         let problem: String
         /// For `caseMismatch`: the path as it is on disk; null otherwise.
         let actual: String?
-        /// The source line where the link starts, trimmed and cut as `RepositoryIndex.ResolvedLink.context` is.
+        /// The source line where the link starts, trimmed and cut as `RepositoryIndex.LinkContext.text` is; empty
+        /// when the file no longer holds the link.
         let context: String
         /// Where the link starts in its note, for ordering.
         let offset: Int
@@ -86,13 +87,13 @@ struct ScanReport: Encodable {
         for note in index.notes.values {
             let document = note.summary
             counts.headings += document.headings.count
-            counts.tasks += document.tasks.count
-            counts.codeBlocks += document.codeBlocks.count
-            counts.math += document.math.count
+            counts.tasks += document.taskCount
+            counts.codeBlocks += document.codeBlockCount
+            counts.math += document.mathCount
             counts.frontMatter += document.frontMatter == nil ? 0 : 1
             counts.syntaxErrors += document.hasSyntaxErrors ? 1 : 0
         }
-        var broken: [Broken] = []
+        var brokenLinks: [RepositoryIndex.ResolvedLink] = []
         for resolved in index.links {
             counts.links += 1
             switch resolved.link.kind {
@@ -100,21 +101,27 @@ struct ScanReport: Encodable {
             default: break
             }
             if case .external = resolved.resolution { counts.externalLinks += 1 } else { counts.localLinks += 1 }
-            if let problem = resolved.problem {
+            if resolved.problem != nil {
                 counts.brokenLinks += 1
+                brokenLinks.append(resolved)
+            }
+        }
+        counts.unescapedSpaces = index.unescapedSpaces.count
+        counts.brokenLinks += index.unescapedSpaces.count
+        brokenLinks += index.unescapedSpaces
+        // The index keeps where links are; their lines are read from the files again.
+        var bySource: [String: [RepositoryIndex.ResolvedLink]] = [:]
+        for resolved in brokenLinks { bySource[resolved.source, default: []].append(resolved) }
+        var broken: [Broken] = []
+        for (_, links) in bySource {
+            let contexts = RepositoryIndex.contexts(of: links, root: root)
+            for (resolved, context) in zip(links, contexts) {
                 var actual: String?
                 if case .caseMismatch(_, let real) = resolved.resolution { actual = real }
                 broken.append(Broken(source: resolved.source, line: resolved.line, destination: resolved.link.destination,
-                                     problem: problem.rawValue, actual: actual, context: resolved.context,
-                                     offset: resolved.link.range.start))
+                                     problem: (resolved.problem ?? .missing).rawValue, actual: actual,
+                                     context: context?.text ?? "", offset: resolved.link.range.start))
             }
-        }
-        for lost in index.unescapedSpaces {
-            counts.unescapedSpaces += 1
-            counts.brokenLinks += 1
-            broken.append(Broken(source: lost.source, line: lost.line, destination: lost.link.destination,
-                                 problem: LinkProblem.unescapedSpace.rawValue, actual: nil, context: lost.context,
-                                 offset: lost.link.range.start))
         }
         // Both lists are by source, then in document order; sorting keeps that order for each.
         broken.sort { ($0.source, $0.offset) < ($1.source, $1.offset) }

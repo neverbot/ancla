@@ -71,8 +71,8 @@ final class PanelModel {
     private(set) var current: String
     private(set) var tree: [FolderNode] = []
     private(set) var backlinks: [BacklinkGroup] = []
-    /// False until the folder's index is first built.
-    private(set) var hasIndex = false
+    /// The backlinks of the window's note are read from the folder's index.
+    private(set) var backlinksRead = false
     var colors: PanelColors
     var fonts: PanelFonts
     /// The note-list row outlined: the one a menu shows for, or an item just made.
@@ -89,6 +89,12 @@ final class PanelModel {
 
     @ObservationIgnored let preferences: Preferences
     @ObservationIgnored private var index: RepositoryIndex?
+    /// The folder's files, where backlinks read the lines around their links.
+    @ObservationIgnored let files: RepositoryFiles
+    /// Reads the backlinks of the window's note; replaced, and the previous one cancelled, by every change.
+    @ObservationIgnored private var backlinksTask: Task<Void, Never>?
+    /// Bumped by every change the backlinks follow, so a read that finishes late is dropped.
+    @ObservationIgnored private var backlinksGeneration = 0
 
     /// A note was clicked in a panel: its path, the line to show (nil for the top) and whether ⌘ was held.
     @ObservationIgnored var onOpen: ((String, Int?, Bool) -> Void)?
@@ -115,8 +121,9 @@ final class PanelModel {
     /// A panel's rows moved, appeared or changed their names: their tool tips, in the panel's hosting view.
     @ObservationIgnored var onToolTips: ((PanelSide, PanelToolTips) -> Void)?
 
-    init(current: String, preferences: Preferences, theme: ThemeAttributes) {
+    init(current: String, files: RepositoryFiles, preferences: Preferences, theme: ThemeAttributes) {
         self.current = current
+        self.files = files
         self.preferences = preferences
         colors = PanelColors(theme)
         fonts = PanelFonts(theme)
@@ -156,7 +163,7 @@ final class PanelModel {
 
     func setIndex(_ index: RepositoryIndex?) {
         self.index = index
-        hasIndex = index != nil
+        if index == nil, backlinksRead { backlinksRead = false }
         let built = index.map { FolderTree.build($0.snapshot) } ?? []
         if built != tree { tree = built }
         updateBacklinks()
@@ -213,9 +220,41 @@ final class PanelModel {
         if fonts != self.fonts { self.fonts = fonts }
     }
 
+    /// Reads the backlinks of the window's note off the main thread: the index says where the links are, their
+    /// sources' files give the lines around them. The shown ones stay until the new ones are read, unless the
+    /// window shows another note.
     private func updateBacklinks() {
-        let built = index.map { BacklinkGroups.build($0, target: current) } ?? []
+        backlinksTask?.cancel()
+        backlinksGeneration += 1
+        guard let index else {
+            if !backlinks.isEmpty { backlinks = [] }
+            return
+        }
+        let generation = backlinksGeneration
+        let target = current
+        if backlinksTarget != target {
+            backlinksTarget = target
+            if !backlinks.isEmpty { backlinks = [] }
+            if backlinksRead { backlinksRead = false }
+        }
+        let files = files
+        backlinksTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let built = BacklinkGroups.build(index, target: target, isCancelled: { Task.isCancelled }) { path in
+                try files.read(path, maxSize: RepositoryIndex.defaultMaxFileSize)
+            }
+            guard let built else { return }
+            await self?.finishBacklinks(built, generation: generation)
+        }
+    }
+
+    /// The note whose backlinks `backlinks` holds or is being read.
+    @ObservationIgnored private var backlinksTarget: String?
+
+    private func finishBacklinks(_ built: [BacklinkGroup], generation: Int) {
+        guard generation == backlinksGeneration else { return }
+        backlinksTask = nil
         if built != backlinks { backlinks = built }
+        if !backlinksRead { backlinksRead = true }
     }
 
     // MARK: - Dragging items

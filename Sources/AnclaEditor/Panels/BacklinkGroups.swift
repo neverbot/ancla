@@ -38,26 +38,40 @@ public struct BacklinkGroup: Identifiable, Equatable, Sendable {
 }
 
 public enum BacklinkGroups {
-    /// The links of other notes to `target`, grouped by source note in path order. A note's links to itself are
-    /// left out; on a line holding several links the first one counts, and lines whose contexts read alike count
-    /// once.
-    public static func build(_ index: RepositoryIndex, target: String) -> [BacklinkGroup] {
+    /// The links of other notes to `target`, grouped by source note in path order, each with the line around it
+    /// read from the source's file through `read`. A note's links to itself are left out; on a line holding several
+    /// links the first one counts, and lines whose contexts read alike count once. A link its file no longer holds
+    /// is left out, and so is a note left with none; a note whose file cannot be read is listed without lines.
+    /// Returns nil once `isCancelled` says so, checked between notes.
+    public static func build(
+        _ index: RepositoryIndex, target: String, isCancelled: () -> Bool = { false },
+        read: (String) throws -> Data
+    ) -> [BacklinkGroup]? {
         let parser = MarkdownParser()
         var bySource: [String: [RepositoryIndex.ResolvedLink]] = [:]
         for link in index.backlinks(to: target) where link.source != target {
             bySource[link.source, default: []].append(link)
         }
-        return bySource.keys.sorted().map { source in
+        var groups: [BacklinkGroup] = []
+        for source in bySource.keys.sorted() {
+            if isCancelled() { return nil }
+            let links = bySource[source]!
+            guard let data = try? read(source) else {
+                groups.append(BacklinkGroup(source: source, entries: []))
+                continue
+            }
+            let found = RepositoryIndex.contexts(of: links, inFile: data, parser: parser).compactMap { $0 }
             var lines: Set<Int> = []
             var texts: Set<String> = []
             var entries: [BacklinkGroup.Entry] = []
-            for link in bySource[source]!.sorted(by: { ($0.line, $0.column) < ($1.line, $1.column) })
-            where lines.insert(link.line).inserted {
-                let context = BacklinkContext.make(link.excerpt, parser: parser)
-                guard texts.insert(context.text).inserted else { continue }
-                entries.append(BacklinkGroup.Entry(line: link.line, context: context))
+            for context in found.sorted(by: { ($0.line, $0.column) < ($1.line, $1.column) })
+            where lines.insert(context.line).inserted {
+                let shown = BacklinkContext.make(context.excerpt, parser: parser)
+                guard texts.insert(shown.text).inserted else { continue }
+                entries.append(BacklinkGroup.Entry(line: context.line, context: shown))
             }
-            return BacklinkGroup(source: source, entries: entries)
+            if !entries.isEmpty { groups.append(BacklinkGroup(source: source, entries: entries)) }
         }
+        return groups
     }
 }

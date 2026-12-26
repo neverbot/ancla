@@ -22,6 +22,11 @@ import Testing
         }
     }
 
+    /// The context of `link` read from `text`.
+    func context(_ link: RepositoryIndex.ResolvedLink, _ text: String) -> RepositoryIndex.LinkContext? {
+        RepositoryIndex.contexts(of: [link], in: SourceText(text))[0]
+    }
+
     @Test func notesAreParsed() {
         let index = index()
         let notes = index.notes.keys.sorted()
@@ -60,7 +65,7 @@ import Testing
         let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "a.md" ? markdown : "# N\n").utf8) }
         let toB = index.backlinks(to: "b.md").map(\.source)
         let toC = index.backlinks(to: "c.md").map(\.source)
-        let math = index.notes["a.md"]?.summary.math.count
+        let math = index.notes["a.md"]?.summary.mathCount
         #expect(toB == ["a.md"])
         #expect(toC == ["a.md"])
         #expect(math == 1)
@@ -74,7 +79,7 @@ import Testing
         let destinations = found.map(\.link.destination)
         let problems = found.map(\.problem)
         let lines = found.map(\.line)
-        let contexts = found.map(\.context)
+        let contexts = found.map { context($0, markdown)?.text }
         let columns = found.map(\.column)
         let resolutions = found.map(\.resolution)
         #expect(destinations == ["./other note.md"])
@@ -118,15 +123,40 @@ import Testing
         #expect(summary.frontMatter == document.frontMatter)
         #expect(summary.headings == document.headings)
         #expect(summary.links == document.links)
-        #expect(summary.tasks == document.tasks)
-        #expect(summary.codeBlocks == document.codeBlocks)
-        #expect(summary.math == document.math)
-        let headingLine = summary.line(ofByte: summary.headings[0].range.start)
-        let linkLine = summary.line(ofByte: summary.links[0].range.start)
-        let codeLine = summary.line(ofByte: summary.codeBlocks[0].range.start)
-        #expect(headingLine == 4)
-        #expect(linkLine == 7)
-        #expect(codeLine == 9)
+        #expect(summary.taskCount == document.tasks.count)
+        #expect(summary.codeBlockCount == document.codeBlocks.count)
+        #expect(summary.mathCount == document.math.count)
+        let linkPlaces = summary.linkPlaces
+        #expect(linkPlaces == [NoteSummary.Place(line: 7, column: 0)])
+    }
+
+    @Test func contextsFollowLinksTheirFileMoved() {
+        let snapshot = RepositorySnapshot(files: ["a.md", "b.md", "c.md"], directories: [])
+        let before = "one [b](b.md)\ntwo [c](c.md) and [b](b.md)\n"
+        let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "a.md" ? before : "").utf8) }
+        let links = index.links
+        let unchanged = RepositoryIndex.contexts(of: links, in: SourceText(before)).map { $0?.line }
+        #expect(unchanged == [1, 2, 2])
+        // Lines added above: each link is found again at its new line.
+        let moved = "new\n\nnew\n" + before
+        let found = RepositoryIndex.contexts(of: links, in: SourceText(moved))
+        let lines = found.map { $0?.line }
+        let texts = found.map { $0?.text }
+        #expect(lines == [4, 5, 5])
+        #expect(texts == ["one [b](b.md)", "two [c](c.md) and [b](b.md)", "two [c](c.md) and [b](b.md)"])
+        // A link the file no longer holds has no context; the others keep theirs.
+        let removed = "one\ntwo [c](c.md) and [b](b.md)\n"
+        let left = RepositoryIndex.contexts(of: links, in: SourceText(removed)).map { $0?.line }
+        #expect(left == [nil, 2, 2])
+        let none = RepositoryIndex.contexts(of: links, in: SourceText("nothing\n")).map { $0?.line }
+        #expect(none == [nil, nil, nil])
+    }
+
+    @Test func contextsOfAFileThatIsNoLongerTextAreMissing() {
+        let snapshot = RepositorySnapshot(files: ["a.md", "b.md"], directories: [])
+        let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "a.md" ? "[b](b.md)\n" : "").utf8) }
+        let found = RepositoryIndex.contexts(of: index.links, inFile: Data([0x63, 0xE9])).map { $0?.line }
+        #expect(found == [nil])
     }
 
     @Test func buildsFromAFolder() throws {
@@ -267,7 +297,7 @@ import Testing
 
     @Test func backlinksCarryTheirLine() {
         let backlinks = index().backlinks(to: "guides/setup.md")
-        let contexts = backlinks.map(\.context)
+        let contexts = backlinks.map { context($0, Self.files[$0.source]!)?.text }
         let line = "See [setup](guides/setup.md#install), [gone](gone.md) and [[Setup#Nope]]."
         #expect(contexts == ["Back [home](../readme.md) or [here](#install).", line, line])
     }
@@ -276,7 +306,7 @@ import Testing
         let snapshot = RepositorySnapshot(files: ["a.md", "b.md"], directories: [])
         let text = "first\r\n  \t[x](b.md) one\t\r[y](b.md)\r\n> [z](b.md)"
         let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "a.md" ? text : "").utf8) }
-        let contexts = index.links.map(\.context)
+        let contexts = index.links.map { context($0, text)?.text }
         #expect(contexts == ["[x](b.md) one", "[y](b.md)", "> [z](b.md)"])
     }
 
@@ -284,9 +314,9 @@ import Testing
         let text = "| a | [x](b.md) [y](c.md) |\n|---|---|\n\n[z](b.md) [w][r] [y](c.md)\n\n[r]: c.md\n"
         let snapshot = RepositorySnapshot(files: ["a.md", "b.md", "c.md"], directories: [])
         let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "a.md" ? text : "").utf8) }
-        let toB = index.backlinks(to: "b.md").map(\.excerpt)
-        let rows = toB.map(\.isTableRow)
-        let links = toB.map(\.links)
+        let toB = index.backlinks(to: "b.md").map { context($0, text)?.excerpt }
+        let rows = toB.map { $0?.isTableRow }
+        let links = toB.map { $0?.links }
         #expect(rows == [true, false])
         #expect(links == [[6..<15, 16..<25], [0..<9, 10..<16, 17..<26]])
     }
@@ -295,25 +325,28 @@ import Testing
         let line = String(repeating: "word ", count: 100) + "[x](b.md)"
         let snapshot = RepositorySnapshot(files: ["a.md", "b.md"], directories: [])
         let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "a.md" ? line : "").utf8) }
-        let context = index.links[0].context
-        let length = context.count
+        let found = context(index.links[0], line)?.text ?? ""
+        let length = found.count
         #expect(length == 161)
-        #expect(context.hasSuffix("…"))
+        #expect(found.hasSuffix("…"))
     }
 
     @Test func linksCarryTheirColumnAndExcerpt() {
         let links = index().backlinks(to: "guides/setup.md")
         let columns = links.map(\.column)
-        let texts = links.map(\.excerpt.text)
-        let marked = links.map { link in
-            let utf16 = Array(link.excerpt.text.utf16)
-            return String(decoding: utf16[link.excerpt.link], as: UTF16.self)
+        let excerpts = links.map { context($0, Self.files[$0.source]!)!.excerpt }
+        let contextColumns = links.map { context($0, Self.files[$0.source]!)?.column }
+        let texts = excerpts.map(\.text)
+        let marked = excerpts.map { excerpt in
+            let utf16 = Array(excerpt.text.utf16)
+            return String(decoding: utf16[excerpt.link], as: UTF16.self)
         }
         let line = "See [setup](guides/setup.md#install), [gone](gone.md) and [[Setup#Nope]]."
         #expect(columns == [29, 4, 58])
+        #expect(contextColumns == [29, 4, 58])
         #expect(texts == ["Back [home](../readme.md) or [here](#install).", line, line])
         #expect(marked == ["[here](#install)", "[setup](guides/setup.md#install)", "[[Setup#Nope]]"])
-        let cut = links.map { $0.excerpt.isCutBefore || $0.excerpt.isCutAfter }
+        let cut = excerpts.map { $0.isCutBefore || $0.isCutAfter }
         #expect(cut == [false, false, false])
     }
 
@@ -322,7 +355,7 @@ import Testing
         let text = "x\r\n  🌱é [x](b.md) and [y](b.md)"
         let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "a.md" ? text : "").utf8) }
         let columns = index.links.map(\.column)
-        let ranges = index.links.map(\.excerpt.link)
+        let ranges = index.links.map { context($0, text)?.excerpt.link }
         #expect(columns == [6, 20])
         #expect(ranges == [6..<15, 20..<29])
     }
@@ -334,7 +367,10 @@ import Testing
         let text = before + " [x](b.md) " + after
         let index = RepositoryIndex.build(snapshot: snapshot) { path in Data((path == "a.md" ? text : "").utf8) }
         let link = index.links[0]
-        let excerpt = link.excerpt
+        guard let excerpt = context(link, text)?.excerpt else {
+            Issue.record("no context")
+            return
+        }
         let utf16 = Array(excerpt.text.utf16)
         let marked = String(decoding: utf16[excerpt.link], as: UTF16.self)
         let length = excerpt.text.utf8.count
