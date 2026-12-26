@@ -17,6 +17,28 @@ import Testing
         #expect(history.canGoBack)
     }
 
+    @Test func removedPathsLeaveBothDirections() {
+        var history = NavigationHistory()
+        let inside = NoteLocation(path: "gone/deep.md", selection: 0, scrollOffset: 0)
+        history.leave(a)
+        history.leave(b)
+        history.leave(inside)
+        history.leave(c)
+        _ = history.back(from: a)
+        // Behind: a, b, gone/deep; ahead: a.
+        history.removePaths { $0 == "b.md" || $0.hasPrefix("gone/") }
+        let count = history.backCount
+        #expect(count == 1)
+        let back = history.back(from: c)
+        #expect(back == a)
+        let forwardOne = history.forward(from: a)
+        let forwardTwo = history.forward(from: c)
+        #expect(forwardOne == c)
+        #expect(forwardTwo == a)
+        let more = history.canGoForward
+        #expect(!more)
+    }
+
     @Test func movedPathsFollowARename() {
         var history = NavigationHistory()
         history.leave(a)

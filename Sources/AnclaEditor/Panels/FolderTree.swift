@@ -88,23 +88,60 @@ public enum FolderTree {
         return result
     }
 
-    /// The note to show once the note or folder at `removed` is gone: the next note in list order in the same
-    /// folder, else the one before it there, else the next note anywhere, else the one before it; never one in
-    /// `excluded`. Nil when no other note is left.
+    /// The note to show once the note or folder at `removed` is gone, never one in `excluded`: the next note in list
+    /// order in the same folder, else the one before it there; else, one folder up at a time, the note named like
+    /// the folder just left, the folder's readme, or its first note. Nil when none of those is left.
     public static func note(replacing removed: String, in tree: [FolderNode], excluded: Set<String> = []) -> String? {
-        var notes: [String] = []
+        var notesIn: [String: [String]] = [:]
         var stack = Array(tree.reversed())
         while let node = stack.popLast() {
-            if node.isFolder { stack.append(contentsOf: node.children.reversed()) } else { notes.append(node.path) }
+            if node.isFolder {
+                stack.append(contentsOf: node.children.reversed())
+            } else {
+                notesIn[parent(of: node.path), default: []].append(node.path)
+            }
         }
-        func isRemoved(_ path: String) -> Bool { path == removed || path.hasPrefix(removed + "/") }
-        let position = notes.firstIndex(where: isRemoved) ?? notes.count
-        let kept = notes.enumerated().filter { !isRemoved($0.element) && !excluded.contains($0.element) }
-        let after = kept.filter { $0.offset > position }.map(\.element)
-        let before = kept.filter { $0.offset < position }.map(\.element).reversed()
-        let folder = parent(of: removed)
-        return after.first { parent(of: $0) == folder } ?? before.first { parent(of: $0) == folder }
-            ?? after.first ?? before.first
+        func isLeft(_ path: String) -> Bool {
+            path != removed && !path.hasPrefix(removed + "/") && !excluded.contains(path)
+        }
+        var folder = parent(of: removed)
+        let siblings = notesIn[folder] ?? []
+        // Folders come before notes, so every note of the folder follows a removed folder.
+        if let position = siblings.firstIndex(of: removed) {
+            if let next = siblings[(position + 1)...].first(where: isLeft)
+                ?? siblings[..<position].reversed().first(where: isLeft)
+            {
+                return next
+            }
+        } else if let next = siblings.first(where: isLeft) {
+            return next
+        }
+        var child = folder
+        while !child.isEmpty {
+            folder = parent(of: child)
+            let notes = (notesIn[folder] ?? []).filter(isLeft)
+            let name = (child as NSString).lastPathComponent
+            let companion = notes.first { path in
+                let file = (path as NSString).lastPathComponent
+                return (file as NSString).deletingPathExtension == name
+            }
+            let readme = notes.first { ($0 as NSString).lastPathComponent == "readme.md" }
+                ?? notes.first { ($0 as NSString).lastPathComponent.lowercased() == "readme.md" }
+            if let found = companion ?? readme ?? notes.first { return found }
+            child = folder
+        }
+        return nil
+    }
+
+    /// Whether `tree` holds a note other than the one at `path` and those inside the folder at `path`.
+    public static func containsNote(_ tree: [FolderNode], outside path: String) -> Bool {
+        var stack = tree
+        while let node = stack.popLast() {
+            if node.path == path || node.path.hasPrefix(path + "/") { continue }
+            if !node.isFolder { return true }
+            stack.append(contentsOf: node.children)
+        }
+        return false
     }
 
     private static func parent(of path: String) -> String {

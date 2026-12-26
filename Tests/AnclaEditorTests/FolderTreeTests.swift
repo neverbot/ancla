@@ -77,6 +77,35 @@ import Testing
         #expect(none == nil)
     }
 
+    @Test func noteReplacingTheLastOneOfAFolderStaysNearIt() {
+        func next(_ removed: String, _ files: [String], excluded: Set<String> = []) -> String? {
+            FolderTree.note(replacing: removed, in: FolderTree.build(RepositorySnapshot(files: files, directories: [])),
+                            excluded: excluded)
+        }
+        let readme = next("x/y/only.md", ["x/y/only.md", "x/notes.md", "x/readme.md", "z/far.md"])
+        #expect(readme == "x/readme.md")
+        let companion = next("x/y/only.md", ["x/y/only.md", "x/y.md", "x/readme.md", "z/far.md"])
+        #expect(companion == "x/y.md")
+        let sibling = next("x/y/only.md", ["x/y/only.md", "x/notes.md", "z/far.md"])
+        #expect(sibling == "x/notes.md")
+        let top = next("x/y/only.md", ["x/y/only.md", "z/far.md", "readme.md"])
+        #expect(top == "readme.md")
+        let none = next("x/y/only.md", ["x/y/only.md", "z/far.md"])
+        #expect(none == nil)
+        let folder = next("x/y", ["x/y/one.md", "x/y/two.md", "x/z/far.md", "x/readme.md"])
+        #expect(folder == "x/readme.md")
+        let open = next("x/y/only.md", ["x/y/only.md", "x/readme.md", "readme.md"], excluded: ["x/readme.md"])
+        #expect(open == "readme.md")
+        let tree = FolderTree.build(RepositorySnapshot(files: ["x/y/only.md", "z/far.md"], directories: []))
+        let others = FolderTree.containsNote(tree, outside: "x")
+        let alone = FolderTree.containsNote(tree, outside: "z/far.md")
+        let empty = FolderTree.containsNote(FolderTree.build(RepositorySnapshot(files: ["x/a.md"], directories: [])),
+                                            outside: "x")
+        #expect(others)
+        #expect(alone)
+        #expect(!empty)
+    }
+
     @Test func ancestorsOfANote() {
         let ancestors = FolderTree.ancestors(of: "a/b/c.md")
         #expect(ancestors == ["a", "a/b"])

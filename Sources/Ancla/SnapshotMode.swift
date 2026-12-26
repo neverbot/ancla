@@ -1397,6 +1397,9 @@ enum SnapshotMode {
             await waitUntil { controller.window?.attachedSheet != nil }
         },
         note("list-trash-open-note", "guides/setup.md") { controller in
+            // Back leads through compost to the setup guide twice before it is trashed.
+            controller.open("compost.md", scrollingTo: nil, newWindow: false)
+            controller.open("guides/setup.md", scrollingTo: nil, newWindow: false)
             await showListRow(controller, "guides/setup.md")
             // Removed outright: a snapshot run never fills the Trash.
             controller.moveToTrash("guides/setup.md", using: { try FileManager.default.removeItem(at: $0) })
@@ -1404,8 +1407,30 @@ enum SnapshotMode {
             try? await Task.sleep(for: .milliseconds(300))
             let shown = controller.session.path
             print("snapshot: list-trash-open-note: shows \(shown)")
-            check(shown != "guides/setup.md" && read(shown) != nil, "list-trash-open-note", "the window shows another note")
+            check(shown == "readme.md", "list-trash-open-note",
+                  "the window shows the readme of the folder above, the guide's folder holding no other note")
             check(read("guides/setup.md") == nil, "list-trash-open-note", "the note is gone")
+            let behind = controller.session.history.backCount
+            check(behind == 1, "list-trash-open-note", "only compost is left behind, found \(behind)")
+            controller.goBack()
+            check(controller.session.path == "compost.md", "list-trash-open-note", "Back shows compost")
+            check(!controller.session.history.canGoBack, "list-trash-open-note", "Back leads nowhere else")
+            controller.goForward()
+            check(controller.session.path == "readme.md" && !controller.session.history.canGoForward,
+                  "list-trash-open-note", "Forward comes back to the readme and no further")
+        },
+        note("list-trash-open-folder", "journal/2026/day.md", snaps: false) { controller in
+            controller.open("compost.md", scrollingTo: nil, newWindow: false)
+            controller.open("journal/2026/day.md", scrollingTo: nil, newWindow: false)
+            controller.moveToTrash("journal", using: { try FileManager.default.removeItem(at: $0) })
+            await waitUntil { controller.panels.model.node("journal") == nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            let shown = controller.session.path
+            let expected = controller.panels.model.tree.first { !$0.isFolder }?.path
+            print("snapshot: list-trash-open-folder: shows \(shown)")
+            check(shown == expected, "list-trash-open-folder", "the window shows the first note next to the folder")
+            let behind = controller.session.history.backCount
+            check(behind == 1, "list-trash-open-folder", "only compost is left behind, found \(behind)")
         },
         note("list-new-note", cleanup: { $0.panels.renameField?.finish(nil) }) { controller in
             await showListRow(controller, "guides/setup.md")

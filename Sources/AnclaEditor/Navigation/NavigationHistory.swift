@@ -40,6 +40,12 @@ public struct NavigationHistory: Equatable, Sendable {
         forwardStack = forwardStack.map(move)
     }
 
+    /// Drops every place whose note `isRemoved` says is gone, behind and ahead, so Back and Forward skip it.
+    public mutating func removePaths(where isRemoved: (String) -> Bool) {
+        backStack.removeAll { isRemoved($0.path) }
+        forwardStack.removeAll { isRemoved($0.path) }
+    }
+
     /// The place before `current`, which becomes the first place ahead; nil when there is none.
     public mutating func back(from current: NoteLocation) -> NoteLocation? {
         guard let target = backStack.popLast() else { return nil }
