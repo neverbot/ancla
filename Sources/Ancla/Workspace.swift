@@ -498,7 +498,12 @@ final class Workspace {
         writtenNotes = []
         let generation = self.generation
         buildTask = Task.detached(priority: .utility) {
-            let result = Result { try Self.buildIndex(files) }
+            let result: Result<RepositoryIndex, any Error>
+            do {
+                result = .success(try await Self.buildIndex(files))
+            } catch {
+                result = .failure(error)
+            }
             await self.finishBuild(result, generation: generation)
         }
     }
@@ -554,20 +559,26 @@ final class Workspace {
         return updated
     }
 
-    /// Reads every note through `files`, so a symbolic link inside the folder is never followed. A cancelled build
-    /// reads nothing more: the remaining notes are skipped and the build throws.
-    private nonisolated static func buildIndex(_ files: RepositoryFiles) throws -> RepositoryIndex {
+    /// Reads every note through `files`, so a symbolic link inside the folder is never followed, several at once at
+    /// background priority within `IndexBuildOptions`' limits. A cancelled build reads nothing more and throws.
+    private nonisolated static func buildIndex(_ files: RepositoryFiles) async throws -> RepositoryIndex {
         let snapshot = try RepositorySnapshot.scan(files.root)
         try Task.checkCancellation()
-        let index = RepositoryIndex.build(snapshot: snapshot) { path in
-            try Task.checkCancellation()
-            do {
-                return try files.read(path, maxSize: RepositoryIndex.defaultMaxFileSize)
-            } catch RepositoryFileError.tooLarge {
-                throw RepositoryIndex.FileTooLarge()
+        let flag = IndexCancellation()
+        let index = await withTaskCancellationHandler {
+            RepositoryIndex.build(snapshot: snapshot, options: IndexBuildOptions(isCancelled: { flag.isCancelled })) {
+                path in
+                do {
+                    return try files.read(path, maxSize: RepositoryIndex.defaultMaxFileSize)
+                } catch RepositoryFileError.tooLarge {
+                    throw RepositoryIndex.FileTooLarge()
+                }
             }
+        } onCancel: {
+            flag.cancel()
         }
         try Task.checkCancellation()
+        guard let index else { throw CancellationError() }
         return index
     }
 
