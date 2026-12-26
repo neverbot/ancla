@@ -200,7 +200,9 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         editor.reloadKeepingPlace(previousNotice: previous)
-        if let workspace, workspace.files?.root == session.files.root { workspace.rebuildIndex() }
+        if let workspace, workspace.files?.root == session.files.root {
+            workspace.rebuildIndex(changed: [session.path])
+        }
     }
 
     /// Saves only when the note has unsaved edits. While the folder is unavailable nothing can be saved: the user

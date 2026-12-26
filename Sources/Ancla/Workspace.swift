@@ -36,11 +36,18 @@ final class Workspace {
     @ObservationIgnored private var writtenNotes: Set<String> = []
     /// The work running now reads only written notes again, over the current index.
     @ObservationIgnored private var isUpdatingNotes = false
-    /// Paths known to have changed since the last full build started, read again by the next one whatever their
-    /// stamps say.
+    /// Paths known to have changed since the last build started, looked at again by the next one and their notes
+    /// read again whatever their stamps say.
     @ObservationIgnored private var changedSinceBuild: Set<String> = []
-    /// Keeps the index's notes between launches; nil when the Caches folder cannot be found.
-    @ObservationIgnored private let indexCache = RepositoryIndexCache.defaultDirectory.map(RepositoryIndexCache.init)
+    /// Something changed in the folder since the last build started that no path names: the next build lists the
+    /// whole folder again.
+    @ObservationIgnored private var needsFullScan = false
+    /// Builds told more changed paths than this list the whole folder again.
+    static let changedPathLimit = 1_000
+    /// Keeps the index's notes between launches; nil when the Caches folder cannot be found, and in snapshot runs,
+    /// whose folders are made for one run.
+    @ObservationIgnored private let indexCache = SnapshotMode.isActive
+        ? nil : RepositoryIndexCache.defaultDirectory.map(RepositoryIndexCache.init)
     /// Writes the index to `indexCache` a moment after it last changed.
     @ObservationIgnored private var cacheSaveTask: Task<Void, Never>?
     static let cacheSaveDelay: Duration = .seconds(3)
@@ -150,6 +157,7 @@ final class Workspace {
         images = ImageCache(files: RepositoryFiles(root: folder))
         index = nil
         changedSinceBuild = []
+        needsFullScan = false
         recentPaths = []
         generation += 1
         buildTask?.cancel()
@@ -448,7 +456,7 @@ final class Workspace {
         // A save already asked for a rebuild; its own event needs none. Other files change only what links to them
         // resolve to, which the next rebuild picks up.
         if !onlyOwnSaves, checkAll || batch.touchesNotesOrFolders {
-            rebuildIndex(changed: checkAll ? [] : batch.paths)
+            rebuildIndex(changed: checkAll ? nil : batch.paths)
         }
     }
 
@@ -496,13 +504,14 @@ final class Workspace {
 
     // MARK: - Index
 
-    /// Rebuilds the index off the main thread: the folder is listed again, and the notes whose files changed since
-    /// the current index (or, for the folder's first index, since its cache file) are read again, `changed` among
-    /// them. One build runs at a time; requests made meanwhile are folded into one more build that starts when it
-    /// finishes.
-    func rebuildIndex(changed: Set<String> = []) {
+    /// Rebuilds the index off the main thread. With `changed`, the paths known to have changed, only those are
+    /// looked at again on disk; without, the whole folder is listed again. Notes whose files changed since the
+    /// current index (or, for the folder's first index, since its cache file) are read again, those at or inside
+    /// `changed` among them. One build runs at a time; requests made meanwhile are folded into one more build that
+    /// starts when it finishes.
+    func rebuildIndex(changed: Set<String>? = nil) {
         guard let files else { return }
-        changedSinceBuild.formUnion(changed)
+        if let changed { changedSinceBuild.formUnion(changed) } else { needsFullScan = true }
         if isIndexing {
             needsAnotherBuild = true
             return
@@ -512,15 +521,18 @@ final class Workspace {
         needsAnotherBuild = false
         // The full build reads written notes again too.
         let changed = changedSinceBuild.union(writtenNotes)
+        let fullScan = needsFullScan || changed.count > Self.changedPathLimit
         writtenNotes = []
         changedSinceBuild = []
+        needsFullScan = false
         let generation = self.generation
         let previous = index
         let cache = previous == nil ? indexCache : nil
         buildTask = Task.detached(priority: .utility) {
             let result: Result<RepositoryIndex, any Error>
             do {
-                result = .success(try await Self.buildIndex(files, previous: previous, changed: changed, cache: cache))
+                result = .success(try await Self.buildIndex(
+                    files, previous: previous, changed: changed, fullScan: fullScan, cache: cache))
             } catch {
                 result = .failure(error)
             }
@@ -566,7 +578,7 @@ final class Workspace {
     func noteWritten(_ path: String) {
         guard files != nil else { return }
         guard let index, index.notes[path] != nil else {
-            rebuildIndex()
+            rebuildIndex(changed: [path])
             return
         }
         writtenNotes.insert(path)
@@ -612,14 +624,17 @@ final class Workspace {
         return updated
     }
 
-    /// Lists the folder and reads through `files`, so a symbolic link inside the folder is never followed, the notes
-    /// it cannot take from `previous` or, without one, from `cache`: those whose stamps differ and those at or
-    /// inside `changed`. Notes are read several at once at background priority within `IndexBuildOptions`' limits.
-    /// A cancelled build reads nothing more and throws.
+    /// Finds the folder's files, by listing it whole (on `fullScan` or without `previous`) or by looking at the
+    /// `changed` paths of `previous`'s snapshot again, then reads through `files`, so a symbolic link inside the
+    /// folder is never followed, the notes it cannot take from `previous` or, without one, from `cache`: those whose
+    /// stamps differ and those at or inside `changed`. Notes are read several at once at background priority within
+    /// `IndexBuildOptions`' limits. A cancelled build reads nothing more and throws.
     private nonisolated static func buildIndex(
-        _ files: RepositoryFiles, previous: RepositoryIndex?, changed: Set<String>, cache: RepositoryIndexCache?
+        _ files: RepositoryFiles, previous: RepositoryIndex?, changed: Set<String>, fullScan: Bool,
+        cache: RepositoryIndexCache?
     ) async throws -> RepositoryIndex {
-        let snapshot = try RepositorySnapshot.scan(files.root)
+        let known = fullScan ? nil : previous?.snapshot.updating(changed: changed, root: files.root)
+        let snapshot = try known ?? RepositorySnapshot.scan(files.root)
         try Task.checkCancellation()
         let reusable = previous?.notes ?? cache?.load(root: files.root) ?? [:]
         try Task.checkCancellation()
@@ -669,6 +684,8 @@ final class Workspace {
                     showInitialNote(in: built.snapshot)
                 }
             case .failure:
+                // The paths this work was told about are not in the index: the next build lists the whole folder.
+                needsFullScan = true
                 // Notes that could not be read on their own are read by a full build.
                 if wasUpdate { needsAnotherBuild = true }
                 if choosesNoteAfterBuild {
@@ -680,7 +697,7 @@ final class Workspace {
             needsAnotherBuild = true
         }
         if needsAnotherBuild {
-            rebuildIndex()
+            rebuildIndex(changed: [])
         } else {
             updateWrittenNotes()
         }

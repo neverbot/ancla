@@ -127,4 +127,78 @@ public struct RepositorySnapshot: Sendable, Equatable {
         }
         return RepositorySnapshot(files: files, directories: directories)
     }
+
+    /// The snapshot with `paths`, repository-relative paths of files or folders known to have changed under `root`,
+    /// looked at again on disk, as `scan` would find them: each is dropped with everything inside it, then put
+    /// back as the file or folder it is now (a folder listed again whole), with the folders on its way; a folder
+    /// on its way that is gone is dropped. Nil when a path is the root or holds an empty, `.` or `..` component:
+    /// only a scan says what changed then.
+    public func updating(changed paths: Set<String>, root: URL) -> RepositorySnapshot? {
+        var files = Set(self.files)
+        var directories = Set(entries.keys.filter { !$0.isEmpty })
+        func isInside(_ path: String, _ folder: String) -> Bool {
+            path.unicodeScalars.starts(with: (folder + "/").unicodeScalars)
+        }
+        func removeTree(_ path: String) {
+            files.remove(path)
+            directories.remove(path)
+            files = files.filter { !isInside($0, path) }
+            directories = directories.filter { !isInside($0, path) }
+        }
+        // Names as the disk spells them, by folder: on a disk that ignores case, `lstat` also finds a name spelled
+        // in another case, which a listing does not hold.
+        var listings: [String: Set<String>] = [:]
+        func isListed(_ name: String, in folder: String) -> Bool {
+            if let names = listings[folder] { return names.contains(name) }
+            let url = folder.isEmpty ? root : root.appendingPathComponent(folder)
+            let names = Set((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? [])
+            listings[folder] = names
+            return names.contains(name)
+        }
+        for path in paths.sorted() {
+            let parts = path.unicodeScalars.split(separator: RepositoryPath.separator, omittingEmptySubsequences: false)
+                .map { String(String.UnicodeScalarView($0)) }
+            guard !parts.isEmpty,
+                  !parts.contains(where: { $0.isEmpty || RepositoryPath.isCurrent($0) || RepositoryPath.isParent($0) })
+            else { return nil }
+            removeTree(path)
+            var folder = ""
+            for (position, part) in parts.enumerated() {
+                let current = folder.isEmpty ? part : folder + "/" + part
+                // Hidden names are never listed, nor anything inside them.
+                if part.unicodeScalars.first == "." { break }
+                let kind = isListed(part, in: folder) ? Self.kind(of: root.appendingPathComponent(current)) : .other
+                if position < parts.count - 1 {
+                    guard kind == .directory else {
+                        removeTree(current)
+                        break
+                    }
+                    directories.insert(current)
+                } else if kind == .file {
+                    files.insert(current)
+                } else if kind == .directory {
+                    directories.insert(current)
+                    if let inside = try? Self.scan(root.appendingPathComponent(current)) {
+                        for file in inside.files { files.insert(current + "/" + file) }
+                        for child in inside.entries.keys where !child.isEmpty { directories.insert(current + "/" + child) }
+                    }
+                }
+                folder = current
+            }
+        }
+        return RepositorySnapshot(files: Array(files), directories: Array(directories))
+    }
+
+    private enum Kind { case file, directory, other }
+
+    /// What is at `url`, a symbolic link not followed.
+    private static func kind(of url: URL) -> Kind {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return .other }
+        switch info.st_mode & S_IFMT {
+        case S_IFREG: return .file
+        case S_IFDIR: return .directory
+        default: return .other
+        }
+    }
 }

@@ -259,3 +259,42 @@ final class Counter: @unchecked Sendable {
 
     func leave() { lock.withLock { current -= 1 } }
 }
+
+@Suite struct SnapshotUpdateTests {
+    @Test func changedPathsGiveWhatAScanGives() throws {
+        let folder = try TemporaryFolder(files: [
+            "a.md": "", "Old/one.md": "", "Old/deep/two.md": "", "gone/only.md": "", "Case.md": "", "link.md": "",
+            "stays/x.md": "",
+        ])
+        defer { folder.remove() }
+        let root = folder.url
+        let before = try RepositorySnapshot.scan(root)
+        let manager = FileManager.default
+        try manager.createDirectory(at: root.appendingPathComponent("new/inner"), withIntermediateDirectories: true)
+        try Data().write(to: root.appendingPathComponent("new/inner/three.md"))
+        try manager.removeItem(at: root.appendingPathComponent("gone"))
+        try manager.moveItem(at: root.appendingPathComponent("Old"), to: root.appendingPathComponent("Moved"))
+        try manager.moveItem(at: root.appendingPathComponent("Case.md"), to: root.appendingPathComponent("case.md"))
+        try manager.removeItem(at: root.appendingPathComponent("link.md"))
+        try manager.createSymbolicLink(at: root.appendingPathComponent("link.md"), withDestinationURL: root.appendingPathComponent("a.md"))
+        try Data().write(to: root.appendingPathComponent(".hidden.md"))
+        try Data("x".utf8).write(to: root.appendingPathComponent("a.md"))
+        let changed: Set<String> = [
+            "new/inner/three.md", "gone/only.md", "Old", "Moved", "Case.md", "case.md", "link.md", ".hidden.md", "a.md",
+        ]
+        let updated = before.updating(changed: changed, root: root)
+        let scanned = try RepositorySnapshot.scan(root)
+        let files = updated?.files
+        #expect(updated == scanned)
+        #expect(files == scanned.files)
+    }
+
+    @Test func pathsAScanMustSettleGiveNothing() throws {
+        let snapshot = RepositorySnapshot(files: ["a.md"], directories: [])
+        let root = URL(fileURLWithPath: "/nonexistent")
+        for path in ["", "a//b.md", "./a.md", "a/../b.md", "/a.md"] {
+            let updated = snapshot.updating(changed: [path], root: root)
+            #expect(updated == nil)
+        }
+    }
+}
