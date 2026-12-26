@@ -1,7 +1,7 @@
 import Foundation
 
 /// What the repository index keeps of a note: what resolving and checking links needs, where each link starts,
-/// and a few counts. Ranges are byte offsets into the text it was read from; the text itself is not kept.
+/// its tags and a few counts. Ranges are byte offsets into the text it was read from; the text itself is not kept.
 public struct NoteSummary: Sendable, Equatable {
     /// Where a link starts in its note.
     public struct Place: Sendable, Equatable {
@@ -34,11 +34,13 @@ public struct NoteSummary: Sendable, Equatable {
     public let taskCount: Int
     public let codeBlockCount: Int
     public let mathCount: Int
+    /// The front matter's tags, as `FrontMatterTags` reads them.
+    public let tags: [String]
 
     public init(
         byteCount: Int, hasSyntaxErrors: Bool, isTruncated: Bool, frontMatter: FrontMatter?, headings: [Heading],
         links: [Link], linkPlaces: [Place], unescapedSpaces: [Link], unescapedSpacePlaces: [Place],
-        taskCount: Int, codeBlockCount: Int, mathCount: Int
+        taskCount: Int, codeBlockCount: Int, mathCount: Int, tags: [String] = []
     ) {
         self.byteCount = byteCount
         self.hasSyntaxErrors = hasSyntaxErrors
@@ -52,6 +54,7 @@ public struct NoteSummary: Sendable, Equatable {
         self.taskCount = taskCount
         self.codeBlockCount = codeBlockCount
         self.mathCount = mathCount
+        self.tags = tags
     }
 
     /// The summary of `document`.
@@ -62,7 +65,8 @@ public struct NoteSummary: Sendable, Equatable {
             frontMatter: summary.frontMatter, headings: summary.headings, links: summary.links,
             linkPlaces: Self.places(of: summary.links, in: document.text), unescapedSpaces: summary.unescapedSpaces,
             unescapedSpacePlaces: Self.places(of: summary.unescapedSpaces, in: document.text),
-            taskCount: summary.tasks.count, codeBlockCount: summary.codeBlocks.count, mathCount: summary.math.count)
+            taskCount: summary.tasks.count, codeBlockCount: summary.codeBlocks.count, mathCount: summary.math.count,
+            tags: FrontMatterTags.tags(in: document.text, frontMatter: summary.frontMatter))
     }
 
     /// Where each of `links` starts in `text`, in their order. Columns are counted forward from the previous link of

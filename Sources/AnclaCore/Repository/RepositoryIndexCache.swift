@@ -34,7 +34,7 @@ public struct NoteStamp: Sendable, Hashable {
 /// version or another folder is ignored, and an entry that does not hold together is dropped.
 public struct RepositoryIndexCache: Sendable {
     /// Bumped whenever what a cache file holds changes; files of another version are ignored.
-    public static let formatVersion = 1
+    public static let formatVersion = 2
     /// Cache files larger than this many bytes are ignored: 256 MiB.
     public static let maxFileSize = 256 << 20
     /// Cache files not written for this long are deleted by `prune`: 60 days.
@@ -137,6 +137,8 @@ private struct CacheFile: Codable {
         let l: [LinkEntry]
         /// Text shaped like links with unescaped spaces.
         let u: [LinkEntry]
+        /// Tags.
+        let t: [String]
 
         init?(_ note: RepositoryIndex.Note) {
             guard let stamp = note.stamp else { return nil }
@@ -153,6 +155,7 @@ private struct CacheFile: Codable {
             }
             l = zip(summary.links, summary.linkPlaces).map(LinkEntry.init)
             u = zip(summary.unescapedSpaces, summary.unescapedSpacePlaces).map(LinkEntry.init)
+            t = summary.tags
         }
 
         /// The note this entry holds; nil when it does not hold together.
@@ -192,11 +195,13 @@ private struct CacheFile: Codable {
                 }
                 return (links, places)
             }
-            guard let found = links(l), let spaces = links(u) else { return nil }
+            guard let found = links(l), let spaces = links(u), FrontMatterTags.normalized(t) == t,
+                  t.isEmpty || frontMatter != nil
+            else { return nil }
             let summary = NoteSummary(
                 byteCount: byteCount, hasSyntaxErrors: e[0], isTruncated: e[1], frontMatter: frontMatter,
                 headings: headings, links: found.links, linkPlaces: found.places, unescapedSpaces: spaces.links,
-                unescapedSpacePlaces: spaces.places, taskCount: c[1], codeBlockCount: c[2], mathCount: c[3])
+                unescapedSpacePlaces: spaces.places, taskCount: c[1], codeBlockCount: c[2], mathCount: c[3], tags: t)
             let stamp = NoteStamp(
                 size: s[0], modifiedSeconds: s[1], modifiedNanoseconds: s[2], inode: UInt64(bitPattern: s[3]))
             return RepositoryIndex.Note(path: p, summary: summary, parseTime: .zero, stamp: stamp)

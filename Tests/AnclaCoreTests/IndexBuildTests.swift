@@ -209,7 +209,8 @@ func sameContent(_ one: RepositoryIndex, _ other: RepositoryIndex) -> Bool {
         // Another version, then the right version with one entry that does not hold together.
         try cache.save(try build(folder.url), root: folder.url)
         let saved = try String(contentsOf: file, encoding: .utf8)
-        try Data(saved.replacingOccurrences(of: "\"v\":1", with: "\"v\":2").utf8).write(to: file)
+        try Data(saved.replacingOccurrences(
+            of: "\"v\":\(RepositoryIndexCache.formatVersion)", with: "\"v\":\(RepositoryIndexCache.formatVersion + 1)").utf8).write(to: file)
         let otherVersion = cache.load(root: folder.url)
         #expect(otherVersion.isEmpty)
         let broken = saved.replacingOccurrences(of: "\"p\":\"b.md\"", with: "\"p\":\"b.txt\"")

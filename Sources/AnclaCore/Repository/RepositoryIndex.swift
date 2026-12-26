@@ -127,6 +127,8 @@ public struct RepositoryIndex: Sendable {
     public let unescapedSpaces: [ResolvedLink]
     /// Resolves links against `snapshot`.
     public let resolver: LinkResolver
+    /// The notes' tags.
+    public let tags: TagIndex
     /// Note path → positions in `links` of the links that open it.
     private let linksByTarget: [String: [Int]]
 
@@ -140,6 +142,7 @@ public struct RepositoryIndex: Sendable {
         self.unreadable = unreadable
         self.links = links
         self.unescapedSpaces = unescapedSpaces
+        tags = TagIndex(notes)
         var byTarget: [String: [Int]] = [:]
         for (position, link) in links.enumerated() {
             if case .note(let target, _) = link.resolution { byTarget[target, default: []].append(position) }
