@@ -23,6 +23,7 @@
 | [Latin Modern Math](https://www.gust.org.pl/projects/e-foundry/lm-math) | 1.959, as shipped with SwiftMath 1.8.0 | GUST Font License | [`packaging/licenses/latin-modern-math.txt`](packaging/licenses/latin-modern-math.txt) |
 | [Libertinus Math](https://github.com/alerque/libertinus) | 7.051, as shipped with SwiftMath 1.8.0 | SIL Open Font License 1.1 | [`packaging/licenses/libertinus-math.txt`](packaging/licenses/libertinus-math.txt) |
 | [Fira Math](https://github.com/firamath/firamath) | 0.3.4, as shipped with SwiftMath 1.8.0 | SIL Open Font License 1.1 | [`packaging/licenses/fira-math.txt`](packaging/licenses/fira-math.txt) |
+| [MermaidKit](https://github.com/2389-research/MermaidKit) | v2.9.1 (`64c19fbddf5604122b01563b3ab727dbadf0ee95`) | MIT | [`packaging/licenses/mermaidkit.txt`](packaging/licenses/mermaidkit.txt) |
 | [IBM Plex Mono](https://github.com/IBM/plex) | 2.5.0 | SIL Open Font License 1.1 | [`packaging/licenses/ibm-plex.txt`](packaging/licenses/ibm-plex.txt) |
 | [IBM Plex Sans](https://github.com/IBM/plex) | 1.3.6 | SIL Open Font License 1.1 | [`packaging/licenses/ibm-plex.txt`](packaging/licenses/ibm-plex.txt) |
 | [Source Serif 4](https://github.com/adobe-fonts/source-serif) | 4.005 | SIL Open Font License 1.1 | [`packaging/licenses/source-serif-4.txt`](packaging/licenses/source-serif-4.txt) |
@@ -33,6 +34,8 @@ The sources live unmodified in `Sources/CTreeSitter`, `Sources/CTreeSitterMarkdo
 libgit2 lives unmodified in `Sources/CLibgit2`, compiled without TLS or SSH support; `Sources/CLibgit2/features` holds the build configuration. `scripts/vendor-libgit2.sh` replaces the sources from a release; `scripts/check-libgit2.sh` reports newer releases and security advisories. `packaging/licenses/libgit2.txt` is the `COPYING` file of the release: it carries the GPL-2.0, the linking exception, the LGPL-2.1 and the licences of the parts that point to it, along with those of parts this build does not compile. `packaging/licenses/libgit2-notices.txt` collects the notices that appear only in source file headers. xdiff is linked statically under the LGPL-2.1; the complete source of the app is in this repository, so anyone can rebuild it and relink it with a modified xdiff.
 
 SwiftMath lives in `Sources/SwiftMath/SwiftMath`, with three of its math fonts and their math tables in `mathFonts.bundle`; `scripts/vendor-swiftmath.sh` replaces them from a release tag. The sources are unmodified. `Sources/SwiftMath/Additions` holds our own code compiled with them.
+
+MermaidKit's MermaidLayout and MermaidRender targets live in `Sources/MermaidLayout` and `Sources/MermaidRender`; `scripts/vendor-mermaidkit.sh` replaces them from a release tag. The sources are unmodified; the release's other targets and its Linux drawing layer are not included.
 
 The heading anchor table in `Sources/AnclaCore/Document/SlugRemovedScalars.swift` is derived from the `regex.js` of github-slugger; `scripts/generate-slug-table.mjs` regenerates it.
 
