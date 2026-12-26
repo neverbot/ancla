@@ -41,9 +41,10 @@ public final class TypesetFormula {
         self.display = display
     }
 
-    /// The formula `list` typeset with `font`, in display style (a block) or text style (inside a line); nil when
-    /// the typesetter gives nothing.
+    /// The formula `list` typeset with `font`, in display style (a block) or text style (inside a line), where large
+    /// operators keep their base size; nil when the typesetter gives nothing.
     public static func typeset(_ list: MTMathList, font: MTFont, display: Bool, color: MTColor) -> TypesetFormula? {
+        let font = display ? font : font.withTextStyleOperators
         guard let laidOut = MTTypesetter.createLineForMathList(list, font: font, style: display ? .display : .text)
         else { return nil }
         laidOut.textColor = color

@@ -145,6 +145,34 @@ import Testing
         }
     }
 
+    @Test func inlineBigOperatorsKeepTheTextSize() throws {
+        let renderer = MathRenderer()
+        for family in MathFamily.allCases {
+            for op in ["\\sum", "\\prod", "\\int", "\\bigcup"] {
+                let inline = try #require(renderer.render(op, family: family, size: 16, color: .black, display: false))
+                let display = try #require(renderer.render(op, family: family, size: 16, color: .black, display: true))
+                let parenthesis = try #require(renderer.render("(", family: family, size: 16, color: .black, display: false))
+                let inlineHeight = inline.height
+                let displayHeight = display.height
+                let textHeight = parenthesis.height * 1.25
+                #expect(inlineHeight <= textHeight, "\(family) \(op)")
+                #expect(inlineHeight <= displayHeight, "\(family) \(op)")
+            }
+        }
+    }
+
+    @Test func inlineLimitsGoBesideTheOperator() throws {
+        let renderer = MathRenderer()
+        let bare = try #require(renderer.render("\\sum", family: .latinModern, size: 16, color: .black, display: false))
+        let limited = try #require(
+            renderer.render("\\sum_{k=1}^{n}", family: .latinModern, size: 16, color: .black, display: false))
+        let wider = limited.width > bare.width + 4
+        #expect(wider)
+        let height = limited.height
+        let tallest = bare.height * 1.8
+        #expect(height < tallest)
+    }
+
     // MARK: Results kept
 
     @Test func resultsAreKeptBySourceFontSizeAndColour() {
