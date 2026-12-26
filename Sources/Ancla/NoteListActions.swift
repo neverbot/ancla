@@ -394,8 +394,8 @@ extension NoteWindowController {
     }
 
     /// Moves the item at `path` to the Trash, after writing every note's edits. Windows showing it, or a note inside
-    /// it, show the note `FolderTree.note(replacing:in:excluded:)` picks, or close when there is none; no window's
-    /// Back or Forward leads to it afterwards.
+    /// it, show the note `FolderTree.note(replacing:in:excluded:)` picks, or close when every other note is gone or
+    /// shown in another window; no window's Back or Forward leads to it afterwards.
     func moveToTrash(_ path: String, using discard: ((URL) throws -> Void)? = nil) {
         guard let workspace, let files = workspace.files else { return }
         guard workspace.saveAllNotes() else { return }
@@ -417,9 +417,8 @@ extension NoteWindowController {
         }
         for controller in workspace.windows.values { controller.updateNavigation() }
         workspace.itemsChanged([path])
-        if workspace.windows.isEmpty {
-            workspace.showWelcome(FolderTree.containsNote(tree, outside: path) ? .start : .noNotes)
-        }
+        // A window closes only when every note left is shown elsewhere: with none open, the folder holds no notes.
+        if workspace.windows.isEmpty { workspace.showWelcome(.noNotes) }
     }
 
     /// The window's note is gone: shows `next` in its place, or closes when there is none.

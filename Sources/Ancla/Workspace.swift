@@ -888,16 +888,21 @@ final class Workspace {
     /// The welcome page's window, once it was shown.
     var welcomeWindow: NSWindow? { welcome?.window }
 
-    /// Shows the welcome page again, with the message that fits the open folder, when no window is visible. A folder
-    /// that could not be read keeps saying so.
+    /// When no window is visible, shows the note the open folder opens on, or the welcome page when there is none:
+    /// asking for a folder when none is open, saying so when the folder holds no notes or could not be read. A
+    /// folder still being read shows its note once read.
     func showWelcomeIfNoWindow() {
         guard !NSApp.windows.contains(where: \.isVisible) else { return }
+        guard root != nil else { return showWelcome(.start) }
+        guard !isFolderUnavailable else { return showWelcome(.unreadable) }
         guard let index else {
-            let unreadable = root != nil && welcome?.controller.message == .unreadable
-            showWelcome(unreadable ? .unreadable : .start)
+            if welcome?.controller.message == .unreadable {
+                showWelcome(.unreadable)
+            } else {
+                choosesNoteAfterBuild = true
+            }
             return
         }
-        let isEmpty = InitialNote.choose(in: index.snapshot, last: nil) == nil
-        showWelcome(isEmpty ? .noNotes : .start)
+        showInitialNote(in: index.snapshot)
     }
 }

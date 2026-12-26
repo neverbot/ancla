@@ -90,20 +90,34 @@ import Testing
         #expect(sibling == "x/notes.md")
         let top = next("x/y/only.md", ["x/y/only.md", "z/far.md", "readme.md"])
         #expect(top == "readme.md")
-        let none = next("x/y/only.md", ["x/y/only.md", "z/far.md"])
-        #expect(none == nil)
         let folder = next("x/y", ["x/y/one.md", "x/y/two.md", "x/z/far.md", "x/readme.md"])
         #expect(folder == "x/readme.md")
         let open = next("x/y/only.md", ["x/y/only.md", "x/readme.md", "readme.md"], excluded: ["x/readme.md"])
         #expect(open == "readme.md")
-        let tree = FolderTree.build(RepositorySnapshot(files: ["x/y/only.md", "z/far.md"], directories: []))
-        let others = FolderTree.containsNote(tree, outside: "x")
-        let alone = FolderTree.containsNote(tree, outside: "z/far.md")
-        let empty = FolderTree.containsNote(FolderTree.build(RepositorySnapshot(files: ["x/a.md"], directories: [])),
-                                            outside: "x")
-        #expect(others)
-        #expect(alone)
-        #expect(!empty)
+    }
+
+    @Test func noteReplacingOneWithNotesOnlyInOtherFolders() {
+        func next(_ removed: String, _ files: [String], excluded: Set<String> = []) -> String? {
+            FolderTree.note(replacing: removed, in: FolderTree.build(RepositorySnapshot(files: files, directories: [])),
+                            excluded: excluded)
+        }
+        let far = next("x/y/only.md", ["x/y/only.md", "z/far.md"])
+        #expect(far == "z/far.md")
+        // List order puts folders first at each level: b/c/deep comes before b/near.
+        let listOrder = next("x/only.md", ["x/only.md", "b/near.md", "b/c/deep.md", "d/other.md"])
+        #expect(listOrder == "b/c/deep.md")
+        let folder = next("x", ["x/one.md", "x/y/two.md", "z/far.md"])
+        #expect(folder == "z/far.md")
+        let earlier = next("z/y/only.md", ["a/first.md", "z/y/only.md"])
+        #expect(earlier == "a/first.md")
+        let skipped = next("x/y/only.md", ["x/y/only.md", "a/open.md", "z/far.md"], excluded: ["a/open.md"])
+        #expect(skipped == "z/far.md")
+        let allOpen = next("x/only.md", ["x/only.md", "z/far.md"], excluded: ["z/far.md"])
+        #expect(allOpen == nil)
+        let none = next("x/y/only.md", ["x/y/only.md"])
+        #expect(none == nil)
+        let emptied = next("x", ["x/a.md", "x/y/b.md"])
+        #expect(emptied == nil)
     }
 
     @Test func ancestorsOfANote() {

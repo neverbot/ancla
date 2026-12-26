@@ -75,6 +75,17 @@ enum SnapshotMode {
             workspace?.showWelcome(.start)
         },
         app("welcome-no-notes", folder: .empty, window: { workspace?.welcomeWindow }) {},
+        note("welcome-reopen", "compost.md", snaps: false) { controller in
+            // Reopening the app with every window closed and notes in the folder shows a note.
+            controller.window?.close()
+            try? await Task.sleep(for: .milliseconds(200))
+            workspace?.showWelcomeIfNoWindow()
+            try? await Task.sleep(for: .milliseconds(300))
+            let shown = workspace?.windows.keys.sorted() ?? []
+            print("snapshot: welcome-reopen: shows \(shown)")
+            check(shown == ["compost.md"], "welcome-reopen", "the last note shown opens again")
+            check(workspace?.welcomeWindow?.isVisible != true, "welcome-reopen", "the welcome page stays hidden")
+        },
     ] }
 
     private static var editing: [Step] { [
@@ -1431,6 +1442,32 @@ enum SnapshotMode {
             check(shown == expected, "list-trash-open-folder", "the window shows the first note next to the folder")
             let behind = controller.session.history.backCount
             check(behind == 1, "list-trash-open-folder", "only compost is left behind, found \(behind)")
+        },
+        note("list-trash-far", "journal/2026/day.md", snaps: false) { controller in
+            // With no note at the top level, the walk up from the journal finds nothing: the window shows the first
+            // note of the list.
+            guard let root = workspace?.root else { return check(false, "list-trash-far", "a folder is open") }
+            let topNotes = controller.panels.model.tree.filter { !$0.isFolder }.map(\.path)
+            for path in topNotes { try? FileManager.default.removeItem(at: root.appendingPathComponent(path)) }
+            await waitUntil { !controller.panels.model.tree.contains { !$0.isFolder } }
+            controller.moveToTrash("journal", using: { try FileManager.default.removeItem(at: $0) })
+            await waitUntil { controller.panels.model.node("journal") == nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            var listed: [String] = []
+            var stack = Array(controller.panels.model.tree.reversed())
+            while let node = stack.popLast() {
+                if node.isFolder {
+                    stack.append(contentsOf: node.children.reversed())
+                } else {
+                    listed.append(node.path)
+                }
+            }
+            let shown = controller.session.path
+            print("snapshot: list-trash-far: shows \(shown)")
+            check(!listed.isEmpty, "list-trash-far", "notes are left in other folders")
+            check(shown == listed.first, "list-trash-far", "the window shows the first note of the list")
+            check(controller.window?.isVisible == true, "list-trash-far", "the window stays open")
+            check(workspace?.welcomeWindow?.isVisible != true, "list-trash-far", "the welcome page stays hidden")
         },
         note("list-new-note", cleanup: { $0.panels.renameField?.finish(nil) }) { controller in
             await showListRow(controller, "guides/setup.md")
