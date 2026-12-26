@@ -114,13 +114,29 @@ import Testing
         #expect(second != " ")
     }
 
-    @Test func matchNearTheEndOfALongLineKeepsTheLineBefore() throws {
-        let text = String(repeating: "word ", count: 40) + "needle."
+    @Test func matchNearTheEndOfALongLineSitsAFewWordsIn() throws {
+        let text = "Plant the beans by the fence, away from the path, where the wind is low. Water them twice, "
+            + "then cover the beds with straw and needle mulch before the frost."
         let excerpt = try #require(find("needle", in: text).first?.excerpt)
-        let length = (excerpt.text as NSString).length
-        #expect(length >= NoteSearch.excerptWidth - 12)
+        let opens = excerpt.text.hasPrefix("…")
+        #expect(opens)
+        let lead = excerpt.highlight.lowerBound
+        #expect(lead <= NoteSearch.excerptLead + 1)
+        let shown = (excerpt.text as NSString).substring(with: NSRange(excerpt.highlight))
+        #expect(shown == "needle")
         let closes = excerpt.text.hasSuffix("…")
         #expect(!closes)
+        let second = (excerpt.text as NSString).substring(with: NSRange(location: 1, length: 1))
+        #expect(second != " ")
+    }
+
+    @Test func matchLateInAShortLineIsCutBefore() throws {
+        let text = "Rows of carrots, onions and leeks, then a short needle."
+        let excerpt = try #require(find("needle", in: text).first?.excerpt)
+        let opens = excerpt.text.hasPrefix("…")
+        #expect(opens)
+        let lead = excerpt.highlight.lowerBound
+        #expect(lead <= NoteSearch.excerptLead + 1)
     }
 
     @Test func matchAtTheStartOfALongLineIsNotCutBefore() throws {

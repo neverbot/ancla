@@ -86,8 +86,9 @@ public struct SearchOptions: Sendable {
 public enum NoteSearch {
     /// The most UTF-16 code units of a line an excerpt keeps, ellipses aside, unless the match itself is longer.
     public static let excerptWidth = 100
-    /// How much of the line an excerpt keeps before the match when the line is cut.
-    static let excerptLead = 32
+    /// The most of the line an excerpt keeps before the match: a few words, so the match shows even when the row
+    /// has room for only part of the excerpt.
+    public static let excerptLead = 24
     /// How far a cut moves to land after a space.
     static let excerptSnap = 12
     /// Candidates looked at between checks for cancellation inside one text.
@@ -175,19 +176,19 @@ public enum NoteSearch {
         let matchEnd = min(match.upperBound, end)
         var cutsStart = false
         var cutsEnd = false
-        if end - start > width {
-            let lead = max(0, min(excerptLead, width - (matchEnd - match.lowerBound)))
-            // A match near the end of the line keeps more of the line before it.
-            let wantedStart = min(match.lowerBound - lead, max(end - width, start))
-            if wantedStart > start {
-                var cut = wantedStart
-                // Starts after a space when one is near, so the excerpt does not open on half a word.
-                if let space = (cut..<min(cut + excerptSnap, match.lowerBound)).first(where: { text.character(at: $0) == 0x20 }) {
-                    cut = space + 1
-                }
-                start = text.rangeOfComposedCharacterSequence(at: cut).location
-                cutsStart = true
+        // The match sits a few words into the excerpt, so a row that shows only the excerpt's first lines shows it.
+        let lead = max(0, min(excerptLead, width - (matchEnd - match.lowerBound)))
+        let wantedStart = match.lowerBound - lead
+        if wantedStart > start {
+            var cut = wantedStart
+            // Starts after a space when one is near, so the excerpt does not open on half a word.
+            if let space = (cut..<min(cut + excerptSnap, match.lowerBound)).first(where: { text.character(at: $0) == 0x20 }) {
+                cut = space + 1
             }
+            start = text.rangeOfComposedCharacterSequence(at: cut).location
+            cutsStart = true
+        }
+        if end - start > width {
             let wanted = max(start + width, matchEnd)
             if wanted < end {
                 var cut = wanted
