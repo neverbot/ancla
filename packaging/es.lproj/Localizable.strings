@@ -97,6 +97,7 @@
 "The path has a space, so this is not a link. Put the path inside < >." = "La ruta tiene un espacio, así que no es un enlace. Pon la ruta entre < >.";
 "Links of this kind do not open." = "Los enlaces de este tipo no se abren.";
 "Shows the file in Finder." = "Muestra el archivo en el Finder.";
+"Preview of %@" = "Vista previa de %@";
 
 /* Panels */
 "Notes" = "Notas";

@@ -75,6 +75,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             self?.navigate(to: path, fragment: fragment, newWindow: newWindow)
         }
         editor.onKeyDown = { [weak self] in self?.navigation.conceal() }
+        editor.unsavedText = { [weak self] path in self?.workspace?.unsavedTexts()[path] }
         editor.onConvertToUTF8 = { [weak self] in self?.convertToUTF8() }
         editor.onKeepSide = { [weak self] side in self?.keep(side) }
 

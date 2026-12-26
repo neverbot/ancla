@@ -95,6 +95,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.followLink = { [weak self] hit, command in self?.follow(hit, newWindow: command) }
         textView.onHover = { [weak self] point, modifiers in self?.hover(at: point, modifiers: modifiers) }
         textView.onKeyDown = { [weak self] in
+            self?.lastKeyDown = .now
             self?.endPassingNotice()
             self?.endRest(reveal: true)
             self?.hideHoverLabel()
@@ -329,6 +330,15 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
         hoverLabel.isHidden = true
         view.addSubview(hoverLabel)
+        linkPreview.isHidden = true
+        linkPreview.onClick = { [weak self] modifiers in self?.previewClicked(modifiers) }
+        linkPreview.onExit = { [weak self] in self?.pointerLeftPreview() }
+        linkPreview.onScroll = { [weak self] event in
+            self?.hideHoverLabel()
+            self?.scrollView.scrollWheel(with: event)
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowDidResignKey(_:)), name: NSWindow.didResignKeyNotification, object: nil)
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(
             self, selector: #selector(clipViewDidScroll(_:)), name: NSView.boundsDidChangeNotification,
@@ -1075,7 +1085,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     private func hover(at point: NSPoint?, modifiers: NSEvent.ModifierFlags) {
         guard let point, let hit = link(at: point) else {
-            if hoveredLink != nil { hideHoverLabel() }
+            // The pointer may cross from the link into its preview, which then stays.
+            if hoveredLink != nil, !pointerIsOverPreview() { hideHoverLabel() }
             return
         }
         let command = modifiers.intersection([.shift, .command, .option, .control]) == [.command]
@@ -1085,6 +1096,14 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         guard hoveredLink != hit.index else { return }
         hideHoverLabel()
         hoveredLink = hit.index
+        if Self.previewTarget(of: hit) != nil {
+            hoverTask = Task { [weak self] in
+                try? await Task.sleep(for: Self.previewDelay)
+                guard !Task.isCancelled, let self, self.hoveredLink == hit.index, self.mayShowPreview() else { return }
+                await self.showLinkPreview(for: hit)
+            }
+            return
+        }
         guard labelText(for: hit) != nil else { return }
         hoverTask = Task { [weak self] in
             try? await Task.sleep(for: Self.hoverDelay)
@@ -1137,11 +1156,138 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         hoverTask = nil
         hoveredLink = nil
         hoverLabel.isHidden = true
+        hideLinkPreview()
     }
 
     @objc private func clipViewDidScroll(_ notification: Notification) {
-        if !hoverLabel.isHidden || hoverTask != nil { hideHoverLabel() }
+        if !hoverLabel.isHidden || hoverTask != nil || !linkPreview.isHidden { hideHoverLabel() }
         editingFramesFollowScroll()
+    }
+
+    // MARK: - Link preview
+
+    static let previewDelay: Duration = .milliseconds(500)
+    /// No preview shows this soon after a key goes down.
+    static let typingPause: Duration = .milliseconds(1000)
+    /// The least room kept between the preview and the window's edges.
+    static let previewMargin: CGFloat = 8
+
+    /// The start of the linked note, over the page; it lives in the window's content view, above the panels.
+    let linkPreview = LinkPreviewView()
+    private let previewLoader = LinkPreviewLoader()
+    /// The link whose preview shows.
+    private var previewHit: LinkHit?
+    private var lastKeyDown: ContinuousClock.Instant?
+    private var isSelectingWithMouse = false
+    /// The unsaved text of the note at a path, when a window holds it with unsaved edits.
+    var unsavedText: ((String) -> String?)?
+
+    /// The note and anchor a link previews: a note of the folder, a folder's readme, or a heading of a note.
+    static func previewTarget(of hit: LinkHit) -> (path: String, fragment: String?)? {
+        guard case .openNote(let path, let fragment)? = hit.action else { return nil }
+        return (path, fragment)
+    }
+
+    /// Whether a preview may appear now: not while typing, selecting or dragging, nor in the source view or a
+    /// window in the background.
+    private func mayShowPreview() -> Bool {
+        if let lastKeyDown, ContinuousClock.now - lastKeyDown < Self.typingPause { return false }
+        guard mode == .styled, !showsSource, !isSelectingWithMouse, NSEvent.pressedMouseButtons == 0,
+              view.window?.isKeyWindow == true, !textView.hasMarkedText()
+        else { return false }
+        return true
+    }
+
+    /// Reads the note `hit` leads to, off the main thread, and shows its preview under the link, unless the pointer
+    /// left the link meanwhile.
+    func showLinkPreview(for hit: LinkHit) async {
+        guard let (path, fragment) = Self.previewTarget(of: hit) else { return }
+        let unsaved = path == session.path ? textView.string : unsavedText?(path)
+        let preview = await previewLoader.preview(
+            of: path, fragment: fragment, unsaved: unsaved, files: session.files, index: index)
+        guard let preview, !Task.isCancelled, hoveredLink == hit.index, let window = view.window,
+              let content = window.contentView
+        else { return }
+        if linkPreview.superview !== content { content.addSubview(linkPreview) }
+        let line = linkRect(of: hit, in: content)
+        let area = content.convert(window.contentLayoutRect, from: nil)
+            .insetBy(dx: Self.previewMargin, dy: Self.previewMargin)
+        linkPreview.show(preview, theme: applier.theme, maximumWidth: area.width)
+        // Below the link when it fits, else above it, else on the side with more room, cut to fit there.
+        let flipped = content.isFlipped
+        let roomBelow = (flipped ? area.maxY - line.maxY : line.minY - area.minY) - Self.hoverGap
+        let roomAbove = (flipped ? line.minY - area.minY : area.maxY - line.maxY) - Self.hoverGap
+        let natural = linkPreview.naturalHeight
+        let below = natural <= roomBelow || (natural > roomAbove && roomBelow >= roomAbove)
+        if natural > (below ? roomBelow : roomAbove) {
+            linkPreview.show(
+                preview, theme: applier.theme, maximumWidth: area.width, maximumHeight: below ? roomBelow : roomAbove)
+        }
+        let size = linkPreview.frame.size
+        // Too little room on either side to leave the link uncovered: none shows.
+        guard size.height <= max(roomBelow, roomAbove) else { return hideLinkPreview() }
+        let x = min(max(area.minX, line.minX), area.maxX - size.width)
+        let y: CGFloat
+        switch (below, flipped) {
+        case (true, true): y = line.maxY + Self.hoverGap
+        case (true, false): y = line.minY - Self.hoverGap - size.height
+        case (false, true): y = line.minY - Self.hoverGap - size.height
+        case (false, false): y = line.maxY + Self.hoverGap
+        }
+        let clampedY = min(max(area.minY, y), area.maxY - size.height)
+        linkPreview.setFrameOrigin(NSPoint(x: x.rounded(), y: clampedY.rounded()))
+        content.addSubview(linkPreview, positioned: .above, relativeTo: nil)
+        previewHit = hit
+    }
+
+    /// The rectangle of the first line of `hit`'s text, in `target`'s coordinates.
+    private func linkRect(of hit: LinkHit, in target: NSView) -> NSRect {
+        if let drawn = hit.drawnRect { return target.convert(drawn, from: textView) }
+        guard let window = target.window else { return .zero }
+        let screen = textView.firstRect(forCharacterRange: hit.textRange, actualRange: nil)
+        return target.convert(window.convertFromScreen(screen), from: nil)
+    }
+
+    private func hideLinkPreview() {
+        previewHit = nil
+        linkPreview.isHidden = true
+    }
+
+    /// Whether the pointer is over the preview, or in the gap between it and its link.
+    private func pointerIsOverPreview() -> Bool {
+        guard !linkPreview.isHidden, let window = view.window, let superview = linkPreview.superview else {
+            return false
+        }
+        let point = superview.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        return linkPreview.frame.insetBy(dx: 0, dy: -(Self.hoverGap + 2)).contains(point)
+    }
+
+    /// The pointer left the preview: it hides, unless the pointer went back onto its link.
+    private func pointerLeftPreview() {
+        guard let previewHit, let window = view.window else { return }
+        let point = textView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        if textView.visibleRect.contains(point), link(at: point)?.index == previewHit.index { return }
+        hideHoverLabel()
+    }
+
+    private func previewClicked(_ modifiers: NSEvent.ModifierFlags) {
+        guard let hit = previewHit else { return }
+        let command = modifiers.intersection([.shift, .command, .option, .control]) == [.command]
+        follow(hit, newWindow: command)
+    }
+
+    #if ANCLA_DEVELOPMENT
+    /// Shows the preview of `hit` at once, as a pointer resting on it would.
+    func showLinkPreviewNow(for hit: LinkHit) async {
+        hideHoverLabel()
+        hoveredLink = hit.index
+        await showLinkPreview(for: hit)
+    }
+    #endif
+
+    @objc private func windowDidResignKey(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === view.window else { return }
+        hideHoverLabel()
     }
 
     // MARK: - Tables
@@ -1218,6 +1364,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     /// While the mouse selects, tables keep the look they had when it went down, so the text under the pointer stays
     /// in place; once it is up, they show as their rows or as grids for the selection.
     private func mouseSelection(began: Bool) {
+        isSelectingWithMouse = began
+        if began { hideHoverLabel() }
         if began, rest.isResting {
             // The click places the caret: its selection, not the parked caret, shows its markup.
             rest.end()

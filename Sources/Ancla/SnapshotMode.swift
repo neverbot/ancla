@@ -1114,6 +1114,43 @@ enum SnapshotMode {
         note("link-hover-web", "links.md", cleanup: { $0.editor.hideHoverLabel() }) { controller in
             hover(controller.editor, text: "seed shop")
         },
+        note("link-preview-note", "compost.md", cleanup: { $0.editor.hideHoverLabel() }) { controller in
+            await preview(controller.editor, text: "diary", step: "link-preview-note", starts: "# Garden diary")
+        },
+        note("link-preview-anchor", "links.md", cleanup: { $0.editor.hideHoverLabel() }) { controller in
+            await preview(controller.editor, text: "how to install", step: "link-preview-anchor", starts: "## Install")
+        },
+        note("link-preview-same-note", cleanup: { $0.editor.hideHoverLabel() }) { controller in
+            await preview(controller.editor, text: "Tasks](#", step: "link-preview-same-note", starts: "## Tasks")
+        },
+        note("link-preview-web", "links.md", cleanup: { $0.editor.hideHoverLabel() }) { controller in
+            let editor = controller.editor
+            guard let point = point(editor.textView, of: "seed shop"), let hit = editor.link(at: point) else {
+                return check(false, "link-preview-web", "link found")
+            }
+            check(EditorViewController.previewTarget(of: hit) == nil, "link-preview-web", "no preview for a web link")
+            editor.showHoverLabel(for: hit)
+            check(!editor.hoverLabel.isHidden, "link-preview-web", "label shows")
+        },
+        note("link-preview-night", "compost.md", cleanup: { $0.editor.hideHoverLabel() }) { controller in
+            await look(appearance: .night)
+            await preview(controller.editor, text: "diary", step: "link-preview-night", starts: "# Garden diary")
+        },
+        note("link-preview-short", "compost.md", cleanup: { $0.editor.hideHoverLabel() }) { controller in
+            // A short window: the preview is cut to the room under the link.
+            await shorten(controller, to: 330)
+            await preview(controller.editor, text: "diary", step: "link-preview-short", starts: "# Garden diary")
+        },
+        note("link-preview-no-room", "compost.md", cleanup: { $0.editor.hideHoverLabel() }) { controller in
+            // Too short for even a cut preview on either side: none shows.
+            await shorten(controller, to: 250)
+            let editor = controller.editor
+            guard let point = point(editor.textView, of: "diary"), let hit = editor.link(at: point) else {
+                return check(false, "link-preview-no-room", "link found")
+            }
+            await editor.showLinkPreviewNow(for: hit)
+            check(editor.linkPreview.isHidden, "link-preview-no-room", "no preview")
+        },
         note("navigated", "links.md") { controller in
             await follow(controller, link: "how to install")
         },
@@ -3289,6 +3326,42 @@ enum SnapshotMode {
             return print("snapshot: no link under \"\(text)\"")
         }
         editor.showHoverLabel(for: hit)
+    }
+
+    /// Makes the window `height` points tall and waits for the page to settle.
+    private static func shorten(_ controller: NoteWindowController, to height: CGFloat) async {
+        guard let window = controller.window else { return }
+        window.setContentSize(NSSize(width: window.contentLayoutRect.width, height: height))
+        await passEvent()
+        await settle(controller.editor)
+    }
+
+    /// Shows the preview of the link under `text`, as a pointer resting on it would, and checks that it shows,
+    /// starts with `starts`, stays inside the window and leaves the link uncovered.
+    private static func preview(_ editor: EditorViewController, text: String, step: String, starts: String) async {
+        let range = (editor.textView.string as NSString).range(of: text)
+        if range.location != NSNotFound {
+            editor.textView.scrollRangeToVisible(range)
+            await passEvent()
+        }
+        guard let point = point(editor.textView, of: text), let hit = editor.link(at: point) else {
+            return check(false, step, "link found")
+        }
+        await editor.showLinkPreviewNow(for: hit)
+        let shown = editor.linkPreview
+        check(!shown.isHidden, step, "preview shows")
+        let help = shown.accessibilityHelp() ?? ""
+        check(help.hasPrefix(starts.drop(while: { $0 == "#" || $0 == " " })), step, "starts with \(starts)")
+        guard let content = editor.view.window?.contentView, let window = content.window else { return }
+        let inside = content.bounds.contains(shown.frame)
+        check(inside, step, "inside the window")
+        let screen = editor.textView.firstRect(forCharacterRange: hit.textRange, actualRange: nil)
+        let link = content.convert(window.convertFromScreen(screen), from: nil)
+        let covers = shown.frame.intersects(link)
+        check(!covers, step, "link uncovered")
+        let flipped = content.isFlipped
+        let below = flipped ? shown.frame.minY >= link.maxY : shown.frame.maxY <= link.minY
+        print("snapshot: \(step): preview \(shown.frame.size) \(below ? "below" : "above") the link")
     }
 
     /// Clicks the link under `text` and waits for the note it opens in the same window.
