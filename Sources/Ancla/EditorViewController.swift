@@ -1068,6 +1068,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     private var hoverTask: Task<Void, Never>?
     /// The link the pointer rests on, by index into the applied rendering's links.
     private var hoveredLink: Int?
+    #if ANCLA_DEVELOPMENT
+    /// The link the pointer rests on, for checks.
+    var hoveredLinkIndex: Int? { hoveredLink }
+    #endif
 
     private func hover(at point: NSPoint?, modifiers: NSEvent.ModifierFlags) {
         guard let point, let hit = link(at: point) else {

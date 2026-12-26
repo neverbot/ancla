@@ -1603,6 +1603,39 @@ enum SnapshotMode {
                   "a floating panel takes the kept width")
             check(!hits, "panels-floating-wide", "no edge resizes while the panels float or are closed")
         },
+        note("panels-floating-pointer", "guides/setup.md") { controller in
+            let path = "pointer.md"
+            let text = "# Pointer\n\n[garden diary](readme.md) opens the diary.\n\n"
+                + "Words run on to the right of the panel: [compost](compost.md).\n"
+            do { try workspace?.files?.write(Data(text.utf8), to: path) } catch { print("snapshot: \(error)") }
+            await waitUntil { controller.panels.model.rows.contains { $0.node.path == path } }
+            controller.open(path, scrollingTo: nil, newWindow: false)
+            await settle(controller.editor)
+            controller.panels.model.preferences.leftPanelWidth = 480
+            openPanels(controller, sides: [.left])
+            try? await Task.sleep(for: .milliseconds(400))
+            let textView = controller.editor.textView
+            guard let under = point(textView, of: "garden diary"), let beside = point(textView, of: "compost")
+            else { return check(false, "panels-floating-pointer", "the links show") }
+            let panel = controller.panels.panelContent(.left)
+            let panelFrame = panel.convert(panel.bounds, to: nil)
+            let underInWindow = textView.convert(under, to: nil)
+            let besideInWindow = textView.convert(beside, to: nil)
+            check(panelFrame.contains(underInWindow) && !panelFrame.contains(besideInWindow), "panels-floating-pointer",
+                  "one link lies under the floating panel, one beside it")
+            NSCursor.iBeam.set()
+            movePointer(controller, to: underInWindow)
+            check(controller.editor.hoveredLinkIndex == nil, "panels-floating-pointer",
+                  "the link under the panel does not react")
+            check(NSCursor.current == NSCursor.arrow, "panels-floating-pointer", "the pointer is an arrow over the panel")
+            movePointer(controller, to: besideInWindow)
+            check(controller.editor.hoveredLinkIndex != nil, "panels-floating-pointer",
+                  "the link beside the panel reacts")
+            check(NSCursor.current != NSCursor.arrow, "panels-floating-pointer", "the page sets its pointer again")
+            movePointer(controller, to: underInWindow)
+            check(controller.editor.hoveredLinkIndex == nil, "panels-floating-pointer",
+                  "back over the panel, the page lets go of the link")
+        },
         note("panels-long-name", "guides/setup.md") { controller in
             let path = "guides/a very long note name about planting the spring beds in the far corner.md"
             do { try workspace?.files?.write(Data("# Spring\n\nSee [setup](setup.md).\n".utf8), to: path) } catch {
@@ -3232,6 +3265,23 @@ enum SnapshotMode {
 
     private static func openPanels(_ controller: NoteWindowController, sides: [PanelSide] = [.left, .right]) {
         for side in sides { controller.togglePanel(side) }
+    }
+
+    /// Moves the pointer to `location`, in window coordinates, as AppKit reports it: the view under it is told the
+    /// pointer entered, then the text view, whose tracking area spans its visible rectangle (the part under a
+    /// floating panel too), that it moved.
+    private static func movePointer(_ controller: NoteWindowController, to location: NSPoint) {
+        let time = ProcessInfo.processInfo.systemUptime
+        guard let window = controller.window, let content = window.contentView,
+              let entered = NSEvent.enterExitEvent(
+                with: .cursorUpdate, location: location, modifierFlags: [], timestamp: time,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil),
+              let moved = NSEvent.mouseEvent(
+                with: .mouseMoved, location: location, modifierFlags: [], timestamp: time,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)
+        else { return }
+        content.hitTest(content.convert(location, from: nil))?.cursorUpdate(with: entered)
+        controller.editor.textView.mouseMoved(with: moved)
     }
 
     /// Pins `sides` and opens them beside the page.

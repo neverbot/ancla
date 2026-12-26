@@ -959,6 +959,22 @@ final class PanelChromeView: NSView {
 
     override var mouseDownCanMoveWindow: Bool { false }
 
+    private var cursorArea: NSTrackingArea?
+
+    /// The pointer turns into an arrow as it enters the panel, over the page's I-beam; a view inside the panel
+    /// that wants another cursor (a text field) sets its own.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let cursorArea { removeTrackingArea(cursorArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        cursorArea = area
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        NSCursor.arrow.set()
+    }
+
     /// The view that hosts the panel's content.
     var contentView: PanelHostingView { hosting }
 

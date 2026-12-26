@@ -271,11 +271,19 @@ final class EditorTextView: NSTextView {
         hoverArea = area
     }
 
+    /// Whether the pointer at `point`, in window coordinates, is over another view laid on the page: a floating
+    /// panel, or the grab strip of a pinned panel's edge, which reaches into the page and where the split view shows
+    /// its resize cursor. The hover area spans the visible rectangle, the part such a view covers too.
+    private func isCovered(at point: NSPoint) -> Bool {
+        guard let content = window?.contentView, let hit = content.hitTest(content.convert(point, from: nil)) else {
+            return false
+        }
+        return !hit.isDescendant(of: enclosingScrollView ?? self)
+    }
+
     override func mouseMoved(with event: NSEvent) {
-        // Over the grab strip of a pinned panel's edge, which reaches into the page, the split view shows its resize
-        // cursor: the text view would set its I-beam on every move.
-        if let content = window?.contentView,
-           content.hitTest(content.convert(event.locationInWindow, from: nil)) is NSSplitView {
+        // The covering view owns the pointer there: the text view would set its I-beam on every move.
+        if isCovered(at: event.locationInWindow) {
             onHover?(nil, [])
             return
         }
@@ -291,8 +299,9 @@ final class EditorTextView: NSTextView {
     override func flagsChanged(with event: NSEvent) {
         super.flagsChanged(with: event)
         guard let window else { return }
-        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        if visibleRect.contains(point) { onHover?(point, event.modifierFlags) }
+        let location = window.mouseLocationOutsideOfEventStream
+        let point = convert(location, from: nil)
+        if visibleRect.contains(point), !isCovered(at: location) { onHover?(point, event.modifierFlags) }
     }
 
     override func keyDown(with event: NSEvent) {
