@@ -110,6 +110,133 @@ func sameContent(_ one: RepositoryIndex, _ other: RepositoryIndex) -> Bool {
     }
 }
 
+@Suite struct RepositoryIndexCacheTests {
+    /// A build of the folder at `root` with stamps, reusing `reusable`, counting its reads in `reads`.
+    func build(
+        _ root: URL, reusing reusable: [String: RepositoryIndex.Note] = [:], changed: Set<String> = [],
+        reads: Counter = Counter()
+    ) throws -> RepositoryIndex {
+        let snapshot = try RepositorySnapshot.scan(root)
+        let built = RepositoryIndex.build(
+            snapshot: snapshot, options: IndexBuildOptions(workerCount: { 4 }), reusing: reusable, changed: changed,
+            stamp: { NoteStamp.of($0, root: root) }
+        ) { path in
+            reads.add()
+            return try RepositoryIndex.readFile(root.appendingPathComponent(path), maxSize: RepositoryIndex.defaultMaxFileSize)
+        }
+        return try #require(built)
+    }
+
+    func write(_ text: String, _ path: String, in root: URL) throws {
+        let url = root.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+    }
+
+    @Test func savedNotesLoadAsTheyWere() throws {
+        let folder = try GeneratedNotes.folder(count: 60)
+        let caches = try TemporaryFolder(files: [:])
+        defer { folder.remove(); caches.remove() }
+        let index = try build(folder.url)
+        let cache = RepositoryIndexCache(directory: caches.url.appendingPathComponent("index"))
+        try cache.save(index, root: folder.url)
+        let loaded = cache.load(root: folder.url)
+        let paths = Set(loaded.keys)
+        let sameSummaries = index.notes.allSatisfy { path, note in loaded[path]?.summary == note.summary }
+        let sameStamps = index.notes.allSatisfy { path, note in loaded[path]?.stamp == note.stamp && note.stamp != nil }
+        #expect(paths == Set(index.notes.keys))
+        #expect(sameSummaries)
+        #expect(sameStamps)
+        let other = cache.load(root: folder.url.appendingPathComponent("elsewhere"))
+        #expect(other.isEmpty)
+    }
+
+    @Test func cachedBuildOfThousandsOfNotesEqualsAFreshOne() throws {
+        let folder = try GeneratedNotes.folder(count: 2_000)
+        let caches = try TemporaryFolder(files: [:])
+        defer { folder.remove(); caches.remove() }
+        let root = folder.url
+        let cache = RepositoryIndexCache(directory: caches.url)
+        try cache.save(try build(root), root: root)
+
+        // Changed: two rewritten (one to the same size), one removed, one added, one heading renamed.
+        try write("# Rewritten\n\n[n1](../f1/n1.md#nope)\n", "f3/n3.md", in: root)
+        let sameSize = try String(contentsOf: root.appendingPathComponent("f4/n4.md"), encoding: .utf8)
+        try write(sameSize.replacingOccurrences(of: "# Note 4", with: "# Note X"), "f4/n4.md", in: root)
+        try FileManager.default.removeItem(at: root.appendingPathComponent("f5/n5.md"))
+        try write("# New\n\n[five](../f5/n5.md) [six](../f6/n6.md)\n", "f9/new.md", in: root)
+        let renamed = try String(contentsOf: root.appendingPathComponent("f6/n6.md"), encoding: .utf8)
+        try write(renamed.replacingOccurrences(of: "## Part ñ 0", with: "## Moved"), "f6/n6.md", in: root)
+
+        let reads = Counter()
+        let cached = try build(root, reusing: cache.load(root: root), reads: reads)
+        let fresh = RepositoryIndex.build(snapshot: try RepositorySnapshot.scan(root), root: root)
+        let same = sameContent(cached, fresh)
+        let count = reads.value
+        // The four changed or new notes, and the file that is not UTF-8, which the cache does not keep.
+        #expect(same)
+        #expect(count == 5)
+        #expect(fresh.notes.count == 2_001)
+    }
+
+    @Test func changedPathsAreReadAgainWhateverTheirStamps() throws {
+        let folder = try TemporaryFolder(files: ["a/one.md": "# One\n", "a/two.md": "# Two\n", "b.md": "# B\n"])
+        defer { folder.remove() }
+        let first = try build(folder.url)
+        let reads = Counter()
+        _ = try build(folder.url, reusing: first.notes, changed: ["a"], reads: reads)
+        let count = reads.value
+        #expect(count == 2)
+        let none = Counter()
+        _ = try build(folder.url, reusing: first.notes, reads: none)
+        let unchanged = none.value
+        #expect(unchanged == 0)
+    }
+
+    @Test func unusableCacheFilesAreIgnored() throws {
+        let folder = try TemporaryFolder(files: ["a.md": "# A\n[b](b.md)\n", "b.md": "# B\n"])
+        let caches = try TemporaryFolder(files: [:])
+        defer { folder.remove(); caches.remove() }
+        let cache = RepositoryIndexCache(directory: caches.url)
+        let file = cache.file(for: folder.url)
+        let empty = cache.load(root: folder.url)
+        #expect(empty.isEmpty)
+        for garbage in ["not json", "{\"v\": 999, \"r\": \"x\", \"n\": []}", "{\"v\": 1}", ""] {
+            try Data(garbage.utf8).write(to: file)
+            let loaded = cache.load(root: folder.url)
+            #expect(loaded.isEmpty)
+        }
+        // Another version, then the right version with one entry that does not hold together.
+        try cache.save(try build(folder.url), root: folder.url)
+        let saved = try String(contentsOf: file, encoding: .utf8)
+        try Data(saved.replacingOccurrences(of: "\"v\":1", with: "\"v\":2").utf8).write(to: file)
+        let otherVersion = cache.load(root: folder.url)
+        #expect(otherVersion.isEmpty)
+        let broken = saved.replacingOccurrences(of: "\"p\":\"b.md\"", with: "\"p\":\"b.txt\"")
+        try Data(broken.utf8).write(to: file)
+        let kept = cache.load(root: folder.url).keys.sorted()
+        #expect(kept == ["a.md"])
+        // A link past the end of its note.
+        let outside = saved.replacingOccurrences(of: "\"r\":[4,13]", with: "\"r\":[4,9999]")
+        try Data(outside.utf8).write(to: file)
+        let checked = cache.load(root: folder.url).keys.sorted()
+        #expect(checked == ["b.md"])
+    }
+
+    @Test func oldCacheFilesArePruned() throws {
+        let caches = try TemporaryFolder(files: ["old.json": "{}", "new.json": "{}", "other.txt": ""])
+        defer { caches.remove() }
+        let old = Date().addingTimeInterval(-61 * 24 * 60 * 60)
+        for name in ["old.json", "other.txt"] {
+            try FileManager.default.setAttributes(
+                [.modificationDate: old], ofItemAtPath: caches.url.appendingPathComponent(name).path)
+        }
+        RepositoryIndexCache(directory: caches.url).prune()
+        let left = try FileManager.default.contentsOfDirectory(atPath: caches.url.path).sorted()
+        #expect(left == ["new.json", "other.txt"])
+    }
+}
+
 /// Counts from any thread.
 final class Counter: @unchecked Sendable {
     private let lock = NSLock()

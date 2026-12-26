@@ -13,11 +13,19 @@ public struct RepositoryIndex: Sendable {
         public let path: String
         public let summary: NoteSummary
         public let parseTime: Duration
+        /// The file as it was just before it was read, when known.
+        public let stamp: NoteStamp?
 
-        public init(path: String, summary: NoteSummary, parseTime: Duration) {
+        public init(path: String, summary: NoteSummary, parseTime: Duration, stamp: NoteStamp? = nil) {
             self.path = path
             self.summary = summary
             self.parseTime = parseTime
+            self.stamp = stamp
+        }
+
+        /// The same note with another stamp.
+        func with(stamp: NoteStamp?) -> Note {
+            Note(path: path, summary: summary, parseTime: parseTime, stamp: stamp)
         }
     }
 
@@ -192,18 +200,21 @@ public struct RepositoryIndex: Sendable {
     /// hold the new bytes and nothing else in the folder changed. Their links, headings and the problems of the links
     /// that open them are found again; the snapshot is kept. Returns nil when a path is not an indexed note, or when
     /// its file cannot be read, is too large or is not UTF-8: only a full build records that.
+    /// Each note read keeps the stamp `stamp` gives for its path just before the read.
     public func updating(
-        notes paths: some Collection<String>, maxFileSize: Int = defaultMaxFileSize, read: (String) throws -> Data
+        notes paths: some Collection<String>, maxFileSize: Int = defaultMaxFileSize,
+        stamp: (String) -> NoteStamp? = { _ in nil }, read: (String) throws -> Data
     ) -> RepositoryIndex? {
         let changed = Set(paths)
         guard !changed.isEmpty else { return self }
         let parser = MarkdownParser()
         var notes = self.notes
         for path in changed {
+            let found = stamp(path)
             guard notes[path] != nil,
                   case .success(let note) = Self.readNote(path, maxFileSize: maxFileSize, parser: parser, read: read)
             else { return nil }
-            notes[path] = note
+            notes[path] = note.with(stamp: found)
         }
         return updating(changed: changed, notes: notes)
     }

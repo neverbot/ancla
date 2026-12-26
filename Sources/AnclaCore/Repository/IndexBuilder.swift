@@ -67,17 +67,51 @@ extension RepositoryIndex {
     public static func build(
         snapshot: RepositorySnapshot, options: IndexBuildOptions, read: @escaping @Sendable (String) throws -> Data
     ) -> RepositoryIndex? {
-        let paths = snapshot.files.filter(LinkResolver.isMarkdown)
-        guard let results = readNotes(paths, options: options, read: read) else { return nil }
+        build(snapshot: snapshot, options: options, reusing: [:], stamp: { _ in nil }, read: read)
+    }
+
+    /// Builds as `build(snapshot:options:read:)` does, reading only the notes it cannot take from `reusable`: a note
+    /// of `reusable` is kept when its stamp equals the one `stamp` gives for its path now and its path is not, nor
+    /// is inside, one of `changed`. Every note read keeps the stamp found just before its read. With notes parsed
+    /// from the files as they are now, the result equals a build that reads every note. Nil when cancelled.
+    public static func build(
+        snapshot: RepositorySnapshot, options: IndexBuildOptions, reusing reusable: [String: Note],
+        changed: Set<String> = [], stamp: (String) -> NoteStamp?, read: @escaping @Sendable (String) throws -> Data
+    ) -> RepositoryIndex? {
         var notes: [String: Note] = [:]
+        var toRead: [String] = []
+        var stamps: [NoteStamp?] = []
+        for path in snapshot.files where LinkResolver.isMarkdown(path) {
+            let found = stamp(path)
+            if let found, let kept = reusable[path], kept.stamp == found, !isInside(path, anyOf: changed) {
+                notes[path] = kept
+            } else {
+                toRead.append(path)
+                stamps.append(found)
+            }
+        }
+        guard let results = readNotes(toRead, options: options, read: read) else { return nil }
         var unreadable: [UnreadableFile] = []
-        for (path, result) in zip(paths, results) {
+        for (position, result) in results.enumerated() {
+            let path = toRead[position]
             switch result {
-            case .success(let note): notes[path] = note
+            case .success(let note): notes[path] = note.with(stamp: stamps[position])
             case .failure(let reason): unreadable.append(UnreadableFile(path: path, reason: reason.reason))
             }
         }
         return assemble(snapshot: snapshot, notes: notes, unreadable: unreadable)
+    }
+
+    /// Whether `path` is one of `paths` or lies inside one of them.
+    static func isInside(_ path: String, anyOf paths: Set<String>) -> Bool {
+        guard !paths.isEmpty else { return false }
+        if paths.contains(path) { return true }
+        var folder = Substring(path)
+        while let slash = folder.lastIndex(of: "/") {
+            folder = folder[..<slash]
+            if paths.contains(String(folder)) { return true }
+        }
+        return paths.contains("")
     }
 
     /// Reads and parses the notes at `paths`, in batches, each batch by as many workers as `options` gives then,

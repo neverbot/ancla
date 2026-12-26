@@ -36,6 +36,14 @@ final class Workspace {
     @ObservationIgnored private var writtenNotes: Set<String> = []
     /// The work running now reads only written notes again, over the current index.
     @ObservationIgnored private var isUpdatingNotes = false
+    /// Paths known to have changed since the last full build started, read again by the next one whatever their
+    /// stamps say.
+    @ObservationIgnored private var changedSinceBuild: Set<String> = []
+    /// Keeps the index's notes between launches; nil when the Caches folder cannot be found.
+    @ObservationIgnored private let indexCache = RepositoryIndexCache.defaultDirectory.map(RepositoryIndexCache.init)
+    /// Writes the index to `indexCache` a moment after it last changed.
+    @ObservationIgnored private var cacheSaveTask: Task<Void, Never>?
+    static let cacheSaveDelay: Duration = .seconds(3)
     /// The build running now; cancelled when another folder opens.
     @ObservationIgnored private var buildTask: Task<Void, Never>?
     /// The folder was just opened: the first index built for it chooses the note to show.
@@ -78,6 +86,7 @@ final class Workspace {
         credentials = AccountCredentials(store: store, flow: flow)
         observeSavingPreferences()
         observeIdentityPreferences()
+        if let indexCache { Task.detached(priority: .background) { indexCache.prune() } }
     }
 
     /// Whether the app can sign in to GitHub.
@@ -114,6 +123,7 @@ final class Workspace {
     }
 
     private func activate(_ folder: URL) {
+        saveCacheNow()
         watcher?.stop()
         watcher = nil
         isFolderUnavailable = false
@@ -139,6 +149,7 @@ final class Workspace {
         files = RepositoryFiles(root: folder)
         images = ImageCache(files: RepositoryFiles(root: folder))
         index = nil
+        changedSinceBuild = []
         recentPaths = []
         generation += 1
         buildTask?.cancel()
@@ -436,7 +447,9 @@ final class Workspace {
         if !unmatched.isEmpty { onlyOwnSaves = false }
         // A save already asked for a rebuild; its own event needs none. Other files change only what links to them
         // resolve to, which the next rebuild picks up.
-        if !onlyOwnSaves, checkAll || batch.touchesNotesOrFolders { rebuildIndex() }
+        if !onlyOwnSaves, checkAll || batch.touchesNotesOrFolders {
+            rebuildIndex(changed: checkAll ? [] : batch.paths)
+        }
     }
 
     // MARK: - Changes from the note list
@@ -454,7 +467,7 @@ final class Workspace {
         var batch = FolderWatcher.Batch(changed: paths)
         batch.touchesNotesOrFolders = true
         filesChanged(batch)
-        rebuildIndex()
+        rebuildIndex(changed: Set(paths))
         noteTextChanged()
     }
 
@@ -483,10 +496,13 @@ final class Workspace {
 
     // MARK: - Index
 
-    /// Rebuilds the index off the main thread. One build runs at a time; requests made meanwhile are folded into
-    /// one more build that starts when it finishes.
-    func rebuildIndex() {
+    /// Rebuilds the index off the main thread: the folder is listed again, and the notes whose files changed since
+    /// the current index (or, for the folder's first index, since its cache file) are read again, `changed` among
+    /// them. One build runs at a time; requests made meanwhile are folded into one more build that starts when it
+    /// finishes.
+    func rebuildIndex(changed: Set<String> = []) {
         guard let files else { return }
+        changedSinceBuild.formUnion(changed)
         if isIndexing {
             needsAnotherBuild = true
             return
@@ -494,17 +510,54 @@ final class Workspace {
         isIndexing = true
         isUpdatingNotes = false
         needsAnotherBuild = false
-        // The full build reads every note, written ones included.
+        // The full build reads written notes again too.
+        let changed = changedSinceBuild.union(writtenNotes)
         writtenNotes = []
+        changedSinceBuild = []
         let generation = self.generation
+        let previous = index
+        let cache = previous == nil ? indexCache : nil
         buildTask = Task.detached(priority: .utility) {
             let result: Result<RepositoryIndex, any Error>
             do {
-                result = .success(try await Self.buildIndex(files))
+                result = .success(try await Self.buildIndex(files, previous: previous, changed: changed, cache: cache))
             } catch {
                 result = .failure(error)
             }
             await self.finishBuild(result, generation: generation)
+        }
+    }
+
+    /// Writes the index to its cache file once it has not changed for `cacheSaveDelay`, at background priority.
+    private func scheduleCacheSave() {
+        guard let indexCache, let root = files?.root else { return }
+        cacheSaveTask?.cancel()
+        let generation = self.generation
+        cacheSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.cacheSaveDelay)
+            guard let self, !Task.isCancelled, generation == self.generation, let index = self.index else { return }
+            self.cacheSaveTask = nil
+            Self.save(index, root: root, in: indexCache)
+        }
+    }
+
+    /// Writes a cache save still waiting for its delay now, before the folder's index is let go.
+    private func saveCacheNow() {
+        guard let task = cacheSaveTask else { return }
+        task.cancel()
+        cacheSaveTask = nil
+        guard let indexCache, let root = files?.root, let index else { return }
+        Self.save(index, root: root, in: indexCache)
+    }
+
+    private static func save(_ index: RepositoryIndex, root: URL, in cache: RepositoryIndexCache) {
+        let log = Self.log
+        Task.detached(priority: .background) {
+            do {
+                try cache.save(index, root: root)
+            } catch {
+                log.error("The link index was not cached: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 
@@ -546,7 +599,7 @@ final class Workspace {
     private nonisolated static func updateIndex(
         _ base: RepositoryIndex, notes paths: Set<String>, files: RepositoryFiles
     ) throws -> RepositoryIndex {
-        let updated = base.updating(notes: paths) { path in
+        let updated = base.updating(notes: paths, stamp: { NoteStamp.of($0, root: files.root) }) { path in
             try Task.checkCancellation()
             do {
                 return try files.read(path, maxSize: RepositoryIndex.defaultMaxFileSize)
@@ -559,15 +612,24 @@ final class Workspace {
         return updated
     }
 
-    /// Reads every note through `files`, so a symbolic link inside the folder is never followed, several at once at
-    /// background priority within `IndexBuildOptions`' limits. A cancelled build reads nothing more and throws.
-    private nonisolated static func buildIndex(_ files: RepositoryFiles) async throws -> RepositoryIndex {
+    /// Lists the folder and reads through `files`, so a symbolic link inside the folder is never followed, the notes
+    /// it cannot take from `previous` or, without one, from `cache`: those whose stamps differ and those at or
+    /// inside `changed`. Notes are read several at once at background priority within `IndexBuildOptions`' limits.
+    /// A cancelled build reads nothing more and throws.
+    private nonisolated static func buildIndex(
+        _ files: RepositoryFiles, previous: RepositoryIndex?, changed: Set<String>, cache: RepositoryIndexCache?
+    ) async throws -> RepositoryIndex {
         let snapshot = try RepositorySnapshot.scan(files.root)
         try Task.checkCancellation()
+        let reusable = previous?.notes ?? cache?.load(root: files.root) ?? [:]
+        try Task.checkCancellation()
         let flag = IndexCancellation()
+        let root = files.root
         let index = await withTaskCancellationHandler {
-            RepositoryIndex.build(snapshot: snapshot, options: IndexBuildOptions(isCancelled: { flag.isCancelled })) {
-                path in
+            RepositoryIndex.build(
+                snapshot: snapshot, options: IndexBuildOptions(isCancelled: { flag.isCancelled }), reusing: reusable,
+                changed: changed, stamp: { NoteStamp.of($0, root: root) }
+            ) { path in
                 do {
                     return try files.read(path, maxSize: RepositoryIndex.defaultMaxFileSize)
                 } catch RepositoryFileError.tooLarge {
@@ -591,6 +653,7 @@ final class Workspace {
             switch result {
             case .success(let built):
                 index = built
+                scheduleCacheSave()
                 for controller in Array(windows.values) where controller.session.files.root == files?.root {
                     if case .caseMismatch(let actual, let entry) = built.snapshot.lookup(controller.session.path),
                        !entry.isDirectory, windows[actual] == nil
