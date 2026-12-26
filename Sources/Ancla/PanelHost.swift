@@ -113,6 +113,7 @@ final class PanelHost: NSViewController {
         }
         searchField.onEscape = { [weak self] in self?.endSearch() }
         model.onEndSearch = { [weak self] in self?.endSearch() }
+        model.onToggleTags = { [weak self] in self?.toggleTagsInPanel() }
     }
 
     /// Opens the note list, if needed, with the search field holding the keyboard and its text selected; a query
@@ -133,6 +134,26 @@ final class PanelHost: NSViewController {
         returnKeyboardToText()
         model.endSearch()
         searchField.stringValue = ""
+    }
+
+    /// Opens the left panel, if needed, on the tags; a search ends.
+    func showTags() {
+        if model.searching { endSearch() }
+        model.showTags()
+        if !model.leftVisible {
+            model.setVisible(.left, true)
+            update(animated: true)
+        }
+    }
+
+    /// The tags button of the left panel's header: tags and note list take turns.
+    private func toggleTagsInPanel() {
+        if model.showingTags {
+            model.showNoteList()
+        } else {
+            showTags()
+        }
+        returnKeyboardToText()
     }
 
     /// The field editor for `client` when it is the search field.
@@ -1043,8 +1064,11 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 8) {
             PanelHeader(
                 title: side == .right ? String(localized: "Backlinks")
-                    : model.searching ? String(localized: "Search") : String(localized: "Notes"),
-                pinned: model.isPinned(side), colors: model.colors, fonts: model.fonts
+                    : model.searching ? String(localized: "Search")
+                    : model.showingTags ? String(localized: "Tags") : String(localized: "Notes"),
+                pinned: model.isPinned(side), colors: model.colors, fonts: model.fonts,
+                tagsShown: side == .left ? model.showingTags : nil,
+                toggleTags: { model.onToggleTags?() }
             ) {
                 model.onTogglePin?(side)
                 model.onInteraction?()
@@ -1054,6 +1078,8 @@ struct PanelView: View {
                 if model.searching { SearchFieldSlot(model: model) }
                 if model.searching, model.searchQuery != nil {
                     SearchResultsView(model: model)
+                } else if model.showingTags {
+                    TagsView(model: model)
                 } else {
                     NoteListView(model: model)
                 }
@@ -1073,12 +1099,16 @@ struct PanelView: View {
     }
 }
 
-/// The panel's title in small capitals, letterspaced, and the pin button at its right.
+/// The panel's title in small capitals, letterspaced, and the pin button at its right. The note list's panel has a
+/// tags button before the pin, in Ink while the tags show.
 struct PanelHeader: View {
     let title: String
     let pinned: Bool
     let colors: PanelColors
     let fonts: PanelFonts
+    /// Whether the tags show, nil for a panel without the tags button.
+    var tagsShown: Bool? = nil
+    var toggleTags: () -> Void = {}
     let togglePin: () -> Void
 
     var body: some View {
@@ -1090,6 +1120,22 @@ struct PanelHeader: View {
                 .foregroundStyle(colors.muted)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
+            if let tagsShown {
+                let label = tagsShown ? String(localized: "Show the Note List") : String(localized: "Show Tags")
+                Button(action: toggleTags) {
+                    Image(systemName: "number")
+                        .font(.system(size: 11, weight: tagsShown ? .semibold : .regular))
+                        .foregroundStyle(tagsShown ? colors.ink : colors.muted)
+                        .opacity(tagsShown ? 1 : 0.7)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .panelToolTip(label, inList: false)
+                .accessibilityLabel(label)
+                .accessibilityAddTraits(tagsShown ? .isSelected : [])
+            }
             Button(action: togglePin) {
                 Image(systemName: pinned ? "pin.fill" : "pin")
                     .font(.system(size: 11))

@@ -82,6 +82,7 @@ enum MainMenu {
         let view = submenu(main, String(localized: "View"))
         item(view, String(localized: "Note List"), #selector(AppDelegate.toggleNoteList(_:)), "1", target)
         item(view, String(localized: "Backlinks"), #selector(AppDelegate.toggleBacklinks(_:)), "2", target)
+        item(view, String(localized: "Tags"), #selector(AppDelegate.toggleTags(_:)), "3", target)
         view.addItem(.separator())
         item(view, String(localized: "Source Mode"), #selector(AppDelegate.toggleSourceMode(_:)), "'", target)
         view.addItem(.separator())

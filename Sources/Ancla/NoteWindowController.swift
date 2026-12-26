@@ -96,7 +96,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
             self?.textChanged()
         }
         editor.textView.onMouseDown = { [weak self] in self?.panels.closeFloating() }
-        editor.textView.onEscape = { [weak self] in self?.panels.closeFloating() ?? false }
+        editor.textView.onEscape = { [weak self] in self?.escapeInText() ?? false }
 
         quickOpen.paths = { [weak self] in
             guard let self, let workspace = self.workspace else { return [] }
@@ -487,10 +487,37 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         editor.setMode(editor.mode.toggled)
     }
 
-    /// Opens or closes the note list or the backlinks. The note list opens on the list, never on a search.
+    /// Opens or closes the note list or the backlinks. The note list opens on the list, never on a search or the
+    /// tags; while it shows the tags it goes back to the list and stays open.
     func togglePanel(_ side: PanelSide) {
-        if side == .left, !panels.model.leftVisible, panels.model.searching { panels.endSearch() }
+        let model = panels.model
+        if side == .left, model.leftVisible, model.showingTags {
+            model.showNoteList()
+            return
+        }
+        if side == .left, !model.leftVisible {
+            if model.searching { panels.endSearch() }
+            model.showNoteList()
+        }
         panels.toggle(side)
+    }
+
+    /// Opens the left panel on the tags, or closes it while it shows them.
+    func toggleTags() {
+        let model = panels.model
+        if model.leftVisible, model.showingTags {
+            panels.toggle(.left)
+            return
+        }
+        quickOpen.close(restoringFocus: false)
+        panels.showTags()
+    }
+
+    /// Escape in the text: a tag's notes go back to the tags, else the floating panels close.
+    private func escapeInText() -> Bool {
+        let model = panels.model
+        if model.leftVisible, model.showingTags, model.leaveTag() { return true }
+        return panels.closeFloating()
     }
 
     /// Opens the note list searching the notes' text, its field holding the keyboard.

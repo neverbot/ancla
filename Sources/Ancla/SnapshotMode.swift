@@ -64,7 +64,7 @@ enum SnapshotMode {
     }
 
     static var steps: [Step] {
-        start + editing + formatting + blocks + frames + tables + math + scrolling + source + links + panels + noteList + search + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
+        start + editing + formatting + blocks + frames + tables + math + scrolling + source + links + panels + noteList + search + tags + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
             + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (memoryNote != nil ? [memory] : [])
@@ -1891,6 +1891,127 @@ enum SnapshotMode {
             await searchNotes(controller, "unsavedword")
             let paths = controller.panels.model.searchResults.map(\.path)
             check(paths == ["guides/setup.md"], "search-unsaved-text", "the edited text is searched: \(paths)")
+        },
+    ] }
+
+    /// Notes with tags in their front matter, written into the fixture by the tags steps.
+    private static let taggedNotes: [String: String] = [
+        "guides/beds.md": "---\ntags: [garden, Beds]\n---\n\n# Beds\n\nNorth and south.\n",
+        "guides/seeds.md": "---\ntitle: Seeds\ntags:\n  - garden\n  - seeds\n---\n\n# Seeds\n",
+        "frost.md": "---\ntags: garden, weather\n---\n\n# Frost\n",
+        "journal/2026/rain.md": "---\ntags: [weather, \"rainy day\"]\n---\n\n# Rain\n",
+    ]
+
+    /// Writes the tagged notes and waits for the index to list their tags.
+    private static func writeTaggedNotes(_ controller: NoteWindowController) async {
+        for (path, text) in taggedNotes { write(text, to: path) }
+        await waitUntil(seconds: 5) { controller.panels.model.tags.count == 5 }
+    }
+
+    /// Checks the list of tags the tagged notes give.
+    private static func checkTags(_ controller: NoteWindowController, _ step: String) {
+        let model = controller.panels.model
+        let names = model.tags.map(\.name)
+        let counts = model.tags.map(\.count)
+        print("snapshot: \(step): tags \(names) \(counts)")
+        check(model.showingTags && model.leftVisible && !model.searching, step, "the left panel shows the tags")
+        check(names == ["Beds", "garden", "rainy day", "seeds", "weather"], step, "tags sorted by name")
+        check(counts == [1, 3, 1, 1, 2], step, "each tag counts its notes")
+    }
+
+    /// Shows the notes of `tag` and checks them.
+    private static func selectTag(_ controller: NoteWindowController, _ tag: String, _ step: String) async {
+        let model = controller.panels.model
+        guard let found = model.tags.first(where: { $0.name == tag }) else {
+            return check(false, step, "the tag \(tag) is listed")
+        }
+        model.selectTag(found)
+        try? await Task.sleep(for: .milliseconds(300))
+        print("snapshot: \(step): \(tag) lists \(model.taggedNotes)")
+        check(model.selectedTag == found, step, "the tag is chosen")
+    }
+
+    private static var tags: [Step] { [
+        note("tags-pinned", "compost.md") { controller in
+            await writeTaggedNotes(controller)
+            await pinPanels(controller, sides: [.left])
+            controller.toggleTags()
+            try? await Task.sleep(for: .milliseconds(300))
+            checkTags(controller, "tags-pinned")
+        },
+        note("tags-notes", "compost.md") { controller in
+            await writeTaggedNotes(controller)
+            await pinPanels(controller, sides: [.left])
+            controller.toggleTags()
+            controller.panels.model.onOpen?("guides/beds.md", nil, false)
+            await waitUntil { controller.session.path == "guides/beds.md" }
+            await selectTag(controller, "garden", "tags-notes")
+            let notes = controller.panels.model.taggedNotes
+            check(notes == ["frost.md", "guides/beds.md", "guides/seeds.md"], "tags-notes", "the notes in path order")
+            check(controller.session.history.canGoBack, "tags-notes", "opening a note goes into the history")
+            check(controller.panels.model.showingTags, "tags-notes", "the tag stays chosen after opening a note")
+        },
+        note("tags-notes-night", "compost.md") { controller in
+            await look(appearance: .night)
+            await writeTaggedNotes(controller)
+            await pinPanels(controller, sides: [.left])
+            controller.toggleTags()
+            await selectTag(controller, "weather", "tags-notes-night")
+        },
+        note("tags-pinned-night", "compost.md") { controller in
+            await look(appearance: .night)
+            await writeTaggedNotes(controller)
+            await pinPanels(controller, sides: [.left])
+            controller.toggleTags()
+            try? await Task.sleep(for: .milliseconds(300))
+            checkTags(controller, "tags-pinned-night")
+        },
+        note("tags-floating", "compost.md") { controller in
+            await writeTaggedNotes(controller)
+            controller.toggleTags()
+            try? await Task.sleep(for: .milliseconds(400))
+            checkTags(controller, "tags-floating")
+            check(controller.panels.floatingWidth(.left) > 0, "tags-floating", "the panel floats")
+        },
+        note("tags-empty", "compost.md") { controller in
+            await pinPanels(controller, sides: [.left])
+            controller.toggleTags()
+            await waitUntil { controller.panels.model.tagsRead }
+            try? await Task.sleep(for: .milliseconds(300))
+            let model = controller.panels.model
+            check(model.showingTags && model.tags.isEmpty && model.tagsRead, "tags-empty", "no note has tags")
+        },
+        note("tags-keys", "compost.md", snaps: false) { controller in
+            let model = controller.panels.model
+            await writeTaggedNotes(controller)
+            await pinPanels(controller, sides: [.left])
+            await searchNotes(controller, "water")
+            controller.toggleTags()
+            check(model.showingTags && !model.searching, "tags-keys", "⌘3 ends a search and shows the tags")
+            await selectTag(controller, "garden", "tags-keys")
+            let escaped = controller.editor.textView.onEscape?() ?? false
+            check(escaped && model.selectedTag == nil && model.showingTags && model.leftVisible, "tags-keys",
+                  "Escape goes back from a tag's notes to the tags")
+            controller.togglePanel(.left)
+            check(!model.showingTags && model.leftVisible, "tags-keys", "⌘1 shows the note list and keeps it open")
+            model.onToggleTags?()
+            check(model.showingTags, "tags-keys", "the header button shows the tags")
+            model.onToggleTags?()
+            check(!model.showingTags && model.leftVisible, "tags-keys", "the header button shows the note list again")
+            controller.toggleTags()
+            controller.toggleTags()
+            check(!model.leftVisible, "tags-keys", "⌘3 closes the panel while it shows the tags")
+            controller.togglePanel(.left)
+            check(model.leftVisible && !model.showingTags, "tags-keys", "⌘1 opens the panel on the note list")
+            controller.toggleTags()
+            await selectTag(controller, "seeds", "tags-keys")
+            write("# Seeds\n", to: "guides/seeds.md")
+            await waitUntil(seconds: 5) { model.tags.count == 4 }
+            let names = model.tags.map(\.name)
+            check(names == ["Beds", "garden", "rainy day", "weather"], "tags-keys", "tags follow a changed note: \(names)")
+            check(model.selectedTag == nil, "tags-keys", "a tag no note carries goes back to the tags")
+            let garden = model.tags.first { $0.name == "garden" }?.count
+            check(garden == 2, "tags-keys", "counts follow a changed note")
         },
     ] }
 

@@ -170,6 +170,7 @@ final class PanelModel {
         let built = index.map { FolderTree.build($0.snapshot) } ?? []
         if built != tree { tree = built }
         updateBacklinks()
+        updateTags()
         if searching, searchQuery != nil { runSearch(delayed: false, refreshing: true) }
         onRowsChange?()
     }
@@ -363,6 +364,7 @@ final class PanelModel {
     var searchQuery: SearchQuery? { SearchQuery(searchText) }
 
     func beginSearch() {
+        if showingTags { showingTags = false }
         if !searching { searching = true }
     }
 
@@ -507,5 +509,62 @@ final class PanelModel {
         let capped = total >= SearchOptions.defaultMaxMatches
         if searchCapped != capped { searchCapped = capped }
         if !searchFinished { searchFinished = true }
+    }
+
+    // MARK: - Tags
+
+    /// The left panel lists the tags in place of the note list.
+    private(set) var showingTags = false
+    /// Every tag of the folder's notes, with its count.
+    private(set) var tags: [TagCount] = []
+    /// The tag whose notes show, nil for the list of tags.
+    private(set) var selectedTag: TagCount?
+    /// The notes carrying `selectedTag`, in path order.
+    private(set) var taggedNotes: [String] = []
+    /// The tags button of the panel header was clicked.
+    @ObservationIgnored var onToggleTags: (() -> Void)?
+    /// The tags of the folder's index, read again whenever it changes.
+    @ObservationIgnored private var tagIndex = TagIndex.empty
+
+    /// The folder's index has been read, so the tags are known.
+    private(set) var tagsRead = false
+
+    /// Shows the tags in the left panel; a search ends.
+    func showTags() {
+        if searching { endSearch() }
+        if !showingTags { showingTags = true }
+    }
+
+    /// Shows the note list in the left panel; the chosen tag is forgotten.
+    func showNoteList() {
+        if showingTags { showingTags = false }
+        selectTag(nil)
+    }
+
+    /// Shows the notes carrying `tag`, or the list of tags for nil.
+    func selectTag(_ tag: TagCount?) {
+        if tag != selectedTag { selectedTag = tag }
+        let notes = tag.map { tagIndex.notes(tagged: $0.name) } ?? []
+        if notes != taggedNotes { taggedNotes = notes }
+    }
+
+    /// Goes back from a tag's notes to the list of tags. False when the list of tags already shows.
+    @discardableResult
+    func leaveTag() -> Bool {
+        guard selectedTag != nil else { return false }
+        selectTag(nil)
+        return true
+    }
+
+    /// Reads the tags from the index; a chosen tag that no note carries any more goes back to the list.
+    private func updateTags() {
+        if tagsRead != (index != nil) { tagsRead = index != nil }
+        let found = index?.tags ?? .empty
+        guard found != tagIndex else { return }
+        tagIndex = found
+        if found.tags != tags { tags = found.tags }
+        if let selectedTag {
+            selectTag(found.tag(named: selectedTag.name))
+        }
     }
 }

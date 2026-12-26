@@ -121,6 +121,15 @@
 "%lld matches" = "%lld coincidencias";
 "Line %lld" = "Línea %lld";
 
+/* Tags */
+"Tags" = "Etiquetas";
+"Show Tags" = "Mostrar las etiquetas";
+"Show All Tags" = "Mostrar todas las etiquetas";
+"No tags" = "Sin etiquetas";
+"A note gets its tags from a tags: line in its front matter." = "Una nota toma sus etiquetas de una línea tags: en su cabecera de metadatos.";
+"1 note" = "1 nota";
+"%lld notes" = "%lld notas";
+
 /* Quick open */
 "Quick Open" = "Apertura rápida";
 "Open a note" = "Abrir una nota";

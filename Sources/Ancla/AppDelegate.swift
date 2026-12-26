@@ -115,6 +115,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func toggleBacklinks(_ sender: Any?) {
         keyNoteWindow?.togglePanel(.right)
     }
+    @objc func toggleTags(_ sender: Any?) {
+        keyNoteWindow?.toggleTags()
+    }
     @objc func toggleSourceMode(_ sender: Any?) {
         keyNoteWindow?.toggleSourceMode()
     }
@@ -145,7 +148,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(syncNow(_:)):
             return workspace.git?.canSyncNow ?? false
         case #selector(toggleNoteList(_:)):
-            item.state = keyNoteWindow?.panels.model.leftVisible == true ? .on : .off
+            let model = keyNoteWindow?.panels.model
+            item.state = model?.leftVisible == true && model?.showingTags != true ? .on : .off
+            return keyNoteWindow != nil
+        case #selector(toggleTags(_:)):
+            let model = keyNoteWindow?.panels.model
+            item.state = model?.leftVisible == true && model?.showingTags == true ? .on : .off
             return keyNoteWindow != nil
         case #selector(toggleBacklinks(_:)):
             item.state = keyNoteWindow?.panels.model.rightVisible == true ? .on : .off
