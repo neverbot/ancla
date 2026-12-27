@@ -1,3 +1,4 @@
+import AnclaDiagrams
 import AnclaEditor
 import AnclaMath
 import AppKit
@@ -9,9 +10,12 @@ final class StyleApplier {
     var theme: ThemeAttributes {
         didSet {
             codeBlockParagraph = Self.codeBlockParagraph(theme)
+            diagramStyle = Self.diagramStyle(theme)
             themeGeneration += 1
         }
     }
+    /// The colours, font and text size diagrams are drawn in, from the theme.
+    private(set) var diagramStyle: DiagramStyle
     private var codeBlockParagraph: NSParagraphStyle
     /// The rendering whose attributes are on the text, for the parts applied so far.
     private(set) var rendering: EditorRendering?
@@ -19,6 +23,8 @@ final class StyleApplier {
     var images: ImageCache?
     /// What typesets formulas; without it every formula shows as written.
     var math: MathRenderer? = MathRenderer.shared
+    /// What lays out diagrams; without it every diagram shows as written.
+    var diagrams: DiagramCache?
     /// The width of the text in the column, which an image or a table never exceeds.
     var columnWidth: CGFloat = 600
     /// Pixels per point of the window's screen.
@@ -30,6 +36,16 @@ final class StyleApplier {
     init(theme: ThemeAttributes) {
         self.theme = theme
         codeBlockParagraph = Self.codeBlockParagraph(theme)
+        diagramStyle = Self.diagramStyle(theme)
+    }
+
+    /// The size of diagram labels relative to the code font.
+    static let diagramTextScale: CGFloat = 0.85
+
+    /// Diagrams take the page's colours and the code font, labels a step smaller than code.
+    private static func diagramStyle(_ theme: ThemeAttributes) -> DiagramStyle {
+        DiagramStyle(palette: theme.palette, variant: theme.variant, fontFamily: theme.codeFont.familyName,
+                     textSize: Double(theme.codeFont.pointSize * diagramTextScale))
     }
 
     /// Forgets the applied rendering, so the next one is applied to the whole text.
@@ -64,6 +80,9 @@ final class StyleApplier {
         // A formula is drawn from all of its characters, which may span lines.
         for math in rendering.plan.math where ranges.contains(where: { $0.intersects(math.range) }) {
             covered.append(math.range)
+        }
+        for diagram in rendering.plan.diagrams where ranges.contains(where: { $0.intersects(diagram.range) }) {
+            covered.append(diagram.range)
         }
         let paragraphs = ParagraphRanges.covering(covered, in: text)
         guard !paragraphs.isEmpty else { return }
@@ -136,7 +155,23 @@ final class StyleApplier {
             if nextTable < tables.count, tables[nextTable].range.location <= math.range.location { continue }
             if old.intersects(math.range) != new.intersects(math.range) { ranges.append(math.range) }
         }
+        for diagram in rendering.plan.diagrams where old.intersects(diagram.range) != new.intersects(diagram.range) {
+            ranges.append(diagram.range)
+        }
         return ranges
+    }
+
+    /// The ranges of the diagram blocks of `rendering` whose source passes `filter`; drawn diagrams are scaled to
+    /// the column's width.
+    static func diagramRanges(
+        in rendering: EditorRendering, text: NSString, where filter: (String) -> Bool = { _ in true }
+    ) -> [UTF16Range] {
+        rendering.plan.diagrams.compactMap { diagram in
+            guard diagram.source.end <= text.length, filter(text.substring(with: diagram.source.nsRange)) else {
+                return nil
+            }
+            return diagram.range
+        }
     }
 
     /// The ranges of the formulas of `rendering` drawn as blocks, which are scaled to the column's width.
@@ -212,6 +247,16 @@ final class StyleApplier {
         }
         let mathBlocks = drawableMathBlocks(in: range, plan: plan, revealed: revealed, text: text)
         let drawnFences = Set(mathBlocks.filter { $0.math.kind == .fenced }.map(\.math.range.location))
+        let diagramBlocks = self.diagramBlocks(in: range, plan: plan, revealed: revealed, text: text)
+        var drawnDiagrams: [(diagram: PlannedDiagram, decoration: DiagramDecoration)] = []
+        var notices: [Int: BlockNotice] = [:]
+        for (diagram, look) in diagramBlocks {
+            switch look {
+            case .drawn(let decoration): drawnDiagrams.append((diagram, decoration))
+            case .notice(let notice): notices[diagram.range.location] = notice
+            }
+        }
+        let drawnDiagramFences = Set(drawnDiagrams.map(\.diagram.range.location))
         var listItems: [(prefix: UTF16Range, part: NSRange)] = []
         var codeBlocks: [(run: UTF16Range, language: String?)] = []
         var taskBoxes: [Int: Bool] = [:]
@@ -229,8 +274,10 @@ final class StyleApplier {
             case .listItem(let prefix):
                 listItems.append((prefix, part))
             case .codeBlock(let language):
-                // A `math` block drawn as a formula is not drawn as code.
-                if drawnFences.contains(run.range.location) { continue }
+                // A `math` block drawn as a formula, or a `mermaid` block drawn as a diagram, is not drawn as code.
+                if drawnFences.contains(run.range.location) || drawnDiagramFences.contains(run.range.location) {
+                    continue
+                }
                 codeBlocks.append((run.range, language))
                 styleRun(run, part: part, rendering: rendering, storage: storage)
             case .taskBox(let done):
@@ -288,10 +335,23 @@ final class StyleApplier {
             let decoration = DisplayMathDecoration(math: rendered, scale: scale, margin: Self.mathBlockMargin * theme.em)
             drawnMath.append((text.paragraphRange(for: NSRange(location: lines.location, length: 0)), decoration))
         }
+        var diagramLines: [(line: NSRange, decoration: DiagramDecoration)] = []
+        for (diagram, decoration) in drawnDiagrams {
+            // Every line of the block hides, and the diagram is drawn above the first.
+            let lines = text.paragraphRange(for: diagram.range.nsRange)
+            storage.addAttributes([.font: theme.hiddenFont, .foregroundColor: NSColor.clear], range: lines)
+            hidden.append(lines)
+            diagramLines.append((text.paragraphRange(for: NSRange(location: lines.location, length: 0)), decoration))
+        }
         drawInlineMath(in: range, plan: plan, revealed: revealed, text: text, storage: storage,
                        skipping: grids.isEmpty ? nil : inGrid)
         collapseHiddenLines(hidden, text: text, storage: storage)
         for (line, decoration) in drawnMath {
+            let style = theme.collapsedParagraph.mutableCopy() as! NSMutableParagraphStyle
+            style.paragraphSpacingBefore = decoration.room
+            storage.addAttributes([.paragraphStyle: style, .anclaBlock: decoration], range: line)
+        }
+        for (line, decoration) in diagramLines {
             let style = theme.collapsedParagraph.mutableCopy() as! NSMutableParagraphStyle
             style.paragraphSpacingBefore = decoration.room
             storage.addAttributes([.paragraphStyle: style, .anclaBlock: decoration], range: line)
@@ -307,8 +367,8 @@ final class StyleApplier {
             indent(part, storage: storage) { style in style.headIndent = max(style.headIndent, width) }
         }
         for block in codeBlocks {
-            decorateCodeBlock(block.run, language: block.language, rendering: rendering, revealed: revealed,
-                              within: range, text: text, storage: storage)
+            decorateCodeBlock(block.run, language: block.language, notice: notices[block.run.location],
+                              rendering: rendering, revealed: revealed, within: range, text: text, storage: storage)
         }
         for index in gridTables {
             drawTable(plan.tables[index], at: index, rendering: rendering, text: text, storage: storage)
@@ -354,8 +414,8 @@ final class StyleApplier {
     /// above and below; a hidden fence line is not drawn, so the room goes to the line next to it. The language
     /// shows on the first drawn line while the fences are hidden.
     private func decorateCodeBlock(
-        _ run: UTF16Range, language: String?, rendering: EditorRendering, revealed: RevealedLines, within range: NSRange,
-        text: NSString, storage: NSTextStorage
+        _ run: UTF16Range, language: String?, notice: BlockNotice? = nil, rendering: EditorRendering,
+        revealed: RevealedLines, within range: NSRange, text: NSString, storage: NSTextStorage
     ) {
         guard run.length > 0, run.end <= text.length else { return }
         let opening = text.paragraphRange(for: NSRange(location: run.location, length: 0))
@@ -390,12 +450,12 @@ final class StyleApplier {
             let isLast = line.location == last.location
             let decoration = CodeBlockDecoration(
                 isFirst: isFirst, isLast: isLast, language: language, showsLanguage: fencesHidden,
-                fill: theme.code, labelColor: theme.codeLabel)
+                fill: theme.code, labelColor: theme.codeLabel, notice: isLast ? notice : nil)
             storage.addAttribute(.anclaBlock, value: decoration, range: line)
             if isFirst || isLast {
                 indent(line, storage: storage) { style in
                     if isFirst { style.paragraphSpacingBefore = Self.codeBlockPadding }
-                    if isLast { style.paragraphSpacing = Self.codeBlockPadding }
+                    if isLast { style.paragraphSpacing = Self.codeBlockPadding + (notice?.room ?? 0) }
                 }
             }
             location = NSMaxRange(line)
@@ -443,6 +503,60 @@ final class StyleApplier {
             found.append((math, rendered))
         }
         return found
+    }
+
+    // MARK: Diagrams
+
+    /// Space above and below a diagram drawn as a block, in ems of body text.
+    static let diagramMargin: CGFloat = 0.5
+    /// The size of the notice under a diagram shown as written, relative to the body text.
+    static let noticeScale: CGFloat = 0.85
+
+    private enum DiagramLook {
+        /// Drawn, or its room kept while it is laid out again.
+        case drawn(DiagramDecoration)
+        /// Shown as written, with the reason under it.
+        case notice(BlockNotice)
+    }
+
+    /// The `mermaid` blocks whose lines lie in `range`, outside the selection's lines and outside quotes and lists'
+    /// markers, and how each shows: drawn, or as written with the reason. A diagram being laid out for the first
+    /// time is left out, and shows as written until it is ready; one laid out before in another look keeps its
+    /// room meanwhile.
+    private func diagramBlocks(
+        in range: NSRange, plan: StylePlan, revealed: RevealedLines, text: NSString
+    ) -> [(diagram: PlannedDiagram, look: DiagramLook)] {
+        guard let cache = diagrams, !plan.diagrams.isEmpty else { return [] }
+        var found: [(diagram: PlannedDiagram, look: DiagramLook)] = []
+        let margin = Self.diagramMargin * theme.em
+        for diagram in plan.diagrams {
+            guard diagram.range.location >= range.location, diagram.range.end <= NSMaxRange(range),
+                  diagram.range.end <= text.length, diagram.source.end <= text.length,
+                  !revealed.intersects(diagram.range), Self.startsItsLine(diagram.range, in: text)
+            else { continue }
+            let source = text.substring(with: diagram.source.nsRange)
+            switch cache.placement(for: source, style: diagramStyle) {
+            case .drawn(let rendered):
+                let size = Self.fitted(rendered.size, columnWidth: columnWidth)
+                found.append((diagram, .drawn(DiagramDecoration(diagram: rendered, size: size, margin: margin))))
+            case .pending(let size?):
+                let size = Self.fitted(size, columnWidth: columnWidth)
+                found.append((diagram, .drawn(DiagramDecoration(diagram: nil, size: size, margin: margin))))
+            case .pending(nil):
+                continue
+            case .failed(let failure):
+                let font = theme.bodyFont.withSize(theme.bodyFont.pointSize * Self.noticeScale)
+                let notice = BlockNotice(text: Localized.diagramFailure(failure), font: font, color: theme.muted)
+                found.append((diagram, .notice(notice)))
+            }
+        }
+        return found
+    }
+
+    /// `size` scaled down to fit `columnWidth`, never up.
+    private static func fitted(_ size: CGSize, columnWidth: CGFloat) -> CGSize {
+        let scale = Diagrams.scale(width: size.width, toFit: columnWidth)
+        return CGSize(width: size.width * scale, height: size.height * scale)
     }
 
     /// Whether only blanks come before `range` on its first line: a block inside a quote or after a list marker

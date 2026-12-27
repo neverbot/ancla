@@ -394,3 +394,10 @@
 "“%@” is in the way of the folder images go to." = "«%@» ocupa el lugar de la carpeta a la que van las imágenes.";
 "The image is too large." = "La imagen es demasiado grande.";
 "The image could not be read." = "No se ha podido leer la imagen.";
+"This diagram is too long to draw." = "Este diagrama es demasiado largo para dibujarlo.";
+"Unknown diagram type “%@”. Did you mean “%@”?" = "Tipo de diagrama desconocido: «%@». ¿Querías decir «%@»?";
+"Unknown diagram type “%@”." = "Tipo de diagrama desconocido: «%@».";
+"This “%@” diagram cannot be read; check its syntax." = "No se puede leer este diagrama «%@»; revisa su sintaxis.";
+"This diagram has too many connections to draw." = "Este diagrama tiene demasiadas conexiones para dibujarlo.";
+"This diagram has nothing to draw." = "Este diagrama no tiene nada que dibujar.";
+"This diagram is too large to draw." = "Este diagrama es demasiado grande para dibujarlo.";

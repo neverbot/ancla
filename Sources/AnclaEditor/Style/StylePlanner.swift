@@ -28,6 +28,7 @@ private struct PlanBuilder {
     var tables: [PlannedTable] = []
     var headings: [PlannedHeading] = []
     var math: [PlannedMath] = []
+    var diagrams: [PlannedDiagram] = []
 
     init(text: SourceText, links: [Link]) {
         self.text = text
@@ -225,10 +226,14 @@ private struct PlanBuilder {
     private mutating func fencedCode(_ node: SyntaxNode) {
         let language = node.first("info_string")?.first("language").map { text.substring($0.range) }
         run(.codeBlock(language: language), node.range)
-        if language == "math" {
+        if language == "math" || language == "mermaid" {
             let content = node.first("code_fence_content")?.range
                 ?? ByteRange(lineEnd(after: node.range.start), lineEnd(after: node.range.start))
-            math.append(PlannedMath(kind: .fenced, range: utf16(node.range), source: utf16(content)))
+            if language == "math" {
+                math.append(PlannedMath(kind: .fenced, range: utf16(node.range), source: utf16(content)))
+            } else {
+                diagrams.append(PlannedDiagram(range: utf16(node.range), source: utf16(content)))
+            }
         }
         let delimiters = node.children.filter { $0.kind == "fenced_code_block_delimiter" }
         guard let first = delimiters.first else { return }
@@ -524,6 +529,7 @@ private struct PlanBuilder {
         plan.tables = tables
         plan.headings = headings
         plan.math = math.sorted { $0.range.location < $1.range.location }
+        plan.diagrams = diagrams.sorted { $0.range.location < $1.range.location }
         return plan
     }
 

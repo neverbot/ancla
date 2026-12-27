@@ -1,4 +1,5 @@
 import AnclaCore
+import AnclaDiagrams
 import AnclaEditor
 import Foundation
 
@@ -13,6 +14,21 @@ enum Localized {
         case .ambiguous: String(localized: "Several notes have this name.")
         case .missingAnchor: String(localized: "The note has no heading with this anchor.")
         case .unescapedSpace: String(localized: "The path has a space, so this is not a link. Put the path inside < >.")
+        }
+    }
+
+    /// Why a diagram shows as written, in one sentence.
+    static func diagramFailure(_ failure: DiagramFailure) -> String {
+        switch failure {
+        case .tooLong: String(localized: "This diagram is too long to draw.")
+        case .unknownType(let name, let suggestion?):
+            String(format: String(localized: "Unknown diagram type “%@”. Did you mean “%@”?"), name, suggestion)
+        case .unknownType(let name, nil): String(format: String(localized: "Unknown diagram type “%@”."), name)
+        case .unreadable(let type):
+            String(format: String(localized: "This “%@” diagram cannot be read; check its syntax."), type)
+        case .tooManyConnections: String(localized: "This diagram has too many connections to draw.")
+        case .nothingToDraw: String(localized: "This diagram has nothing to draw.")
+        case .tooLarge: String(localized: "This diagram is too large to draw.")
         }
     }
 

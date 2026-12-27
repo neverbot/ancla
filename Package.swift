@@ -82,15 +82,17 @@ let package = Package(
         // MermaidKit's layout and drawing targets; see scripts/vendor-mermaidkit.sh and third-party-licenses.md.
         .target(name: "MermaidLayout"),
         .target(name: "MermaidRender", dependencies: ["MermaidLayout"]),
+        .target(name: "AnclaDiagrams", dependencies: ["AnclaEditor", "MermaidLayout", "MermaidRender"]),
         // Snapshot mode and the performance probe exist in debug builds, and in release builds made with
         // `-Xswiftc -DANCLA_DEVELOPMENT` (`scripts/make-app.sh --development`).
         .executableTarget(
-            name: "Ancla", dependencies: ["AnclaCore", "AnclaEditor", "AnclaGit", "AnclaMath"],
+            name: "Ancla", dependencies: ["AnclaCore", "AnclaEditor", "AnclaGit", "AnclaMath", "AnclaDiagrams"],
             swiftSettings: [.define("ANCLA_DEVELOPMENT", .when(configuration: .debug))]
         ),
         .testTarget(name: "AnclaCoreTests", dependencies: ["AnclaCore", "AnclaCLI"]),
         .testTarget(
-            name: "AnclaEditorTests", dependencies: ["AnclaEditor", "AnclaCore", "AnclaMath"], exclude: ["Fixtures"]
+            name: "AnclaEditorTests", dependencies: ["AnclaEditor", "AnclaCore", "AnclaMath", "AnclaDiagrams"],
+            exclude: ["Fixtures"]
         ),
         .testTarget(name: "AnclaGitTests", dependencies: ["AnclaGit", "CLibgit2", "CLibgit2Options"]),
     ],

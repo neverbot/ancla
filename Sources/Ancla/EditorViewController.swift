@@ -1,4 +1,5 @@
 import AnclaCore
+import AnclaDiagrams
 import AnclaEditor
 import AnclaGit
 import AppKit
@@ -52,6 +53,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     var onApply: ((Int) -> Void)?
     /// Images decoded while a rendering was pending: the next rendering restyles their lines.
     private var loadedImagePaths: Set<String> = []
+    /// The page's diagrams, laid out off the main thread.
+    let diagrams = DiagramCache()
+    /// Sources of diagrams laid out while a rendering was pending: the next rendering restyles their blocks.
+    private var renderedDiagramSources: Set<String> = []
 
     // MARK: Source view
 
@@ -78,6 +83,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         self.index = index
         applier = StyleApplier(theme: theme)
         applier.images = images
+        applier.diagrams = diagrams
         textView = TextKitSetup.makeTextView(columnWidth: 600, theme: theme)
         gutter = LineNumberGutter(textView: textView)
         super.init(nibName: nil, bundle: nil)
@@ -105,6 +111,38 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             NotificationCenter.default.addObserver(
                 self, selector: #selector(imageDidLoad(_:)), name: ImageCache.didLoad, object: images)
         }
+        diagrams.priority = { [weak self] source in self?.diagramDistance(source) ?? 0 }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(diagramDidRender(_:)), name: DiagramCache.didRender, object: diagrams)
+    }
+
+    /// Styles again the blocks of the diagram just laid out.
+    @objc private func diagramDidRender(_ notification: Notification) {
+        guard mode == .styled, let source = notification.userInfo?[DiagramCache.sourceKey] as? String else { return }
+        guard let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
+              rendering.utf16Length == storage.length, !textView.hasMarkedText()
+        else {
+            renderedDiagramSources.insert(source)
+            return
+        }
+        let ranges = StyleApplier.diagramRanges(in: rendering, text: storage.string as NSString) { $0 == source }
+        guard !ranges.isEmpty else { return }
+        restyleKeepingFirstVisibleLine(rendering, ranges: ranges, storage: storage)
+    }
+
+    /// How far, in characters, the nearest diagram block with `source` sits from the top of the page: the diagram
+    /// laid out first is the nearest.
+    private func diagramDistance(_ source: String) -> Int {
+        guard let rendering = applier.rendering, rendering.version == version else { return Int.max }
+        let text = textView.string as NSString
+        let top = firstVisibleCharacter() ?? 0
+        var nearest = Int.max
+        for diagram in rendering.plan.diagrams where diagram.source.end <= text.length {
+            guard text.substring(with: diagram.source.nsRange) == source else { continue }
+            let distance = diagram.range.end < top ? top - diagram.range.end : max(0, diagram.range.location - top)
+            nearest = min(nearest, distance)
+        }
+        return nearest
     }
 
     /// Styles again the lines of the images read from the path just decoded.
@@ -267,7 +305,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
               rendering.utf16Length == storage.length, !textView.hasMarkedText()
         else { return false }
         let ranges = StyleApplier.imageRanges(in: rendering)
-            + (tables ? StyleApplier.tableRanges(in: rendering) + StyleApplier.mathBlockRanges(in: rendering) : [])
+            + (tables ? StyleApplier.tableRanges(in: rendering) + StyleApplier.mathBlockRanges(in: rendering)
+                + StyleApplier.diagramRanges(in: rendering, text: storage.string as NSString) : [])
         guard !ranges.isEmpty else { return true }
         restyleKeepingFirstVisibleLine(rendering, ranges: ranges, storage: storage)
         return true
@@ -884,14 +923,27 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             ranges += reveal
             let loaded = loadedImagePaths
             if !loaded.isEmpty { ranges += StyleApplier.imageRanges(in: rendering) { loaded.contains($0) } }
+            let laidOut = renderedDiagramSources
+            if !laidOut.isEmpty {
+                ranges += StyleApplier.diagramRanges(in: rendering, text: storage.string as NSString) {
+                    laidOut.contains($0)
+                }
+            }
         }
         // Images and tables not yet styled for a changed column are styled with this rendering.
         if imagesNeedRestyle, !view.inLiveResize {
             imagesNeedRestyle = false
             ranges += StyleApplier.imageRanges(in: rendering) + StyleApplier.tableRanges(in: rendering)
                 + StyleApplier.mathBlockRanges(in: rendering)
+                + StyleApplier.diagramRanges(in: rendering, text: storage.string as NSString)
         }
         loadedImagePaths = []
+        renderedDiagramSources = []
+        // Diagrams queued for sources the text no longer holds are not laid out.
+        let text = storage.string as NSString
+        diagrams.keepQueued(Set(rendering.plan.diagrams.compactMap { diagram in
+            diagram.source.end <= text.length ? text.substring(with: diagram.source.nsRange) : nil
+        }))
         #if ANCLA_DEVELOPMENT
         let clock = ContinuousClock()
         let start = clock.now

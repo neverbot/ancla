@@ -1,9 +1,10 @@
+import AnclaDiagrams
 import AnclaMath
 import AppKit
 
 extension NSAttributedString.Key {
     /// On every character of a paragraph drawn as part of a block: a `CodeBlockDecoration`, `TableRowDecoration`,
-    /// `RuleDecoration`, `ImageDecoration` or `DisplayMathDecoration`.
+    /// `RuleDecoration`, `ImageDecoration`, `DisplayMathDecoration` or `DiagramDecoration`.
     static let anclaBlock = NSAttributedString.Key("anclaBlock")
     /// On every character of a formula drawn inside a line: an `InlineMathDecoration`.
     static let anclaMath = NSAttributedString.Key("anclaMath")
@@ -25,20 +26,27 @@ final class CodeBlockDecoration: NSObject {
     let showsLanguage: Bool
     let fill: NSColor
     let labelColor: NSColor
+    /// A line written under the block, on the last line's decoration: why a diagram shows as written.
+    let notice: BlockNotice?
 
-    init(isFirst: Bool, isLast: Bool, language: String?, showsLanguage: Bool, fill: NSColor, labelColor: NSColor) {
+    init(
+        isFirst: Bool, isLast: Bool, language: String?, showsLanguage: Bool, fill: NSColor, labelColor: NSColor,
+        notice: BlockNotice? = nil
+    ) {
         self.isFirst = isFirst
         self.isLast = isLast
         self.language = language
         self.showsLanguage = showsLanguage
         self.fill = fill
         self.labelColor = labelColor
+        self.notice = notice
     }
 
     override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? CodeBlockDecoration else { return false }
         return isFirst == other.isFirst && isLast == other.isLast && language == other.language
             && showsLanguage == other.showsLanguage && fill == other.fill && labelColor == other.labelColor
+            && notice == other.notice
     }
 
     override var hash: Int { language.hashValue ^ (isFirst ? 1 : 0) ^ (isLast ? 2 : 0) }
@@ -141,6 +149,47 @@ final class DisplayMathDecoration: NSObject {
     }
 
     override var hash: Int { ObjectIdentifier(math).hashValue }
+}
+
+/// One line of text drawn under a block, in the room its last line leaves below itself (the line's spacing after,
+/// which also holds the block's padding).
+struct BlockNotice: Equatable {
+    /// Space between the block and the notice, and below the notice.
+    static let gap: CGFloat = 4
+
+    let text: String
+    let font: NSFont
+    let color: NSColor
+
+    /// The room the notice takes below the block.
+    var room: CGFloat { (font.ascender - font.descender + font.leading).rounded(.up) + 2 * Self.gap }
+}
+
+/// A diagram drawn as a block, centred in the column, in the room its first line leaves above itself (the line's
+/// spacing before); the block's characters are hidden. Without a diagram the room is kept empty while it is laid
+/// out again.
+final class DiagramDecoration: NSObject {
+    /// Space between the diagram and the text above and below it, included in the line's spacing before.
+    let margin: CGFloat
+    let diagram: RenderedDiagram?
+    /// The size drawn: the diagram's, scaled down to fit the column.
+    let size: CGSize
+
+    init(diagram: RenderedDiagram?, size: CGSize, margin: CGFloat) {
+        self.diagram = diagram
+        self.size = size
+        self.margin = margin
+    }
+
+    /// The room the diagram takes, margins included.
+    var room: CGFloat { size.height + 2 * margin }
+
+    override func isEqual(_ object: Any?) -> Bool {
+        guard let other = object as? DiagramDecoration else { return false }
+        return diagram === other.diagram && size == other.size && margin == other.margin
+    }
+
+    override var hash: Int { diagram.map { ObjectIdentifier($0).hashValue } ?? 0 }
 }
 
 /// A formula drawn inside a line, on its baseline, over its hidden characters; the first of them carries the
@@ -300,6 +349,10 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         var rect = textColumnRect
         // Reaches into the next line's fragment, which paints over it, so no seam shows between lines.
         if !code.isLast { rect.size.height += 1 }
+        if code.isLast, let notice = code.notice {
+            rect.size.height = max(0, rect.height - notice.room)
+            drawNotice(notice, below: rect, in: context)
+        }
         let radius = Self.codeCornerRadius
         let path = CGMutablePath()
         let top = code.isFirst ? radius : 0
@@ -335,6 +388,21 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         ])
         let size = label.size()
         drawText(label, at: CGPoint(x: rect.maxX - 10 - size.width, y: rect.minY + Self.languageLabelTop), in: context)
+    }
+
+    /// Draws `notice` on one line under `block`, cut short with an ellipsis when wider than the column.
+    private func drawNotice(_ notice: BlockNotice, below block: CGRect, in context: CGContext) {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let text = NSAttributedString(string: notice.text, attributes: [
+            .font: notice.font, .foregroundColor: notice.color, .paragraphStyle: style,
+        ])
+        let height = notice.room - 2 * BlockNotice.gap
+        let rect = CGRect(x: block.minX, y: block.maxY + BlockNotice.gap, width: block.width, height: height)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        text.draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     /// The top-left corner of a table row's grid, in this fragment's coordinates.
@@ -437,6 +505,9 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
             display.math.draw(in: context, baselineOrigin: CGPoint(x: rect.minX, y: rect.minY + display.math.ascent * display.scale),
                               scale: display.scale)
         }
+        if let decoration = block as? DiagramDecoration, let diagram = decoration.diagram {
+            diagram.draw(in: context, rect: diagramRect(decoration))
+        }
         drawInlineMath(in: context)
         if let rule = block as? RuleDecoration {
             let rect = textColumnRect
@@ -483,6 +554,15 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         let width = display.math.width * display.scale
         let height = display.math.height * display.scale
         return CGRect(x: column.minX + max(0, (column.width - width) / 2), y: display.margin, width: width, height: height)
+    }
+
+    /// Where the diagram drawn as a block here sits, in this fragment's coordinates: centred in the text column, a
+    /// margin below the top of the room above the line.
+    func diagramRect(_ decoration: DiagramDecoration) -> CGRect {
+        let column = textColumnRect
+        let size = decoration.size
+        return CGRect(x: column.minX + max(0, (column.width - size.width) / 2), y: decoration.margin,
+                      width: size.width, height: size.height)
     }
 
     /// The formula drawn inside the line at `range` (paragraph offsets, the whole formula), as its ink's rectangle and

@@ -116,6 +116,19 @@ public struct PlannedMath: Equatable, Sendable {
     public var isBlock: Bool { kind != .inline }
 }
 
+/// A fenced code block whose language is `mermaid`: a diagram.
+public struct PlannedDiagram: Equatable, Sendable {
+    /// The block's lines from fence to fence.
+    public let range: UTF16Range
+    /// The diagram's source between the fences.
+    public let source: UTF16Range
+
+    public init(range: UTF16Range, source: UTF16Range) {
+        self.range = range
+        self.source = source
+    }
+}
+
 public struct PlannedHeading: Equatable, Sendable {
     public let slug: String
     public let range: UTF16Range
@@ -131,5 +144,7 @@ public struct StylePlan: Equatable, Sendable {
     public var headings: [PlannedHeading] = []
     /// In text order.
     public var math: [PlannedMath] = []
+    /// In text order.
+    public var diagrams: [PlannedDiagram] = []
     public init() {}
 }
