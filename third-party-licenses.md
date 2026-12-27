@@ -35,7 +35,7 @@ libgit2 lives unmodified in `Sources/CLibgit2`, compiled without TLS or SSH supp
 
 SwiftMath lives in `Sources/SwiftMath/SwiftMath`, with three of its math fonts and their math tables in `mathFonts.bundle`; `scripts/vendor-swiftmath.sh` replaces them from a release tag. The sources are unmodified. `Sources/SwiftMath/Additions` holds our own code compiled with them.
 
-MermaidKit's MermaidLayout and MermaidRender targets live in `Sources/MermaidLayout` and `Sources/MermaidRender`; `scripts/vendor-mermaidkit.sh` replaces them from a release tag. The sources are unmodified; the release's other targets and its Linux drawing layer are not included.
+MermaidKit is a Swift package dependency pinned to its release in `Package.swift` and `Package.resolved`; SwiftPM fetches it at build time. The app links its MermaidLayout and MermaidRender libraries.
 
 The heading anchor table in `Sources/AnclaCore/Document/SlugRemovedScalars.swift` is derived from the `regex.js` of github-slugger; `scripts/generate-slug-table.mjs` regenerates it.
 

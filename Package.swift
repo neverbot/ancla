@@ -14,6 +14,9 @@ let package = Package(
         .executable(name: "ancla-cli", targets: ["ancla-cli"]),
         .executable(name: "Ancla", targets: ["Ancla"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/2389-research/MermaidKit.git", exact: "2.9.1"),
+    ],
     targets: [
         // `lib.c` includes every other runtime source file.
         .target(
@@ -79,10 +82,14 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v5), .unsafeFlags(["-suppress-warnings"])]
         ),
         .target(name: "AnclaMath", dependencies: ["AnclaEditor", "SwiftMath"]),
-        // MermaidKit's layout and drawing targets; see scripts/vendor-mermaidkit.sh and third-party-licenses.md.
-        .target(name: "MermaidLayout"),
-        .target(name: "MermaidRender", dependencies: ["MermaidLayout"]),
-        .target(name: "AnclaDiagrams", dependencies: ["AnclaEditor", "MermaidLayout", "MermaidRender"]),
+        .target(
+            name: "AnclaDiagrams",
+            dependencies: [
+                "AnclaEditor",
+                .product(name: "MermaidLayout", package: "MermaidKit"),
+                .product(name: "MermaidRender", package: "MermaidKit"),
+            ]
+        ),
         // Snapshot mode and the performance probe exist in debug builds, and in release builds made with
         // `-Xswiftc -DANCLA_DEVELOPMENT` (`scripts/make-app.sh --development`).
         .executableTarget(
