@@ -19,19 +19,23 @@ public enum DiagramFailure: Error, Equatable, Sendable {
     case tooLarge
 }
 
-/// A diagram laid out and ready to draw. Its drawing is kept as vector instructions, run each time it is drawn, so
-/// it holds no bitmap.
+/// A diagram laid out and ready to draw. Its drawing is kept as vector instructions, run straight into the page's
+/// context each time it is drawn, so it holds no bitmap and draws none.
 public final class RenderedDiagram: @unchecked Sendable {
     /// In points at scale 1.
     public let size: CGSize
     /// What assistive apps read for it: its type and leading content.
     public let accessibilityLabel: String
-    // Never mutated after init; NSImage is not Sendable, its drawing handler only reads the finished layout.
-    private let image: NSImage
+    // Never mutated after init; it only reads the finished layout. Draws the diagram in `size`, from the origin, into
+    // the current graphics context, whose y axis points down.
+    private let drawing: (NSRect) -> Bool
 
-    init(image: NSImage) {
-        image.cacheMode = .never
-        self.image = image
+    init?(image: NSImage) {
+        // The renderer's image is a single drawing handler. Drawing the image itself makes AppKit keep a bitmap copy
+        // of it for as long as the image lives.
+        guard let handler = image.representations.lazy.compactMap({ $0 as? NSCustomImageRep }).first?.drawingHandler
+        else { return nil }
+        drawing = handler
         size = image.size
         accessibilityLabel = image.accessibilityDescription ?? ""
     }
@@ -44,10 +48,16 @@ public final class RenderedDiagram: @unchecked Sendable {
 
     /// Draws the diagram filling `rect`, in a context whose y axis points down (a text view's).
     public func draw(in context: CGContext, rect: CGRect) {
+        guard size.width > 0, size.height > 0 else { return }
+        context.saveGState()
+        context.clip(to: rect)
+        context.translateBy(x: rect.minX, y: rect.minY)
+        context.scaleBy(x: rect.width / size.width, y: rect.height / size.height)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        _ = drawing(NSRect(origin: .zero, size: size))
         NSGraphicsContext.restoreGraphicsState()
+        context.restoreGState()
     }
 }
 
@@ -82,7 +92,8 @@ public enum Diagrams {
             let empty = MermaidParser.diagnose(source).contains { $0.message.contains("nothing to draw") }
             return .failure(empty ? .nothingToDraw : .tooLarge)
         }
-        return .success(RenderedDiagram(image: image))
+        guard let rendered = RenderedDiagram(image: image) else { return .failure(.tooLarge) }
+        return .success(rendered)
     }
 
     /// Why the parser refuses `source`, read from its diagnostics.
