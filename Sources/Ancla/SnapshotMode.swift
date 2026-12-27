@@ -64,7 +64,7 @@ enum SnapshotMode {
     }
 
     static var steps: [Step] {
-        start + editing + formatting + blocks + frames + tables + math + scrolling + source + links + panels + noteList + search + tags + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
+        start + editing + formatting + blocks + frames + tables + math + diagrams + scrolling + source + links + panels + noteList + search + tags + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
             + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (memoryNote != nil ? [memory] : [])
@@ -2420,6 +2420,84 @@ enum SnapshotMode {
             return text.contains(label)
         }
         check(!elements.isEmpty && labelled, step, "\(elements.count) formulas offered, each labelled with its TeX")
+    }
+
+    // MARK: - Diagrams
+
+    /// The example note of diagrams by day, by night and in another theme, its blocks shown as written with their
+    /// notices, a diagram with the caret in it, and a narrow page. Each step checks that the text is the file's,
+    /// unchanged, and counts the diagrams drawn and the notices shown.
+    private static var diagrams: [Step] {
+        let looks: [(String, ThemeName, Appearance, String)] = [
+            ("diagrams-day", .typewriter, .day, "## Flowcharts"),
+            ("diagrams-night", .typewriter, .night, "## Flowcharts"),
+            ("diagrams-book", .book, .day, "## Class"),
+            ("diagrams-book-night", .book, .night, "## Gantt"),
+            ("diagrams-sans-charts", .sans, .day, "## Pie"),
+            ("diagrams-fallback", .typewriter, .day, "## Shown as written"),
+        ]
+        return looks.map { name, theme, appearance, from in
+            note(name, "diagram-examples.md") { controller in
+                await look(theme: theme, appearance: appearance)
+                await showDiagrams(controller, from: from, caret: nil)
+                checkDiagrams(controller, name, drawn: 12, notices: 3)
+            }
+        } + [
+            note("diagrams-caret-inside", "diagram-examples.md") { controller in
+                await look(theme: .typewriter, appearance: .day)
+                await showDiagrams(controller, from: "## Flowcharts", caret: "Sow in trays")
+                checkDiagrams(controller, "diagrams-caret-inside", drawn: 11, notices: 3)
+                let frames = controller.editor.textView.editingFrames.count
+                check(frames == 1, "diagrams-caret-inside", "1 frame drawn, found \(frames)")
+            },
+            note("diagrams-narrow", "diagram-examples.md") { controller in
+                await look(theme: .typewriter, appearance: .day)
+                await narrow(controller)
+                await showDiagrams(controller, from: "## Flowcharts", caret: nil)
+                checkDiagrams(controller, "diagrams-narrow", drawn: 12, notices: 3)
+                let column = controller.editor.applier.columnWidth
+                let widest = drawnDiagrams(controller.editor).map(\.size.width).max() ?? 0
+                check(widest <= column + 0.5, "diagrams-narrow",
+                      "every diagram fits the column (\(widest) of \(column))")
+            },
+        ]
+    }
+
+    /// Shows the note from `from` and waits until every diagram is laid out and styled.
+    private static func showDiagrams(_ controller: NoteWindowController, from: String, caret: String?) async {
+        await show(controller, from: from, caret: caret)
+        await waitUntil(seconds: 10) { !controller.editor.diagrams.isBusy }
+        await settle(controller.editor)
+        try? await Task.sleep(for: .milliseconds(300))
+        // The page as it is now, laid out from the top, so the photograph shows the place asked for.
+        await show(controller, from: from, caret: caret)
+    }
+
+    /// The diagram decorations on the page that draw a diagram.
+    private static func drawnDiagrams(_ editor: EditorViewController) -> [DiagramDecoration] {
+        guard let storage = editor.textView.textStorage else { return [] }
+        var found: [DiagramDecoration] = []
+        storage.enumerateAttribute(.anclaBlock, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
+            if let decoration = value as? DiagramDecoration, decoration.diagram != nil { found.append(decoration) }
+        }
+        return found
+    }
+
+    /// Checks that the page shows the note's file as it is, with `drawn` diagrams drawn and `notices` blocks shown
+    /// as written with the reason under them.
+    private static func checkDiagrams(_ controller: NoteWindowController, _ step: String, drawn: Int, notices: Int) {
+        let editor = controller.editor
+        let text = editor.textView.string
+        let file = controller.session.onDisk.map { String(decoding: $0, as: UTF8.self) }
+        check(file == text, step, "the text is the file's, unchanged")
+        let diagrams = drawnDiagrams(editor).count
+        check(diagrams == drawn, step, "\(drawn) diagrams drawn, found \(diagrams)")
+        guard let storage = editor.textView.textStorage else { return }
+        var shown: [String] = []
+        storage.enumerateAttribute(.anclaBlock, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
+            if let notice = (value as? CodeBlockDecoration)?.notice { shown.append(notice.text) }
+        }
+        check(shown.count == notices, step, "\(notices) notices shown, found \(shown)")
     }
 
     // MARK: - Git
