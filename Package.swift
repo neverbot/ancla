@@ -30,25 +30,50 @@ let package = Package(
                 .define("_DARWIN_C_SOURCE"),
             ]
         ),
-        // `features/git2_features.h` is the build configuration; the module map is in `include/`. Clang modules
-        // are off for these sources: with them, the system `search.h` declares a `struct entry` that clashes with
-        // the one in `indexer.c`.
+        // libgit2's release is the git submodule in `libgit2/`, compiled as released. Ours: the build configuration,
+        // `features/git2_features.h`, and `include/`, which holds the module map and links to the release's public
+        // headers, so that `#include "git2/…"` finds them from any target. The excluded files are the
+        // parts this build does not compile: other platforms, other TLS and hash backends, build files and templates.
+        // Clang modules are off for these sources: with them, the system `search.h` declares a `struct entry` that
+        // clashes with the one in `indexer.c`.
         .target(
             name: "CLibgit2",
-            exclude: ["features", "deps/llhttp/LICENSE-MIT"],
-            sources: ["src/libgit2", "src/util", "deps/xdiff", "deps/llhttp"],
+            exclude: [
+                "features",
+                "libgit2/deps/llhttp/CMakeLists.txt",
+                "libgit2/deps/llhttp/LICENSE-MIT",
+                "libgit2/deps/xdiff/CMakeLists.txt",
+                "libgit2/src/libgit2/CMakeLists.txt",
+                "libgit2/src/libgit2/config.cmake.in",
+                "libgit2/src/libgit2/experimental.h.in",
+                "libgit2/src/libgit2/git2.rc",
+                "libgit2/src/util/CMakeLists.txt",
+                "libgit2/src/util/git2_features.h.in",
+                "libgit2/src/util/allocators/win32_leakcheck.c",
+                "libgit2/src/util/hash/common_crypto.c",
+                "libgit2/src/util/hash/common_crypto.h",
+                "libgit2/src/util/hash/mbedtls.c",
+                "libgit2/src/util/hash/mbedtls.h",
+                "libgit2/src/util/hash/openssl.c",
+                "libgit2/src/util/hash/openssl.h",
+                "libgit2/src/util/hash/win32.c",
+                "libgit2/src/util/hash/win32.h",
+                "libgit2/src/util/win32",
+            ],
+            sources: ["libgit2/src/libgit2", "libgit2/src/util", "libgit2/deps/xdiff", "libgit2/deps/llhttp"],
             publicHeadersPath: "include",
-            cSettings: vendoredC + [
+            cSettings: [
+                .headerSearchPath("libgit2/src"),
                 .headerSearchPath("features"),
-                .headerSearchPath("src/libgit2"),
-                .headerSearchPath("src/util"),
-                .headerSearchPath("deps/xdiff"),
-                .headerSearchPath("deps/llhttp"),
+                .headerSearchPath("libgit2/src/libgit2"),
+                .headerSearchPath("libgit2/src/util"),
+                .headerSearchPath("libgit2/deps/xdiff"),
+                .headerSearchPath("libgit2/deps/llhttp"),
                 .define("_FILE_OFFSET_BITS", to: "64"),
                 .define("SHA1DC_NO_STANDARD_INCLUDES", to: "1"),
                 .define("SHA1DC_CUSTOM_INCLUDE_SHA1_C", to: "\"git2_util.h\""),
                 .define("SHA1DC_CUSTOM_INCLUDE_UBC_CHECK_C", to: "\"git2_util.h\""),
-                .unsafeFlags(["-fno-modules"]),
+                .unsafeFlags(["-w", "-fno-modules"]),
             ],
             linkerSettings: [.linkedLibrary("z"), .linkedLibrary("iconv")]
         ),
