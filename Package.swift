@@ -15,6 +15,7 @@ let package = Package(
         .executable(name: "Ancla", targets: ["Ancla"]),
     ],
     dependencies: [
+        .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-markdown.git", exact: "0.5.4"),
         .package(url: "https://github.com/2389-research/MermaidKit.git", exact: "2.9.1"),
     ],
     targets: [
@@ -28,18 +29,6 @@ let package = Package(
                 .define("_DEFAULT_SOURCE"),
                 .define("_DARWIN_C_SOURCE"),
             ]
-        ),
-        .target(
-            name: "CTreeSitterMarkdown",
-            sources: ["src/parser.c", "src/scanner.c"],
-            publicHeadersPath: "include",
-            cSettings: vendoredC
-        ),
-        .target(
-            name: "CTreeSitterMarkdownInline",
-            sources: ["src/parser.c", "src/scanner.c"],
-            publicHeadersPath: "include",
-            cSettings: vendoredC
         ),
         // `features/git2_features.h` is the build configuration; the module map is in `include/`. Clang modules
         // are off for these sources: with them, the system `search.h` declares a `struct entry` that clashes with
@@ -67,7 +56,7 @@ let package = Package(
         .target(name: "CLibgit2Options", dependencies: ["CLibgit2"]),
         .target(
             name: "AnclaCore",
-            dependencies: ["CTreeSitter", "CTreeSitterMarkdown", "CTreeSitterMarkdownInline"]
+            dependencies: ["CTreeSitter", .product(name: "TreeSitterMarkdown", package: "tree-sitter-markdown")]
         ),
         .target(name: "AnclaCLI", dependencies: ["AnclaCore"]),
         .executableTarget(name: "ancla-cli", dependencies: ["AnclaCLI"]),

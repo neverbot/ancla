@@ -1,5 +1,5 @@
 {
-  "originHash" : "0b29af8cb6eb4c8c0c21b8d3da13206cad5ae76a5dfeae7aa96290a65d198684",
+  "originHash" : "4cb219b24af85daa8019918f07a2d0efd947eda8d93149d041faa03ca5c23278",
   "pins" : [
     {
       "identity" : "mermaidkit",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "64c19fbddf5604122b01563b3ab727dbadf0ee95",
         "version" : "2.9.1"
+      }
+    },
+    {
+      "identity" : "tree-sitter-markdown",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/tree-sitter-grammars/tree-sitter-markdown.git",
+      "state" : {
+        "revision" : "41ff24a6c775492c543b09228aeb98d1cd2b3a0f",
+        "version" : "0.5.4"
       }
     }
   ],

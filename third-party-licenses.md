@@ -29,7 +29,7 @@
 | [Source Serif 4](https://github.com/adobe-fonts/source-serif) | 4.005 | SIL Open Font License 1.1 | [`packaging/licenses/source-serif-4.txt`](packaging/licenses/source-serif-4.txt) |
 | [iA Writer Duo](https://github.com/iaolo/iA-Fonts) | `c6588670c71e9ac628acc27b72cde4bf12726b7f` | SIL Open Font License 1.1 | [`packaging/licenses/writer-duo.txt`](packaging/licenses/writer-duo.txt) |
 
-The sources live unmodified in `Sources/CTreeSitter`, `Sources/CTreeSitterMarkdown` and `Sources/CTreeSitterMarkdownInline`. `scripts/vendor-tree-sitter.sh` replaces them from release tags.
+The tree-sitter runtime lives unmodified in `Sources/CTreeSitter`; `scripts/vendor-tree-sitter.sh` replaces it from a release tag. tree-sitter-markdown is a Swift package dependency pinned to its release in `Package.swift` and `Package.resolved`; the app links its TreeSitterMarkdown library, which holds the block and inline grammars.
 
 libgit2 lives unmodified in `Sources/CLibgit2`, compiled without TLS or SSH support; `Sources/CLibgit2/features` holds the build configuration. `scripts/vendor-libgit2.sh` replaces the sources from a release; `scripts/check-libgit2.sh` reports newer releases and security advisories. `packaging/licenses/libgit2.txt` is the `COPYING` file of the release: it carries the GPL-2.0, the linking exception, the LGPL-2.1 and the licences of the parts that point to it, along with those of parts this build does not compile. `packaging/licenses/libgit2-notices.txt` collects the notices that appear only in source file headers. xdiff is linked statically under the LGPL-2.1; the complete source of the app is in this repository, so anyone can rebuild it and relink it with a modified xdiff.
 

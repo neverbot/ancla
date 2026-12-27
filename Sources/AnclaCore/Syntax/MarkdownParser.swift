@@ -1,6 +1,6 @@
 import CTreeSitter
-import CTreeSitterMarkdown
-import CTreeSitterMarkdownInline
+import TreeSitterMarkdown
+import TreeSitterMarkdownInline
 
 /// Parses markdown into a `SyntaxTree`. This is the only type that touches tree-sitter.
 ///
