@@ -104,6 +104,12 @@ import Testing
         #expect(html == expected)
     }
 
+    @Test func escapedPipesInTableCode() throws {
+        let html = try render("| a |\n|---|\n| `x \\| y` |\n\n`p \\| q`\n")
+        #expect(html.contains("<td><code>x | y</code></td>"))
+        #expect(html.contains("<p><code>p \\| q</code></p>"))
+    }
+
     @Test func fencedCodeIsEscaped() throws {
         let html = try render("```swift\nlet a = b < c && d\n```\n")
         #expect(html == "<pre><code class=\"language-swift\">let a = b &lt; c &amp;&amp; d</code></pre>\n")

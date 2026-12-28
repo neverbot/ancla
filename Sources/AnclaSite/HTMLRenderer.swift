@@ -54,6 +54,7 @@ private struct Rendering {
     let continuations: [ByteRange]
     let slugs: [Int: String]
     let links: [ByteRange: Link]
+    let tables: [ByteRange]
     /// How many block quotes hold the block being written. The engine's tree keeps no node for the `>` markers
     /// that continue a quote inside a paragraph, so the text between inline nodes drops them itself.
     var quoteDepth = 0
@@ -64,6 +65,7 @@ private struct Rendering {
         continuations = root.descendants(ofKind: "block_continuation").map(\.range).sorted { $0.start < $1.start }
         slugs = Dictionary(document.headings.map { ($0.range.start, $0.slug) }, uniquingKeysWith: { first, _ in first })
         links = Dictionary(document.links.map { ($0.range, $0) }, uniquingKeysWith: { first, _ in first })
+        tables = document.summary.tables
     }
 
     // MARK: Text
@@ -350,6 +352,10 @@ private struct Rendering {
             .replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ")
         if code.count >= 2, code.hasPrefix(" "), code.hasSuffix(" "), code.contains(where: { $0 != " " }) {
             code = String(code.dropFirst().dropLast())
+        }
+        // In a table, `\|` keeps a pipe from splitting the cell, also inside code.
+        if tables.contains(where: { $0.start <= node.range.start && node.range.end <= $0.end }) {
+            code = code.replacingOccurrences(of: "\\|", with: "|")
         }
         return code
     }
