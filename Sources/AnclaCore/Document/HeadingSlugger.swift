@@ -1,4 +1,5 @@
-/// github-slugger 2.0.0, the algorithm GitHub uses for heading anchors; callers pass the heading's rendered text (markup already removed).
+/// GitHub's heading anchors: lowercase, spaces become hyphens, and only letters, marks, decimal digits,
+/// connector punctuation and hyphens are kept. Callers pass the heading's rendered text (markup already removed).
 /// One slugger per document: repeated titles get `-1`, `-2`… appended.
 public struct HeadingSlugger: Sendable {
     /// Keyed by scalar values: canonically equivalent titles stay distinct, as in GitHub.
@@ -32,6 +33,20 @@ public struct HeadingSlugger: Sendable {
             }
         }
         return String(slug)
+    }
+
+    /// Whether GitHub drops `scalar` from a heading's anchor.
+    static func isRemovedFromSlug(_ scalar: Unicode.Scalar) -> Bool {
+        if scalar == " " || scalar == "-" { return false }
+        let properties = scalar.properties
+        switch properties.generalCategory {
+        case .nonspacingMark, .spacingMark, .enclosingMark, .decimalNumber, .connectorPunctuation:
+            return false
+        case .privateUse, .unassigned:
+            return true
+        default:
+            return !properties.isAlphabetic
+        }
     }
 
     private static func key(_ string: String) -> [UInt32] {

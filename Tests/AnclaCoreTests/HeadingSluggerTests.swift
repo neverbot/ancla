@@ -58,13 +58,13 @@ import Testing
         #expect(decomposed == "e\u{301}")
     }
 
-    @Test func removedScalarTable() {
-        #expect(slugRemovedScalars.count == 736)
-        #expect(isRemovedFromSlug("!"))
-        #expect(!isRemovedFromSlug("-"))
-        #expect(!isRemovedFromSlug("_"))
-        #expect(!isRemovedFromSlug(" "))
-        #expect(isRemovedFromSlug("²"))
-        #expect(!isRemovedFromSlug("‿"))
+    @Test func removedScalars() {
+        #expect(HeadingSlugger.isRemovedFromSlug("!"))
+        #expect(!HeadingSlugger.isRemovedFromSlug("-"))
+        #expect(!HeadingSlugger.isRemovedFromSlug("_"))
+        #expect(!HeadingSlugger.isRemovedFromSlug(" "))
+        #expect(HeadingSlugger.isRemovedFromSlug("²"))
+        #expect(!HeadingSlugger.isRemovedFromSlug("‿"))
+        #expect(HeadingSlugger.isRemovedFromSlug("\u{E000}"))
     }
 }

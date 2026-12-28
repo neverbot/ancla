@@ -17,7 +17,6 @@
 | UTF-8 decoding from utf8proc, part of libgit2 | as shipped with libgit2 v1.9.7 | MIT | [`packaging/licenses/libgit2-notices.txt`](packaging/licenses/libgit2-notices.txt) |
 | `bsearch` from BSD, part of libgit2 | as shipped with libgit2 v1.9.7 | BSD-3-Clause | [`packaging/licenses/libgit2-notices.txt`](packaging/licenses/libgit2-notices.txt) |
 | MurmurHash3, part of libgit2 | as shipped with libgit2 v1.9.7 | Public domain | [`packaging/licenses/libgit2-notices.txt`](packaging/licenses/libgit2-notices.txt) |
-| [github-slugger](https://github.com/Flet/github-slugger) | v2.0.0 (`3461c4350868329c8530904d170358bca1d31448`) | ISC | [`packaging/licenses/github-slugger.txt`](packaging/licenses/github-slugger.txt) |
 | [SwiftMath](https://github.com/mgriebling/SwiftMath) | 1.8.0 (`cd11ac420d1f064cea4b76378c82a9733d830da0`) | MIT | [`packaging/licenses/swiftmath.txt`](packaging/licenses/swiftmath.txt) |
 | iosMath, from which SwiftMath is translated | as shipped with SwiftMath 1.8.0 | MIT | [`packaging/licenses/iosmath.txt`](packaging/licenses/iosmath.txt) |
 | [Latin Modern Math](https://www.gust.org.pl/projects/e-foundry/lm-math) | 1.959, as shipped with SwiftMath 1.8.0 | GUST Font License | [`packaging/licenses/latin-modern-math.txt`](packaging/licenses/latin-modern-math.txt) |
@@ -36,8 +35,6 @@ libgit2 is the git submodule `Sources/CLibgit2/libgit2`, pinned to its release t
 SwiftMath is the git submodule `Sources/SwiftMath/SwiftMath`, pinned to its release tag; the app compiles the release's `MathBundle` and `MathRender` sources unmodified, together with our own code in `Sources/SwiftMath/Additions`, and bundles three of the release's math fonts with their math tables, from its `mathFonts.bundle`. `packaging/licenses/swiftmath.txt` is the release's `LICENSE` and `packaging/licenses/iosmath.txt` the `LICENSE` in its `mathFonts.bundle`.
 
 MermaidKit is a Swift package dependency pinned to its release in `Package.swift` and `Package.resolved`; SwiftPM fetches it at build time. The app links its MermaidLayout and MermaidRender libraries.
-
-The heading anchor table in `Sources/AnclaCore/Document/SlugRemovedScalars.swift` is derived from the `regex.js` of github-slugger; `scripts/generate-slug-table.mjs` regenerates it.
 
 The fonts ship unmodified in `packaging/fonts`.
 
