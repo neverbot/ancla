@@ -1,9 +1,6 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-/// Vendored C sources are compiled as shipped, warnings silenced. See third-party-licenses.md.
-let vendoredC: [CSetting] = [.headerSearchPath("src"), .unsafeFlags(["-w"])]
-
 let package = Package(
     name: "Ancla",
     platforms: [.macOS(.v14)],
@@ -19,12 +16,15 @@ let package = Package(
         .package(url: "https://github.com/2389-research/MermaidKit.git", exact: "2.9.1"),
     ],
     targets: [
-        // `lib.c` includes every other runtime source file.
+        // The tree-sitter release is the git submodule in `tree-sitter/`, compiled as released: `lib.c` includes every
+        // other runtime source file.
         .target(
             name: "CTreeSitter",
-            sources: ["src/lib.c"],
-            publicHeadersPath: "include",
-            cSettings: vendoredC + [
+            sources: ["tree-sitter/lib/src/lib.c"],
+            publicHeadersPath: "tree-sitter/lib/include",
+            cSettings: [
+                .headerSearchPath("tree-sitter/lib/src"),
+                .unsafeFlags(["-w"]),
                 .define("_POSIX_C_SOURCE", to: "200112L"),
                 .define("_DEFAULT_SOURCE"),
                 .define("_DARWIN_C_SOURCE"),

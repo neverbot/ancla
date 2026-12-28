@@ -135,7 +135,7 @@ When both sides change the same lines, the indicator shows `Conflict` and each a
 
 ## Build
 
-libgit2 is a git submodule, so a clone needs `--recursive`; SwiftPM fetches the other dependencies on the first build.
+libgit2 and the tree-sitter runtime are git submodules, so a clone needs `--recursive`; SwiftPM fetches the other dependencies on the first build.
 
 ```sh
 git clone --recursive https://github.com/neverbot/ancla.git   # or `git submodule update --init` in a clone
