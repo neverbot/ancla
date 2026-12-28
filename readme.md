@@ -4,6 +4,8 @@ Notes in markdown, kept as plain files in a folder.
 
 Ancla is a macOS app for writing notes as plain markdown files in a folder. Each note opens in its own window, on a plain page.
 
+Documentation: [neverbot.github.io/ancla](https://neverbot.github.io/ancla/). Downloads: [releases](https://github.com/neverbot/ancla/releases).
+
 ## The app
 
 - **A folder of notes.** File ▸ Open Folder… picks the folder, and the app opens it again at the next launch. Notes are the `.md` and `.markdown` files inside it, in any subfolder.
@@ -148,6 +150,19 @@ scripts/build.sh -c release --product ancla-cli   # the command, in .build/out/P
 ```
 
 `scripts/make-app.sh --output <directory>` writes the app elsewhere. Drag `Ancla.app` to `/Applications` to install it.
+
+### Documentation site and releases
+
+```sh
+scripts/make-site.sh                              # the documentation site, from site/ into docs/
+scripts/make-site.sh --clean                      # removes the generated files from docs/
+scripts/make-release.sh 0.1.0 --dry-run           # a release build in dist/, nothing committed
+scripts/make-release.sh 0.1.0                     # the release, and a commit of the site in docs/
+```
+
+The site is built by `ancla-docs` from the markdown pages in `site/content`, with `site/template.html` and `site/static`. Each page's front matter gives its `title`, its `section` (Start, Guide or Reference) and its `order` in the section. The site's version comes from `packaging/Info.plist`. GitHub Pages serves `docs/` on `master`. The generator lists the files it writes in `docs/.site-files`, removes only those on the next build, and stops when `docs/` holds any other file that git does not ignore.
+
+`scripts/make-release.sh <version>` takes the version in `packaging/Info.plist` and a clean tree on `master`. It runs the tests, builds `dist/Ancla.app`, packages `dist/Ancla-<version>.dmg` with `dist/SHA256SUMS` and `dist/release-notes.md`, and commits the site. It then prints the push and the `gh release create --draft` command; `--create-draft` runs that command once `master` is pushed. Delete `dist/` afterwards.
 
 ## The `ancla-cli` command
 
