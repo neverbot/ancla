@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · ancla</title>
+<link rel="stylesheet" href="{{root}}assets/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <details class="idx"><summary aria-label="Index"><svg class="burger" viewBox="0 0 18 14" aria-hidden="true"><path class="l1" d="M1 2H17"/><path class="l2" d="M1 7H17"/><path class="l3" d="M1 12H17"/></svg></summary>
+      <nav class="panel" aria-label="Index">
+{{index}}      </nav>
+    </details>
+    <a class="mark" href="{{root}}index.html">ancla</a>
+  </div>
+  <nav aria-label="Site">
+    <a href="https://github.com/neverbot/ancla/releases">Download</a>
+  </nav>
+</header>
+
+<main>
+  <p class="trail">{{section}}</p>
+  <h1>{{title}}</h1>
+
+{{content}}</main>
+
+<nav class="pager" aria-label="Pages">
+  {{pager}}
+</nav>
+<script>
+const idx = document.querySelector('.idx');
+document.addEventListener('click', e => { if (idx.open && !idx.contains(e.target)) idx.open = false; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && idx.open) { idx.open = false; idx.querySelector('summary').focus(); } });
+</script>
+</body>
+</html>

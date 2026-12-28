@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "AnclaGit", targets: ["AnclaGit"]),
         .executable(name: "ancla-cli", targets: ["ancla-cli"]),
         .executable(name: "Ancla", targets: ["Ancla"]),
+        .executable(name: "ancla-docs", targets: ["ancla-docs"]),
     ],
     dependencies: [
         .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-markdown.git", exact: "0.5.4"),
@@ -113,12 +114,21 @@ let package = Package(
             name: "Ancla", dependencies: ["AnclaCore", "AnclaEditor", "AnclaGit", "AnclaMath", "AnclaDiagrams"],
             swiftSettings: [.define("ANCLA_DEVELOPMENT", .when(configuration: .debug))]
         ),
+        // The documentation site's generator: markdown pages through the engine's parser into static HTML.
+        .target(
+            name: "AnclaSite",
+            dependencies: [
+                "AnclaCore", "AnclaEditor", "AnclaDiagrams", .product(name: "MermaidLayout", package: "MermaidKit"),
+            ]
+        ),
+        .executableTarget(name: "ancla-docs", dependencies: ["AnclaSite"]),
         .testTarget(name: "AnclaCoreTests", dependencies: ["AnclaCore", "AnclaCLI"]),
         .testTarget(
             name: "AnclaEditorTests", dependencies: ["AnclaEditor", "AnclaCore", "AnclaMath", "AnclaDiagrams"],
             exclude: ["Fixtures"]
         ),
         .testTarget(name: "AnclaGitTests", dependencies: ["AnclaGit", "CLibgit2", "CLibgit2Options"]),
+        .testTarget(name: "AnclaSiteTests", dependencies: ["AnclaSite", "AnclaCore"]),
     ],
     cLanguageStandard: .c11
 )
