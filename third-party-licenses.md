@@ -39,6 +39,6 @@ MermaidKit is a Swift package dependency pinned to its release in `Package.swift
 
 The heading anchor table in `Sources/AnclaCore/Document/SlugRemovedScalars.swift` is derived from the `regex.js` of github-slugger; `scripts/generate-slug-table.mjs` regenerates it.
 
-The fonts ship unmodified in `packaging/fonts`. `scripts/fetch-fonts.sh` replaces them from the pinned releases and checks the SHA-256 of each download.
+The fonts ship unmodified in `packaging/fonts`.
 
 The app bundle carries these licence texts, with the licence of ancla, in `Ancla.app/Contents/Resources/licenses`.
