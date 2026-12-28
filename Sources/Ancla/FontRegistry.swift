@@ -58,9 +58,11 @@ enum FontRegistry {
     }
 
     /// Tells the math renderer where the math fonts are: `Contents/Resources/mathFonts.bundle` inside the app; for
-    /// the bare executable, the vendored folder in the source tree. Formulas show as written when it is missing.
+    /// the bare executable, SwiftMath's folder in the source tree. Formulas show as written when it is missing.
     static func locateMathFonts() {
-        let folder = bundledFolder("mathFonts.bundle", source: "Sources/SwiftMath/SwiftMath/mathFonts.bundle")
+        let folder = bundledFolder(
+            "mathFonts.bundle", source: "Sources/SwiftMath/SwiftMath/Sources/SwiftMath/mathFonts.bundle"
+        )
         if folder == nil { log.error("Math fonts folder not found; formulas show as written") }
         MathRenderer.fontsFolder = folder
     }

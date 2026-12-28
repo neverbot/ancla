@@ -1,10 +1,11 @@
 # Sourced by the build scripts. Every build of the debug configuration passes the same flags, so tests, the app run
 # by hand and snapshot runs reuse one set of compiled objects.
 #
-# libgit2 and the tree-sitter runtime are git submodules; without them the build stops with errors that do not name
-# the cause. Each is checked through one file it holds.
+# libgit2, the tree-sitter runtime and SwiftMath are git submodules; without them the build stops with errors that do
+# not name the cause. Each is checked through one file it holds.
 sources_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/Sources"
-for check in CLibgit2/libgit2:include/git2.h CTreeSitter/tree-sitter:lib/src/lib.c; do
+for check in CLibgit2/libgit2:include/git2.h CTreeSitter/tree-sitter:lib/src/lib.c \
+  SwiftMath/SwiftMath:Sources/SwiftMath/MathRender/MTFont.swift; do
   submodule="${check%%:*}"
   if [ ! -f "$sources_dir/$submodule/${check#*:}" ]; then
     echo "error: the git submodule in Sources/$submodule is missing." >&2

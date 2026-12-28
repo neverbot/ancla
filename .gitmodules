@@ -5,3 +5,7 @@
 	path = Sources/CTreeSitter/tree-sitter
 	url = https://github.com/tree-sitter/tree-sitter.git
 	shallow = true
+[submodule "Sources/SwiftMath/SwiftMath"]
+	path = Sources/SwiftMath/SwiftMath
+	url = https://github.com/mgriebling/SwiftMath.git
+	shallow = true

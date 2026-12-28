@@ -72,8 +72,13 @@ for font in "$repo"/packaging/fonts/*/*; do
     *.ttf|*.otf) cp "$font" "$app/Contents/Resources/fonts/" ;;
   esac
 done
-# The math fonts and their math tables, read by SwiftMath from the folder FontRegistry names to it.
-cp -R "$repo/Sources/SwiftMath/SwiftMath/mathFonts.bundle" "$app/Contents/Resources/"
+# The math fonts the themes use and their math tables, from SwiftMath's release, read by SwiftMath from the folder
+# FontRegistry names to it.
+mkdir -p "$app/Contents/Resources/mathFonts.bundle"
+math_fonts="$repo/Sources/SwiftMath/SwiftMath/Sources/SwiftMath/mathFonts.bundle"
+for font in latinmodern-math LibertinusMath-Regular FiraMath-Regular; do
+  cp "$math_fonts/$font.otf" "$math_fonts/$font.plist" "$app/Contents/Resources/mathFonts.bundle/"
+done
 # Bundles with snapshot mode carry the example notes that snapshot steps open.
 if [ "$development" = 1 ]; then
   mkdir -p "$app/Contents/Resources/examples"

@@ -87,12 +87,15 @@ let package = Package(
         .executableTarget(name: "ancla-cli", dependencies: ["AnclaCLI"]),
         .target(name: "AnclaEditor", dependencies: ["AnclaCore"]),
         .target(name: "AnclaGit", dependencies: ["CLibgit2", "CLibgit2Options"]),
-        // SwiftMath's sources as released, in `SwiftMath/`, and our additions, in `Additions/`. The math fonts are
-        // not a SwiftPM resource: scripts/make-app.sh copies `mathFonts.bundle` into the app, which names its folder
-        // through `MathFontsFolder`. Warnings in the released sources are silenced.
+        // The SwiftMath release is the git submodule in `SwiftMath/`; `MathBundle` and `MathRender` link to its
+        // sources, compiled as released in one module with our additions in `Additions/`. The math fonts are not a
+        // SwiftPM resource: scripts/make-app.sh copies the three the themes use from the release's `mathFonts.bundle`
+        // into the app, which names its folder through `MathFontsFolder`. Warnings in the released sources are
+        // silenced.
         .target(
             name: "SwiftMath",
-            exclude: ["SwiftMath/mathFonts.bundle"],
+            exclude: ["SwiftMath"],
+            sources: ["Additions", "MathBundle", "MathRender"],
             swiftSettings: [.swiftLanguageMode(.v5), .unsafeFlags(["-suppress-warnings"])]
         ),
         .target(name: "AnclaMath", dependencies: ["AnclaEditor", "SwiftMath"]),

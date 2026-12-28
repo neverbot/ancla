@@ -18,7 +18,8 @@ import Testing
         "\\notacommand{x}", "\\frac{a}{b", " ", "{{{{{{{{{{{{{{{{{{{{x}}}}}}}}}}}}}}}}}}}}",
     ]
 
-    static let fonts = repository.appendingPathComponent("Sources/SwiftMath/SwiftMath/mathFonts.bundle")
+    static let fonts = repository
+        .appendingPathComponent("Sources/SwiftMath/SwiftMath/Sources/SwiftMath/mathFonts.bundle")
 
     init() {
         MathRenderer.fontsFolder = Self.fonts
