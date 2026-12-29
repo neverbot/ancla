@@ -34,7 +34,7 @@ The first part is yours. The second, after `=======`, is the remote's, marked wi
 
 **Undo the Merge**, in the indicator, returns the folder to its state before the pull, local commits included, while nothing has been edited since.
 
-![The indicator's popover during a conflict: the note in conflict, and Save and Undo the Merge buttons](shots/conflicts-popover.png)
+![The indicator's popover during a conflict: the note in conflict, and Undo the Merge and Save buttons](shots/conflicts-popover.png)
 
 ## Saving with markers left
 

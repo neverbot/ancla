@@ -31,13 +31,13 @@
   <p class="trail">Start</p>
   <h1>Sign in to GitHub</h1>
 
-<p>A folder synced with a remote on GitHub, or on any other host, needs an account the remote accepts. Ancla asks for one the first time a sync needs it: the indicator shows the problem, and a click on it offers <strong>Sign In…</strong> or <strong>Use a Token…</strong>. The same buttons are in <strong>Settings › Git</strong>, under Account.</p>
-<figure class="shot detail"><picture><source srcset="assets/shots/sign-in-popover-night.png" media="(prefers-color-scheme: dark)"><img src="assets/shots/sign-in-popover.png" alt="The indicator's popover: github.com asks who you are before the folder can sync, with Sync Now, Sign In and Use a Token buttons" width="280" height="132" loading="lazy" decoding="async"></picture></figure>
+<p>A folder synced with a remote on GitHub, or on any other host, needs an account the remote accepts. Ancla asks for one the first time a sync needs it: the indicator shows the problem, and a click on it offers <strong>Sign In with GitHub…</strong>, or <strong>Use a Token…</strong> for other hosts. The same buttons are in <strong>Settings › Git</strong>, under Account.</p>
+<figure class="shot detail"><picture><source srcset="assets/shots/sign-in-popover-night.png" media="(prefers-color-scheme: dark)"><img src="assets/shots/sign-in-popover.png" alt="The indicator's popover: Sign in to sync, github.com needs to know who you are, a wide Sign In with GitHub button and a Use a token instead link under it" width="300" height="155" loading="lazy" decoding="async"></picture></figure>
 <h2 id="a-personal-access-token">A personal access token</h2>
 <p>A token works with GitHub and with any other host that serves git over HTTPS.</p>
 <ol>
 <li>Create a token on the host. On GitHub, a fine-grained token with read and write access to the repository's <strong>Contents</strong> is enough.</li>
-<li>Choose <strong>Use a Token…</strong>, enter your user name on the host and paste the token.</li>
+<li>Choose <strong>Use a Token…</strong>, or <strong>Use a token instead</strong> under the GitHub button, enter your user name on the host and paste the token.</li>
 <li>Ancla tries the token against the remote and keeps it once the remote accepts it.</li>
 </ol>
 <figure class="shot detail"><picture><source srcset="assets/shots/sign-in-token-night.png" media="(prefers-color-scheme: dark)"><img src="assets/shots/sign-in-token.png" alt="The token sheet for git.example.com: a user name, a token shown as dots, and Cancel and Save buttons" width="400" height="198" loading="lazy" decoding="async"></picture></figure>

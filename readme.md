@@ -122,7 +122,7 @@ The indicator sits at the bottom right of the page.
 | `Not synced` | The last sync failed. |
 | Amber dot, `Conflict` | Both sides changed the same lines. |
 
-A click on the indicator explains the state in one sentence, lists the changes and offers the actions that apply, such as Save, Sync Now, Sign In…, Use a Token… and Undo the Merge.
+A click on the indicator names the state in a short title, explains it where needed, lists the changes and offers the actions that apply on one row, the main one in blue: Save, Sync Now, Sign In with GitHub…, Use a Token…, Undo the Merge and others.
 
 ### Saving
 

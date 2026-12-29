@@ -4,16 +4,16 @@ section: Start
 order: 3
 ---
 
-A folder synced with a remote on GitHub, or on any other host, needs an account the remote accepts. Ancla asks for one the first time a sync needs it: the indicator shows the problem, and a click on it offers **Sign In…** or **Use a Token…**. The same buttons are in **Settings › Git**, under Account.
+A folder synced with a remote on GitHub, or on any other host, needs an account the remote accepts. Ancla asks for one the first time a sync needs it: the indicator shows the problem, and a click on it offers **Sign In with GitHub…**, or **Use a Token…** for other hosts. The same buttons are in **Settings › Git**, under Account.
 
-![The indicator's popover: github.com asks who you are before the folder can sync, with Sync Now, Sign In and Use a Token buttons](shots/sign-in-popover.png)
+![The indicator's popover: Sign in to sync, github.com needs to know who you are, a wide Sign In with GitHub button and a Use a token instead link under it](shots/sign-in-popover.png)
 
 ## A personal access token
 
 A token works with GitHub and with any other host that serves git over HTTPS.
 
 1. Create a token on the host. On GitHub, a fine-grained token with read and write access to the repository's **Contents** is enough.
-2. Choose **Use a Token…**, enter your user name on the host and paste the token.
+2. Choose **Use a Token…**, or **Use a token instead** under the GitHub button, enter your user name on the host and paste the token.
 3. Ancla tries the token against the remote and keeps it once the remote accepts it.
 
 ![The token sheet for git.example.com: a user name, a token shown as dots, and Cancel and Save buttons](shots/sign-in-token.png)
