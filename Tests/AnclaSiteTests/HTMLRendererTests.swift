@@ -61,6 +61,12 @@ import Testing
         #expect(html == "<p>See <a href=\"guide.md\">the guide</a> and [nothing].</p>\n")
     }
 
+    @Test func undefinedReferencesKeepTheirInlineStyles() throws {
+        let html = try render("**One** (x[) and **Two** (y]) [*a*][b] ![c *d*]\n")
+        let expected = "<p><strong>One</strong> (x[) and <strong>Two</strong> (y]) [<em>a</em>][b] ![c <em>d</em>]</p>\n"
+        #expect(html == expected)
+    }
+
     @Test func images() throws {
         let html = try render("![A *small* \"cat\"](img/cat.png \"Cat\")\n")
         #expect(html == "<p><img src=\"img/cat.png\" alt=\"A small &quot;cat&quot;\" title=\"Cat\"></p>\n")

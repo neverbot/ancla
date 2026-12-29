@@ -309,11 +309,11 @@ private struct Rendering {
             let destination = node.first("link_destination").map { source($0.range) } ?? ""
             return anchor(destination: destination, title: node.first("link_title"), node: node)
         case "full_reference_link", "collapsed_reference_link", "shortcut_link":
-            guard let link = links[node.range] else { return escapeHTML(source(node.range)) }
+            guard let link = links[node.range] else { return unlinked(node) }
             return anchor(destination: link.destination, title: nil, node: node)
         case "image":
             guard let destination = node.first("link_destination").map({ source($0.range) })
-                    ?? links[node.range]?.destination else { return escapeHTML(source(node.range)) }
+                    ?? links[node.range]?.destination else { return unlinked(node) }
             let alt = node.first("image_description").map { plain($0) } ?? ""
             let title = node.first("link_title").map { " title=\"\(escapeHTML(unquoted($0)))\"" } ?? ""
             return "<img src=\"\(escapeHTML(renderer.rewriteLink(unbracketed(destination))))\" alt=\"\(escapeHTML(alt))\"\(title)>"
@@ -334,6 +334,24 @@ private struct Rendering {
         default:
             return inline(node, node.range)
         }
+    }
+
+    /// A reference or image whose label has no definition: its brackets and label as text, its link text or image
+    /// description with their inline styles.
+    func unlinked(_ node: SyntaxNode) -> String {
+        var html = ""
+        var cursor = node.range.start
+        for child in node.children where child.range.start >= cursor {
+            if child.range.start > cursor { html += escapeHTML(prose(cursor, child.range.start)) }
+            if child.kind == "link_text" || child.kind == "image_description" {
+                html += inline(child, child.range)
+            } else {
+                html += escapeHTML(prose(child.range.start, child.range.end))
+            }
+            cursor = child.range.end
+        }
+        if cursor < node.range.end { html += escapeHTML(prose(cursor, node.range.end)) }
+        return html
     }
 
     func anchor(destination: String, title: SyntaxNode?, node: SyntaxNode) -> String {

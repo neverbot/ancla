@@ -16,6 +16,12 @@ import Testing
         #expect(!tree.hasError)
     }
 
+    @Test func emphasisInsideBracketsThatAreNotALinkIsKept() {
+        let (text, tree) = parse("(x[) and **Two** (y])\n")
+        let strong = tree.root.descendants(ofKind: "strong_emphasis").map { text.substring($0.range) }
+        #expect(strong == ["**Two**"])
+    }
+
     @Test func emptyTextIsAnEmptyDocument() {
         let (_, tree) = parse("")
         #expect(tree.root.sExpression == "(document)")

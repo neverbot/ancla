@@ -160,6 +160,13 @@ import Testing
         #expect(plan.markers.isEmpty)
     }
 
+    @Test func undefinedReferenceKeepsItsInlineStyles() {
+        let (plan, text) = plan("(x[) and **Two** (y])\n")
+        let strong = strings(plan.runs.filter { $0.role == .strong }.map(\.range), in: text)
+        #expect(strong == ["**Two**"])
+        #expect(plan.links.isEmpty)
+    }
+
     @Test func referenceLinkHidesItsLabel() {
         let (plan, text) = plan("[x][r]\n\n[r]: b.md\n")
         let visible = strings(plan.links.map(\.textRange), in: text)
