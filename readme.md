@@ -182,11 +182,13 @@ scripts/make-site.sh                              # the documentation site, from
 scripts/make-site.sh --clean                      # removes the generated files from docs/
 scripts/make-release.sh 0.1.0 --dry-run           # a release build in dist/, nothing committed
 scripts/make-release.sh 0.1.0                     # the release, and a commit of the site in docs/
+git push origin master
+scripts/make-release.sh 0.1.0 --draft             # the draft release on GitHub, from the files in dist/
 ```
 
 The site is built by `ancla-docs` from the markdown pages in `site/content`, with `site/template.html` and `site/static`. Each page's front matter gives its `title`, its `section` (Start, Guide or Reference) and its `order` in the section. The site's version comes from `packaging/Info.plist`. GitHub Pages serves `docs/` on `master`. The generator lists the files it writes in `docs/.site-files`, removes only those on the next build, and stops when `docs/` holds any other file that git does not ignore.
 
-`scripts/make-release.sh <version>` takes the version in `packaging/Info.plist` and a clean tree on `master`. It runs the tests, builds `dist/Ancla.app`, packages `dist/Ancla-<version>.dmg` with `dist/SHA256SUMS` and `dist/release-notes.md`, and commits the site. It then prints the push and the `gh release create --draft` command; `--create-draft` runs that command once `master` is pushed. Delete `dist/` afterwards.
+`scripts/make-release.sh <version>` takes the version in `packaging/Info.plist` and a clean tree on `master`. It runs the tests, builds `dist/Ancla.app`, packages `dist/Ancla-<version>.dmg` with `dist/SHA256SUMS` and `dist/release-notes.md`, and commits the site. Once `master` is pushed, `--draft` builds nothing: it checks `dist/SHA256SUMS` and files the draft release with `gh` from the files in `dist/`. Delete `dist/` afterwards.
 
 ## The `ancla-cli` command
 
