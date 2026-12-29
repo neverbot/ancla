@@ -124,14 +124,11 @@ xattr -dr com.apple.quarantine /Applications/Ancla.app
 After an update, macOS asks once before Ancla reads the saved sign-in; choose **Always Allow**.
 
 \`SHA256SUMS\` holds the checksum of the disk image.
-
-## Changes
 NOTES
   previous=$(git describe --tags --abbrev=0 2>/dev/null || true)
   if [ -n "$previous" ]; then
+    printf '\n## Changes\n'
     git log --reverse --pretty='- %s' "$previous..HEAD"
-  else
-    git log --reverse --pretty='- %s' -20 HEAD
   fi
 } > "$notes"
 
