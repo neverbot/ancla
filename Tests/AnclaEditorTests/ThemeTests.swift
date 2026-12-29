@@ -90,6 +90,15 @@ import Testing
         #expect(type.centersHeadings)
     }
 
+    @Test func panelsUseTheBodyFamilyButInTypewriter() {
+        let typewriter = Theme.builtIn(.typewriter).typography
+        #expect(typewriter.panel == .sans)
+        for name in ThemeName.allCases where name != .typewriter {
+            let type = Theme.builtIn(name).typography
+            #expect(type.panel == type.body)
+        }
+    }
+
     @Test func otherThemesScaleHeadings() {
         let paper = Theme.builtIn(.paper).typography
         let book = Theme.builtIn(.book).typography

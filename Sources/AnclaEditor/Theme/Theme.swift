@@ -72,12 +72,16 @@ public struct Typography: Equatable, Sendable {
     public let codeScale: Double
     /// The face of formulas.
     public let math: MathFamily
+    /// Note names, backlinks and search results in the side panels.
+    public let panel: FontFamily
 
     public init(
         body: FontFamily, bodySize: Double, lineHeight: Double, headingScales: [Double], headingWeight: FontWeight,
-        headingLineHeight: Double, centersHeadings: Bool, codeScale: Double, math: MathFamily = .latinModern
+        headingLineHeight: Double, centersHeadings: Bool, codeScale: Double, math: MathFamily = .latinModern,
+        panel: FontFamily? = nil
     ) {
         self.body = body
+        self.panel = panel ?? body
         self.bodySize = bodySize
         self.lineHeight = lineHeight
         self.headingScales = headingScales
@@ -158,7 +162,7 @@ public struct Theme: Equatable, Sendable {
         name: .typewriter,
         typography: Typography(
             body: .mono, bodySize: 16, lineHeight: 1.5, headingScales: [1, 1, 1, 1, 1, 1], headingWeight: .regular,
-            headingLineHeight: 1.5, centersHeadings: true, codeScale: 1
+            headingLineHeight: 1.5, centersHeadings: true, codeScale: 1, panel: .sans
         ),
         day: dayPalette(
             paper: 0xf9f9f7, ink: 0x1c1b19, muted: 0x6f6c66, code: 0xecebe7, rule: 0xdcdad4, amber: 0xa0621a

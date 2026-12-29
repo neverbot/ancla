@@ -48,7 +48,7 @@ struct PanelFonts: Equatable {
         let typography = theme.theme.typography
         let type = PanelType(bodySize: typography.bodySize, scale: theme.scale)
         func platformFont(_ weight: FontWeight, _ size: Double) -> NSFont {
-            FontRegistry.font(typography.body, weight: weight, italic: false, size: CGFloat(size))
+            FontRegistry.font(typography.panel, weight: weight, italic: false, size: CGFloat(size))
         }
         func font(_ weight: FontWeight, _ size: Double) -> Font { Font(platformFont(weight, size) as CTFont) }
         self.type = type
