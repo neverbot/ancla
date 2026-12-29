@@ -77,6 +77,15 @@ figure.diagram svg.night { display: none; }
   figure.diagram svg.night { display: inline; }
 }
 
+/* Screenshots, the night one in dark mode. A wide shot spans past the column, up to 920px and never past the
+   viewport less its side padding; a detail sits inside the column at its own size. */
+figure.shot { margin: 2.2em 0; }
+figure.shot img { display: block; margin: 0 auto; max-width: 100%; height: auto;
+                  border: 1px solid var(--rule); border-radius: 10px; }
+figure.shot.wide { margin-left: calc(50% - min(46vw, 460px)); margin-right: calc(50% - min(46vw, 460px)); }
+figure.shot.wide img { width: 100%; box-shadow: 0 8px 24px color-mix(in oklab, var(--ink) 8%, transparent); }
+@media (prefers-color-scheme: dark) { figure.shot.wide img { box-shadow: 0 8px 24px rgb(0 0 0 / 40%); } }
+
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { text-align: left; padding: 0.45em 1ch; border-bottom: 1px solid var(--rule); vertical-align: top; }
 th { background: var(--code); font-weight: 400; }

@@ -6,19 +6,24 @@ import Foundation
 /// What it writes: headings with GitHub's anchors as ids, paragraphs, emphasis, strong text, strikethrough, code
 /// spans, fenced and indented code, bulleted, numbered and task lists, block quotes, rules, pipe tables with their
 /// alignment, links, autolinks, images and hard line breaks. Raw HTML, inline or in blocks, is shown as text. Front
-/// matter and link reference definitions write nothing.
+/// matter and link reference definitions write nothing. An image alone in its paragraph can become a figure.
 public struct HTMLRenderer {
     /// The `href` or `src` to write for a destination as written in the page.
     public var rewriteLink: (String) -> String
     /// The HTML that replaces a `mermaid` code block, given its source; nil keeps the block as code.
     public var drawDiagram: (String) throws -> String?
+    /// The HTML that replaces a paragraph holding only an image, given its destination as written and its
+    /// description; nil keeps the paragraph.
+    public var figure: (_ destination: String, _ alt: String) throws -> String?
 
     public init(
         rewriteLink: @escaping (String) -> String = { $0 },
-        drawDiagram: @escaping (String) throws -> String? = { _ in nil }
+        drawDiagram: @escaping (String) throws -> String? = { _ in nil },
+        figure: @escaping (_ destination: String, _ alt: String) throws -> String? = { _, _ in nil }
     ) {
         self.rewriteLink = rewriteLink
         self.drawDiagram = drawDiagram
+        self.figure = figure
     }
 
     public func render(_ markdown: String) throws -> String {
@@ -105,6 +110,7 @@ private struct Rendering {
             return ""
         case "paragraph":
             guard let content = node.first("inline") else { return "" }
+            if let figure = try figure(content) { return figure }
             let html = inline(content, trimmed(content.range))
             return tight ? html : "<p>\(html)</p>\n"
         case "atx_heading":
@@ -144,6 +150,17 @@ private struct Rendering {
             for child in node.children { html += try block(child, tight: tight) }
             return html
         }
+    }
+
+    /// The figure for a paragraph whose only content is an inline image, if the renderer makes one.
+    func figure(_ content: SyntaxNode) throws -> String? {
+        let range = trimmed(content.range)
+        let inside = content.children.filter { $0.range.start >= range.start && $0.range.start < range.end }
+        guard inside.count == 1, let image = inside.first, image.kind == "image", image.range == range,
+              let destination = image.first("link_destination").map({ source($0.range) })
+        else { return nil }
+        let alt = image.first("image_description").map { plain($0) } ?? ""
+        return try renderer.figure(unbracketed(destination), alt)
     }
 
     func heading(_ level: Int, _ content: String, _ node: SyntaxNode) -> String {

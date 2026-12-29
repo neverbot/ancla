@@ -30,15 +30,28 @@ public struct SiteBuilder {
     /// Every file in the content folder, markdown or not, relative to it: links to anything else are errors.
     public let contentFiles: Set<String>
     public var drawDiagram: (String) throws -> String?
+    /// The screenshots pages can show, keyed by file name.
+    public let shots: [String: SiteShot]
+
+    /// The folder pages name screenshots in: `![alt](shots/<name>.png)`.
+    public static let shotsFolder = "shots/"
 
     public init(
         template: String, version: String, contentFiles: Set<String>,
-        drawDiagram: @escaping (String) throws -> String? = { _ in nil }
+        drawDiagram: @escaping (String) throws -> String? = { _ in nil },
+        shots: [String: SiteShot] = [:]
     ) {
         self.template = template
         self.version = version
         self.contentFiles = contentFiles
         self.drawDiagram = drawDiagram
+        self.shots = shots
+    }
+
+    /// What a build makes: the HTML of every page, keyed by output path, and the screenshots the pages show.
+    public struct Build {
+        public let pages: [String: String]
+        public let shots: [SiteShot]
     }
 
     /// Reads the front matter of each `(path, markdown)` pair and orders the pages by section, then order, then path.
@@ -57,22 +70,43 @@ public struct SiteBuilder {
 
     /// The HTML of every page, keyed by output path. A page whose links reach no file of the content fails the build.
     public func build(_ pages: [SitePage]) throws -> [String: String] {
+        try site(pages).pages
+    }
+
+    /// The HTML of every page and the screenshots they show. A page whose links reach no file of the content, or
+    /// that names a screenshot missing from `shots`, fails the build.
+    public func site(_ pages: [SitePage]) throws -> Build {
+        var used: [String: SiteShot] = [:]
         guard pages.contains(where: { $0.outputPath == "index.html" }) else {
             throw SiteBuildError(path: "index.md", message: "the site has no index page")
         }
         var output: [String: String] = [:]
         for (position, page) in pages.enumerated() {
             var broken: [String] = []
+            var shown: [SiteShot] = []
             let renderer = HTMLRenderer(
                 rewriteLink: { destination in
                     let (href, target) = SitePaths.rewrite(destination, from: page.sourcePath)
                     if let target, !contentFiles.contains(target) { broken.append(destination) }
                     return href
                 },
-                drawDiagram: drawDiagram)
+                drawDiagram: drawDiagram,
+                figure: { destination, alt in
+                    guard let target = SitePaths.rewrite(destination, from: page.sourcePath).target,
+                          target.hasPrefix(Self.shotsFolder) else { return nil }
+                    let name = String(target.dropFirst(Self.shotsFolder.count))
+                    guard let shot = shots[name] else {
+                        throw SiteBuildError(path: page.sourcePath, message: "no screenshot \(target)")
+                    }
+                    shown.append(shot)
+                    let folder = SitePaths.relative(SiteShot.outputFolder + name, from: page.outputPath)
+                    return shot.figure(prefix: String(folder.dropLast(name.count)), alt: alt)
+                })
             let content: String
             do {
                 content = try renderer.render(page.markdown)
+            } catch let error as SiteBuildError {
+                throw error
             } catch {
                 throw SiteBuildError(path: page.sourcePath, message: "\(error)")
             }
@@ -92,8 +126,9 @@ public struct SiteBuilder {
                 "pager": pager(previous: previous, next: next, from: page),
             ]
             output[page.outputPath] = Self.fill(template, values)
+            for shot in shown { used[shot.name] = shot }
         }
-        return output
+        return Build(pages: output, shots: used.values.sorted { $0.name < $1.name })
     }
 
     /// The index panel's content: its head with the version, then each section's pages.

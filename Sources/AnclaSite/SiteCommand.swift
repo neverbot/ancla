@@ -5,11 +5,12 @@ import Foundation
 ///
 /// The site folder holds `content/` (the markdown pages, and any file they link to), `template.html` and `static/`
 /// (copied into `assets/`). Fonts given with `--font` go to `assets/fonts/`, with the licence given with
-/// `--font-licence`. The output also gets an empty `.nojekyll`.
+/// `--font-licence`. Screenshots come from the folder given with `--shots`; those the pages show, and their night
+/// versions, go to `assets/shots/`. The output also gets an empty `.nojekyll`.
 public enum SiteCommand {
     static let usage = """
         usage: ancla-docs --site <folder> --output <folder> --version <version> \
-        [--font <file>]... [--font-licence <file>] [--leave <path>]...
+        [--font <file>]... [--font-licence <file>] [--shots <folder>] [--leave <path>]...
                ancla-docs --clean --output <folder> [--leave <path>]...
         """
 
@@ -19,6 +20,7 @@ public enum SiteCommand {
         var version: String?
         var fonts: [URL] = []
         var fontLicence: URL?
+        var shots: URL?
         var leave: [String] = []
         var clean = false
     }
@@ -41,7 +43,9 @@ public enum SiteCommand {
                 printError(usage)
                 return 2
             }
-            let files = try build(site: site, version: version, fonts: options.fonts, fontLicence: options.fontLicence)
+            let files = try build(
+                site: site, version: version, fonts: options.fonts, fontLicence: options.fontLicence,
+                shots: options.shots)
             try output.write(files)
             print("wrote \(files.count) files to \(outputFolder.path)")
             return 0
@@ -66,6 +70,7 @@ public enum SiteCommand {
             case "--version": options.version = value
             case "--font": options.fonts.append(URL(fileURLWithPath: value))
             case "--font-licence": options.fontLicence = URL(fileURLWithPath: value)
+            case "--shots": options.shots = URL(fileURLWithPath: value)
             case "--leave": options.leave.append(value)
             default: return nil
             }
@@ -74,7 +79,9 @@ public enum SiteCommand {
     }
 
     /// Every file of the site, keyed by its path in the output.
-    public static func build(site: URL, version: String, fonts: [URL], fontLicence: URL?) throws -> [String: Data] {
+    public static func build(
+        site: URL, version: String, fonts: [URL], fontLicence: URL?, shots shotsFolder: URL? = nil
+    ) throws -> [String: Data] {
         let content = site.appendingPathComponent("content")
         let contentFiles = try files(in: content)
         var markdown: [(path: String, markdown: String)] = []
@@ -101,13 +108,26 @@ public enum SiteCommand {
         }
         output[".nojekyll"] = Data()
 
+        var shotFiles: [String: Data] = [:]
+        if let shotsFolder {
+            for path in try files(in: shotsFolder) where !path.contains("/") {
+                shotFiles[path] = try Data(contentsOf: shotsFolder.appendingPathComponent(path))
+            }
+        }
+
         let template = try String(contentsOf: site.appendingPathComponent("template.html"), encoding: .utf8)
         let diagrams = DiagramSVG()
         let builder = SiteBuilder(
             template: template, version: version, contentFiles: Set(contentFiles),
-            drawDiagram: { try diagrams.figure($0) })
-        for (path, html) in try builder.build(try SiteBuilder.pages(markdown)) {
+            drawDiagram: { try diagrams.figure($0) }, shots: try SiteShot.shots(shotFiles))
+        let built = try builder.site(try SiteBuilder.pages(markdown))
+        for (path, html) in built.pages {
             output[path] = Data(html.utf8)
+        }
+        for shot in built.shots {
+            for name in shot.hasNight ? [shot.name, shot.nightName] : [shot.name] {
+                output[SiteShot.outputFolder + name] = shotFiles[name]
+            }
         }
         return output
     }
