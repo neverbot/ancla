@@ -32,6 +32,7 @@
   <h1>Conflicts</h1>
 
 <p>When this Mac and the remote both change the same lines of a note, the pull cannot merge them on its own. The indicator shows an amber dot and <code>Conflict</code>, and nothing is lost: each affected note holds both versions.</p>
+<figure class="shot wide"><picture><source srcset="assets/shots/conflicts-note-night.png" media="(prefers-color-scheme: dark)"><img src="assets/shots/conflicts-note.png" alt="A note in conflict: a notice with Keep Mine and Keep Theirs at the top, the amber Conflict indicator at the bottom right" width="900" height="300" loading="lazy" decoding="async"></picture></figure>
 <h2 id="what-a-conflict-looks-like">What a conflict looks like</h2>
 <p>The note holds both versions between conflict markers:</p>
 <pre><code class="language-markdown">&lt;&lt;&lt;&lt;&lt;&lt;&lt; mine
@@ -50,6 +51,7 @@ The seeds go in on Tuesday.
 </ul>
 <h2 id="undo-the-merge">Undo the Merge</h2>
 <p><strong>Undo the Merge</strong>, in the indicator, returns the folder to its state before the pull, local commits included, while nothing has been edited since.</p>
+<figure class="shot detail"><picture><source srcset="assets/shots/conflicts-popover-night.png" media="(prefers-color-scheme: dark)"><img src="assets/shots/conflicts-popover.png" alt="The indicator's popover during a conflict: the note in conflict, and Save and Undo the Merge buttons" width="280" height="158" loading="lazy" decoding="async"></picture></figure>
 <h2 id="saving-with-markers-left">Saving with markers left</h2>
 <p>Saving a note that still has conflict markers asks first: <strong>Save Anyway</strong> commits it as it is. Automatic saving leaves notes with conflict markers uncommitted.</p>
 </main>

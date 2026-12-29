@@ -32,6 +32,7 @@
   <h1>Sign in to GitHub</h1>
 
 <p>A folder synced with a remote on GitHub, or on any other host, needs an account the remote accepts. Ancla asks for one the first time a sync needs it: the indicator shows the problem, and a click on it offers <strong>Sign In…</strong> or <strong>Use a Token…</strong>. The same buttons are in <strong>Settings › Git</strong>, under Account.</p>
+<figure class="shot detail"><picture><source srcset="assets/shots/sign-in-popover-night.png" media="(prefers-color-scheme: dark)"><img src="assets/shots/sign-in-popover.png" alt="The indicator's popover: github.com asks who you are before the folder can sync, with Sync Now, Sign In and Use a Token buttons" width="280" height="132" loading="lazy" decoding="async"></picture></figure>
 <h2 id="a-personal-access-token">A personal access token</h2>
 <p>A token works with GitHub and with any other host that serves git over HTTPS.</p>
 <ol>
@@ -39,6 +40,7 @@
 <li>Choose <strong>Use a Token…</strong>, enter your user name on the host and paste the token.</li>
 <li>Ancla tries the token against the remote and keeps it once the remote accepts it.</li>
 </ol>
+<figure class="shot detail"><picture><source srcset="assets/shots/sign-in-token-night.png" media="(prefers-color-scheme: dark)"><img src="assets/shots/sign-in-token.png" alt="The token sheet for git.example.com: a user name, a token shown as dots, and Cancel and Save buttons" width="400" height="198" loading="lazy" decoding="async"></picture></figure>
 <h2 id="sign-in-with-github">Sign in with GitHub</h2>
 <p>When the app offers <strong>Sign In with GitHub…</strong>, it signs in without a token to copy:</p>
 <ol>
@@ -46,6 +48,7 @@
 <li>Paste the code on GitHub and allow access to the repositories you choose.</li>
 <li>The app finishes on its own once GitHub confirms.</li>
 </ol>
+<figure class="shot detail"><picture><source srcset="assets/shots/sign-in-code-night.png" media="(prefers-color-scheme: dark)"><img src="assets/shots/sign-in-code.png" alt="The GitHub sign-in sheet: a short code in large letters, a Copy Code and Open GitHub button, and Waiting for GitHub under it" width="400" height="224" loading="lazy" decoding="async"></picture></figure>
 <p>The access covers the contents of the repositories you allow, and the app renews it by itself. If GitHub stops showing a repository to your account, the indicator offers <strong>Allow Access on GitHub…</strong>.</p>
 <h2 id="where-the-sign-in-is-kept">Where the sign-in is kept</h2>
 <ul>

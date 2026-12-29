@@ -32,6 +32,7 @@
   <h1>Open a notes folder</h1>
 
 <p>Ancla works on one folder of notes at a time. The first launch shows a page with an <strong>Open</strong> button; afterwards, <strong>File › Open Folder…</strong> (⌘O) picks another folder. The app opens the same folder again at the next launch.</p>
+<figure class="shot detail"><picture><source srcset="assets/shots/open-a-folder-welcome-night.png" media="(prefers-color-scheme: dark)"><img src="assets/shots/open-a-folder-welcome.png" alt="The first launch: a plain page that says to open a folder of notes, with an Open Folder button" width="640" height="400" loading="lazy" decoding="async"></picture></figure>
 <p>A folder also opens from outside the app:</p>
 <ul>
 <li><strong>From Terminal</strong>, with <code>ancla &lt;folder&gt;</code>, or <code>ancla</code> for the current folder. See <a href="install.html#the-terminal-command">The terminal command</a>.</li>
@@ -40,6 +41,7 @@
 <p>Opening another folder saves and closes the notes of the one open before. A folder that is already open comes to the front.</p>
 <h2 id="what-counts-as-a-note">What counts as a note</h2>
 <p>Every <code>.md</code> and <code>.markdown</code> file in the folder is a note, in any subfolder. Files and folders whose names start with a dot are left out, and so are symbolic links. Other files, such as images, stay where they are and show when a note links to them.</p>
+<figure class="shot wide"><picture><source srcset="assets/shots/open-a-folder-list-night.png" media="(prefers-color-scheme: dark)"><img src="assets/shots/open-a-folder-list.png" alt="The note list pinned at the left of a note: two open folders with their notes, then the notes at the top of the folder" width="900" height="560" loading="lazy" decoding="async"></picture></figure>
 <h2 id="the-first-note">The first note</h2>
 <p>The window shows the note you had open last. In a folder opened for the first time, it shows the <code>readme.md</code> at the top of the folder, or else the first note in path order.</p>
 <h2 id="the-folder-and-git">The folder and git</h2>
@@ -59,6 +61,7 @@
 <li><strong>Start a History…</strong> makes a plain folder a git repository. The files stay as they are. A new history starts on <code>master</code>, or on the branch set in <strong>Settings › Git</strong>.</li>
 <li><strong>Connect a Remote…</strong> adds a remote to a repository. Paste the HTTPS address of a repository that already exists, for example an empty one created on GitHub.</li>
 </ul>
+<figure class="shot detail"><picture><source srcset="assets/shots/open-a-folder-start-history-night.png" media="(prefers-color-scheme: dark)"><img src="assets/shots/open-a-folder-start-history.png" alt="The indicator's popover in a plain folder: the folder is not a git repository, and a Start a History button" width="280" height="84" loading="lazy" decoding="async"></picture></figure>
 <p>To work on a repository that already lives on GitHub, clone it with your usual git tools and open the clone.</p>
 <h2 id="access-to-the-folder">Access to the folder</h2>
 <p>Ancla runs in the App Sandbox. It reads and writes only the folder you open, and connects only to that folder's git remote and, for signing in, to GitHub.</p>

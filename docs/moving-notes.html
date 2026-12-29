@@ -35,20 +35,23 @@
 <h2 id="the-note-list-menu">The note list menu</h2>
 <p>A secondary click on a note opens a menu with Open in New Window, Show in Finder, Rename…, Move to…, Duplicate, New Note, New Folder, Copy Markdown Link, Copy Path and Move to Trash. A folder's menu has New Note, New Folder, Rename…, Move to…, Show in Finder, Copy Path and Move to Trash.</p>
 <h2 id="renaming">Renaming</h2>
+<p>Names are edited in place in the list: Return keeps the new name and Escape cancels. A note keeps its extension.</p>
+<figure class="shot wide"><picture><source srcset="assets/shots/moving-notes-rename-night.png" media="(prefers-color-scheme: dark)"><img src="assets/shots/moving-notes-rename.png" alt="A note's name selected for editing in the note list" width="900" height="560" loading="lazy" decoding="async"></picture></figure>
+<p>Renaming a note or folder that other notes link to asks whether to update their links. Only the link destinations change, each in its own style (<code>./</code>, <code>../</code>, percent-encoding, <code>#heading</code>). Wiki links and HTML stay as written.</p>
+<figure class="shot detail"><picture><source srcset="assets/shots/moving-notes-update-links-night.png" media="(prefers-color-scheme: dark)"><img src="assets/shots/moving-notes-update-links.png" alt="The question before a rename: two notes link to the note, with Update Links, Don't Update and Cancel" width="260" height="222" loading="lazy" decoding="async"></picture></figure>
 <ul>
-<li>Names are edited in place in the list: Return keeps the new name and Escape cancels. A note keeps its extension.</li>
-<li>Renaming a note or folder that other notes link to asks whether to update their links. Only the link destinations change, each in its own style (<code>./</code>, <code>../</code>, percent-encoding, <code>#heading</code>). Wiki links and HTML stay as written.</li>
 <li>A window showing the renamed note follows it.</li>
 <li>⌘Z gives back every name and link a rename changed.</li>
 </ul>
 <h2 id="moving">Moving</h2>
 <ul>
 <li>Drag a note or folder onto a folder in the list to move it there; drag it below the rows to move it to the top of the folder. The folder it would land in is outlined, and a closed folder opens when the drag rests on it.</li>
-<li><strong>Move to…</strong> lists the folders it can go to, with a field that filters them by name.</li>
 <li>Moving a note or folder that other notes link to asks whether to update their links.</li>
 <li>The relative links inside what moves are always rewritten from its new place, so they keep reaching the same notes and images.</li>
 <li>A window showing a moved note follows it, and ⌘Z puts everything back.</li>
 </ul>
+<p><strong>Move to…</strong> lists the folders it can go to, with a field that filters them by name.</p>
+<figure class="shot detail"><picture><source srcset="assets/shots/moving-notes-move-to-night.png" media="(prefers-color-scheme: dark)"><img src="assets/shots/moving-notes-move-to.png" alt="The Move to sheet: a filter field, the folders the note can go to, and Cancel and Move buttons" width="380" height="420" loading="lazy" decoding="async"></picture></figure>
 <h2 id="a-note-and-its-folder">A note and its folder</h2>
 <p>A note and the folder named after it beside it, such as <code>posts/hello.md</code> and <code>posts/hello/</code>, stay together:</p>
 <ul>
