@@ -2303,6 +2303,14 @@ enum SnapshotMode {
 
     private static var looks: [Step] {
         [
+            // The terminal command's link, written for where this bundle is; Copy is never pressed.
+            app("settings-general-day", window: { appDelegate?.settings?.window }) {
+                await showSettings(.general, step: "settings-general-day")
+            },
+            app("settings-general-night", window: { appDelegate?.settings?.window }) {
+                await look(appearance: .night)
+                await showSettings(.general, step: "settings-general-night")
+            },
             app("settings-appearance-day", window: { appDelegate?.settings?.window }) {
                 await showSettings(.appearance, step: "settings-appearance-day")
             },

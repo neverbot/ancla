@@ -149,6 +149,9 @@
 "The note could not be converted." = "No se ha podido convertir la nota.";
 
 /* Settings */
+"General" = "General";
+"Terminal command" = "Comando de Terminal";
+"Run this line once in Terminal; it asks for your password. Then “ancla <folder>” opens a folder in Ancla, and “ancla” alone opens the current one." = "Ejecuta esta línea una vez en Terminal; te pedirá tu contraseña. Después, “ancla <carpeta>” abre una carpeta en Ancla, y “ancla”, sin más, abre la carpeta actual.";
 "Theme" = "Tema";
 "Appearance" = "Apariencia";
 "Text size" = "Tamaño del texto";

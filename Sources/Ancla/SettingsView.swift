@@ -1,11 +1,12 @@
 import AnclaEditor
 import AnclaGit
+import AnclaOpen
 import AppKit
 import SwiftUI
 
 /// The panes of Ancla ▸ Settings (⌘,), one per toolbar item, in toolbar order.
 enum SettingsPane: String, CaseIterable {
-    case appearance, editor, saving, git
+    case general, appearance, editor, saving, git
 
     /// The panes with rows, which the toolbar shows.
     static var shown: [SettingsPane] { allCases.filter(\.hasRows) }
@@ -14,6 +15,7 @@ enum SettingsPane: String, CaseIterable {
 
     var title: String {
         switch self {
+        case .general: String(localized: "General")
         case .appearance: String(localized: "Appearance")
         case .editor: String(localized: "Editor")
         case .saving: String(localized: "Saving")
@@ -24,6 +26,7 @@ enum SettingsPane: String, CaseIterable {
     /// An SF Symbol.
     var symbol: String {
         switch self {
+        case .general: "gearshape"
         case .appearance: "paintpalette"
         case .editor: "square.and.pencil"
         case .saving: "square.and.arrow.down"
@@ -36,18 +39,52 @@ enum SettingsPane: String, CaseIterable {
     static var labels: [String] {
         [String(localized: "Theme"), String(localized: "Appearance"), String(localized: "Text size"),
          String(localized: "Automatic"), String(localized: "Account"), String(localized: "Name"),
-         String(localized: "Email"), String(localized: "Initial branch"), String(localized: "Images")]
+         String(localized: "Email"), String(localized: "Initial branch"), String(localized: "Images"),
+         String(localized: "Terminal command")]
     }
 
     /// The pane's content. Every change reaches the open notes at once.
     @MainActor @ViewBuilder
     func view(workspace: Workspace, present: @escaping (AccountSheet.Kind) -> Void) -> some View {
         switch self {
+        case .general: GeneralSettings(command: OpenCommand.linkCommand(app: Bundle.main.bundleURL), copy: Pasteboard.copy)
         case .appearance: AppearanceSettings(preferences: workspace.preferences, workspace: workspace)
         case .editor: EditorSettings(preferences: workspace.preferences)
         case .saving: SavingSettings(preferences: workspace.preferences)
         case .git: GitSettings(preferences: workspace.preferences, workspace: workspace, present: present)
         }
+    }
+}
+
+/// The line that links the `ancla` command inside this copy of the app into the `PATH`, with a button that copies it.
+private struct GeneralSettings: View {
+    let command: String
+    /// Puts the text on the clipboard.
+    let copy: (String) -> Void
+
+    var body: some View {
+        SettingsGrid.pane {
+            SettingsGrid.row(
+                String(localized: "Terminal command"),
+                help: String(localized: "Run this line once in Terminal; it asks for your password. Then “ancla <folder>” opens a folder in Ancla, and “ancla” alone opens the current one.")
+            ) {
+                Text(verbatim: command)
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: SettingsGrid.controlWidth, alignment: .leading)
+                Button(String(localized: "Copy")) { copy(command) }
+            }
+        }
+    }
+}
+
+/// Writes plain text to the general pasteboard.
+@MainActor
+enum Pasteboard {
+    static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 }
 
