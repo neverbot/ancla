@@ -28,7 +28,7 @@ The app carries a command, `ancla`, that opens a folder in Ancla from Terminal. 
 sudo mkdir -p /usr/local/bin && sudo ln -sf "/Applications/Ancla.app/Contents/SharedSupport/bin/ancla" /usr/local/bin/ancla
 ```
 
-Settings ▸ General shows the same line for where the app is, with a Copy button. Then `ancla <folder>` opens that folder, and `ancla` alone opens the current one. Ancla starts when it is not running, and a folder already open comes to the front. `ancla --version` prints the app's version. Exit codes: 0 ok, 1 failed, 2 usage.
+Settings ▸ General shows the same line for where the app is, with a Copy button. A new Terminal window picks up the command. Then `ancla <folder>` opens that folder, and `ancla` alone opens the current one. Ancla starts when it is not running, and a folder already open comes to the front. `ancla --version` prints the app's version. Exit codes: 0 ok, 1 failed, 2 usage.
 
 ## The app
 
