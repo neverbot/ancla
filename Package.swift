@@ -15,7 +15,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-markdown.git", exact: "0.5.4"),
-        .package(url: "https://github.com/2389-research/MermaidKit.git", exact: "2.9.1"),
+        .package(url: "https://github.com/2389-research/MermaidKit.git", exact: "2.13.0"),
     ],
     targets: [
         // The tree-sitter release is the git submodule in `tree-sitter/`, compiled as released: `lib.c` includes every
