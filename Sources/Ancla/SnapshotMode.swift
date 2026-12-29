@@ -1797,6 +1797,22 @@ enum SnapshotMode {
             let open = controller.panels.model.expanded.isSuperset(of: ["journal", "journal/2026"])
             check(open, "panels-follow-closed", "the note's folders are open when the list opens")
         },
+        note("panels-follow-scroll", "blocks.md") { controller in
+            guard let window = controller.window else { return }
+            window.setContentSize(NSSize(width: 900, height: 360))
+            await pinPanels(controller, sides: [.left])
+            try? await Task.sleep(for: .milliseconds(300))
+            controller.navigate(to: "wide-table.md", fragment: nil, newWindow: false)
+            await settle(controller.editor)
+            try? await Task.sleep(for: .milliseconds(400))
+            let after = noteListScrollOffset(window)
+            check(after > 0, "panels-follow-scroll", "the list scrolls to the note opened below it (offset \(after))")
+            controller.goBack()
+            await settle(controller.editor)
+            try? await Task.sleep(for: .milliseconds(400))
+            let back = noteListScrollOffset(window)
+            check(back < after, "panels-follow-scroll", "going back scrolls up to the note (offset \(back))")
+        },
         note("panels-scaled", "journal/2026/day.md") { controller in
             await look(scale: 1.6)
             await pinPanels(controller)
@@ -3570,6 +3586,20 @@ enum SnapshotMode {
         await waitUntil { controller.session.path != from }
         await settle(controller.editor)
         print("snapshot: followed \"\(text)\" from \(from) to \(controller.session.path)")
+    }
+
+    /// How far the note list has scrolled: the vertical offset of the scroll view in the window's left half.
+    private static func noteListScrollOffset(_ window: NSWindow) -> CGFloat {
+        guard let root = window.contentView else { return -1 }
+        var stack: [NSView] = [root]
+        while let view = stack.popLast() {
+            if let scroll = view as? NSScrollView {
+                let frame = scroll.convert(scroll.bounds, to: nil)
+                if frame.maxX < window.frame.width / 2 { return scroll.contentView.bounds.origin.y }
+            }
+            stack.append(contentsOf: view.subviews)
+        }
+        return -1
     }
 
     private static func openPanels(_ controller: NoteWindowController, sides: [PanelSide] = [.left, .right]) {

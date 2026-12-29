@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 /// opens or closes it. The window's own note is marked across the row. A secondary click opens the row's menu
 /// (`PanelHostingView`), and the row it targets is outlined while the menu shows; a row being renamed hides its name
 /// under the field that edits it. A row dragged onto a folder, or onto the list outside the rows for the root, moves
-/// there; the folder it would land in is outlined, and a closed folder opens when the drag rests on it.
+/// there; the folder it would land in is outlined, and a closed folder opens when the drag rests on it. Whenever the
+/// window's note changes (a link, Back, Forward, quick open) the list scrolls to show its row.
 struct NoteListView: View {
     let model: PanelModel
 
@@ -16,12 +17,16 @@ struct NoteListView: View {
     var body: some View {
         let colors = model.colors
         let fonts = model.fonts
-        ScrollView(.vertical) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(model.rows, id: \.node.path) { row in
-                    rowView(row, colors: colors, fonts: fonts)
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(model.rows, id: \.node.path) { row in
+                        rowView(row, colors: colors, fonts: fonts)
+                    }
                 }
             }
+            .onAppear { reveal(model.current, proxy) }
+            .onChange(of: model.current) { _, current in reveal(current, proxy) }
         }
         .scrollIndicators(.automatic)
         .overlay(model.dropFolder == ""
@@ -31,6 +36,12 @@ struct NoteListView: View {
             : nil)
         .onDrop(of: [NoteListDrag.type], delegate: NoteListDropDelegate(model: model, row: ""))
         .panelToolTipList()
+    }
+
+    /// Scrolls the least needed for the window's note to show whole, once its folders have opened.
+    private func reveal(_ path: String, _ proxy: ScrollViewProxy) {
+        guard !path.isEmpty else { return }
+        Task { @MainActor in proxy.scrollTo(path, anchor: nil) }
     }
 
     private func rowView(_ row: FolderTree.Row, colors: PanelColors, fonts: PanelFonts) -> some View {
