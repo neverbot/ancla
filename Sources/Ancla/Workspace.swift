@@ -120,6 +120,42 @@ final class Workspace {
         storeBookmark(for: folder)
     }
 
+    /// Opens a folder macOS hands to the app: from the Finder, the Dock or the `ancla` command. The folder already
+    /// open comes forward as it is. Anything that is not a folder opens nothing: with no folder open the welcome page
+    /// says the folder could not be read, otherwise the app beeps.
+    func openHandedOver(_ url: URL) {
+        guard Self.isFolder(url) else {
+            if root == nil { showWelcome(.unreadable) } else { NSSound.beep() }
+            return
+        }
+        if let root, !isFolderUnavailable, Self.sameFolder(root, url) {
+            bringForward()
+            return
+        }
+        open(folder: url)
+    }
+
+    static func isFolder(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+    }
+
+    private static func sameFolder(_ a: URL, _ b: URL) -> Bool {
+        a.resolvingSymlinksInPath().standardizedFileURL.path == b.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    /// Brings the frontmost note window forward; with none, shows what the folder opens on.
+    private func bringForward() {
+        let note = NSApp.orderedWindows.first { $0.windowController is NoteWindowController && $0.isVisible }
+            ?? windows.values.compactMap(\.window).first
+        if let note {
+            note.makeKeyAndOrderFront(nil)
+        } else if let welcome, welcome.window.isVisible {
+            welcome.window.makeKeyAndOrderFront(nil)
+        } else {
+            showWelcomeIfNoWindow()
+        }
+    }
+
     /// Remembers `folder` for the next launch. When no bookmark can be made the stored one is kept.
     private func storeBookmark(for folder: URL) {
         do {

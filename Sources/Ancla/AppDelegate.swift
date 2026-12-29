@@ -33,10 +33,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        didFinishLaunching = true
+        let handedOver = launchURLs
+        launchURLs = []
         if SnapshotMode.isActive {
             workspace.showWelcome(.start)
+        } else if let folder = handedOver.last(where: Workspace.isFolder) {
+            // A folder handed over at launch opens in place of the one saved last time.
+            workspace.openHandedOver(folder)
         } else {
             workspace.restore()
+            if let item = handedOver.last { workspace.openHandedOver(item) }
         }
         // Snapshot and probe runs leave the keyboard with the app the person at the Mac is using.
         #if ANCLA_DEVELOPMENT
@@ -48,6 +55,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         #if ANCLA_DEVELOPMENT
         SnapshotMode.runIfRequested()
         #endif
+    }
+
+    private var didFinishLaunching = false
+    /// Items handed over before launching finished, opened once it has.
+    private var launchURLs: [URL] = []
+
+    /// Folders handed over by macOS: opened in Finder with Ancla, dropped on the Dock icon, or given to the `ancla`
+    /// command. The app opens one folder at a time, so of several the last one opens.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard didFinishLaunching else {
+            launchURLs += urls
+            return
+        }
+        // Snapshot runs open only their own folders.
+        if SnapshotMode.isActive { return }
+        guard let item = urls.last(where: Workspace.isFolder) ?? urls.last else { return }
+        workspace.openHandedOver(item)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
