@@ -12,18 +12,27 @@ A secondary click on a note opens a menu with Open in New Window, Show in Finder
 
 ## Renaming
 
-- Names are edited in place in the list: Return keeps the new name and Escape cancels. A note keeps its extension.
-- Renaming a note or folder that other notes link to asks whether to update their links. Only the link destinations change, each in its own style (`./`, `../`, percent-encoding, `#heading`). Wiki links and HTML stay as written.
+Names are edited in place in the list: Return keeps the new name and Escape cancels. A note keeps its extension.
+
+![A note's name selected for editing in the note list](shots/moving-notes-rename.png)
+
+Renaming a note or folder that other notes link to asks whether to update their links. Only the link destinations change, each in its own style (`./`, `../`, percent-encoding, `#heading`). Wiki links and HTML stay as written.
+
+![The question before a rename: two notes link to the note, with Update Links, Don't Update and Cancel](shots/moving-notes-update-links.png)
+
 - A window showing the renamed note follows it.
 - ⌘Z gives back every name and link a rename changed.
 
 ## Moving
 
 - Drag a note or folder onto a folder in the list to move it there; drag it below the rows to move it to the top of the folder. The folder it would land in is outlined, and a closed folder opens when the drag rests on it.
-- **Move to…** lists the folders it can go to, with a field that filters them by name.
 - Moving a note or folder that other notes link to asks whether to update their links.
 - The relative links inside what moves are always rewritten from its new place, so they keep reaching the same notes and images.
 - A window showing a moved note follows it, and ⌘Z puts everything back.
+
+**Move to…** lists the folders it can go to, with a field that filters them by name.
+
+![The Move to sheet: a filter field, the folders the note can go to, and Cancel and Move buttons](shots/moving-notes-move-to.png)
 
 ## A note and its folder
 

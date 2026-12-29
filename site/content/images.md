@@ -12,6 +12,8 @@ Images live in the notes folder, next to the notes, and a note shows them with a
 
 An image link alone on its line shows the image on the page. Put the caret on the line to edit the link.
 
+![A note with a picture between two paragraphs, as wide as the text](shots/images-page.png)
+
 ## Adding images
 
 Drop an image on the page, from the Finder or a browser, or paste it with ⌘V. The app copies it into the folder and writes a link to it, `![name](path)`, on a line of its own. Several images get one line each. One ⌘Z removes the links and the copied files.
@@ -32,6 +34,8 @@ Drop an image on the page, from the Finder or a browser, or paste it with ⌘V. 
 | Next to the note | `posts/image.png` |
 | In a subfolder next to the note | `posts/assets/image.png`, or the folder you name |
 | In one folder for the whole repository | `images/image.png`, or the folder you name |
+
+![Settings, Editor pane: the Images choice, with an example path under it](shots/settings-editor.png)
 
 ## Images on the web
 

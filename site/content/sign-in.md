@@ -6,6 +6,8 @@ order: 3
 
 A folder synced with a remote on GitHub, or on any other host, needs an account the remote accepts. Ancla asks for one the first time a sync needs it: the indicator shows the problem, and a click on it offers **Sign In…** or **Use a Token…**. The same buttons are in **Settings › Git**, under Account.
 
+![The indicator's popover: github.com asks who you are before the folder can sync, with Sync Now, Sign In and Use a Token buttons](shots/sign-in-popover.png)
+
 ## A personal access token
 
 A token works with GitHub and with any other host that serves git over HTTPS.
@@ -14,6 +16,8 @@ A token works with GitHub and with any other host that serves git over HTTPS.
 2. Choose **Use a Token…**, enter your user name on the host and paste the token.
 3. Ancla tries the token against the remote and keeps it once the remote accepts it.
 
+![The token sheet for git.example.com: a user name, a token shown as dots, and Cancel and Save buttons](shots/sign-in-token.png)
+
 ## Sign in with GitHub
 
 When the app offers **Sign In with GitHub…**, it signs in without a token to copy:
@@ -21,6 +25,8 @@ When the app offers **Sign In with GitHub…**, it signs in without a token to c
 1. Ancla shows a short code. **Copy Code and Open GitHub** copies it and opens GitHub in the browser.
 2. Paste the code on GitHub and allow access to the repositories you choose.
 3. The app finishes on its own once GitHub confirms.
+
+![The GitHub sign-in sheet: a short code in large letters, a Copy Code and Open GitHub button, and Waiting for GitHub under it](shots/sign-in-code.png)
 
 The access covers the contents of the repositories you allow, and the app renews it by itself. If GitHub stops showing a repository to your account, the indicator offers **Allow Access on GitHub…**.
 

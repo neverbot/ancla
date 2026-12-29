@@ -42,6 +42,8 @@ sudo mkdir -p /usr/local/bin && sudo ln -sf "/Applications/Ancla.app/Contents/Sh
 
 **Settings › General** shows the same line for where your copy of Ancla is, with a **Copy** button. Terminal asks for your password. A new Terminal window picks up the command.
 
+![Settings, General pane: the terminal command for a copy of Ancla in Applications, and a Copy button under it](shots/settings-general.png)
+
 | Command | Effect |
 |---|---|
 | `ancla` | Opens the current folder in Ancla. |

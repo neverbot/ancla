@@ -6,6 +6,8 @@ order: 0
 
 Ancla is a macOS app for writing notes as plain markdown files in a folder. Each note opens in its own window, on a plain page, and its markdown takes its look as you type.
 
+![A note in its window: a centred heading, a paragraph with underlined links, and a list of tasks with ticked and empty boxes](shots/index-note.png)
+
 When the folder is a git repository with a remote, saving records the changes and sends them to the remote. The app shows at a glance whether everything is saved and synced.
 
 ## What it does

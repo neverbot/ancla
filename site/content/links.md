@@ -27,9 +27,15 @@ Links between notes are standard markdown links with a relative path, so they al
 
 Hovering a link explains where it goes. Resting the pointer on a link to a note shows the start of that note, or of the linked heading's section, in a small preview. A click on the preview follows the link.
 
+![A preview under a link: the linked note's name and folder, then the start of that note](shots/links-preview.png)
+
 ## Broken links
 
-A link that leads nowhere has a dotted underline, and hovering it says why:
+A link that leads nowhere has a dotted underline.
+
+![A link with a dotted underline and, under it, the label No note at this path](shots/links-broken.png)
+
+Hovering it says why:
 
 | Problem | What it means |
 |---|---|
@@ -45,6 +51,8 @@ Web links are never checked.
 ## Backlinks
 
 **View › Backlinks** (⌘2) lists the notes that link to the open one, with the lines around each link. A click opens the note.
+
+![The backlinks panel: three notes, each with the line around its link to the open note](shots/links-backlinks.png)
 
 ## Wiki links
 

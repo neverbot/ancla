@@ -22,6 +22,8 @@ The indicator sits at the bottom right of the page.
 
 A click on the indicator explains the state in one sentence, lists the changes and offers the actions that apply, such as Save, Sync Now, Sign In…, Use a Token… and Undo the Merge.
 
+![The indicator's popover: three changes not saved yet, each named, when the folder last synced, and Save and Sync Now buttons](shots/saving-popover.png)
+
 ## Saving
 
 - **⌘S** writes every edited note, commits every change in the folder and pushes. A commit holds every new, changed, renamed or removed file, except ignored files and `.DS_Store`.

@@ -6,6 +6,8 @@ order: 3
 
 Ancla reads GitHub Flavored Markdown. The file always keeps the text exactly as typed; the page shows it styled.
 
+![A note styled on the page: headings, bold and italic words, a code span, a table, a code block with its language, and a numbered list](shots/markdown-page.png)
+
 ## Blocks
 
 | Markdown | On the page |

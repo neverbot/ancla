@@ -4,7 +4,13 @@ section: Guide
 order: 7
 ---
 
-A code block marked `mermaid` is drawn as a diagram on the page. Put the caret inside the block to edit its text; move it out and the drawing comes back. The file keeps the text exactly as you typed it.
+A code block marked `mermaid` is drawn as a diagram on the page.
+
+![A note with a flowchart of five boxes joined by arrows, drawn between two paragraphs](shots/diagrams-page.png)
+
+Put the caret inside the block to edit its text; move it out and the drawing comes back. The file keeps the text exactly as you typed it.
+
+![A diagram being edited: its mermaid code block inside a dashed frame](shots/diagrams-editing.png)
 
 ````markdown
 ```mermaid

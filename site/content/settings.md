@@ -10,6 +10,8 @@ order: 2
 
 **Terminal command** shows the line that links the `ancla` command into Terminal, written for where this copy of Ancla is, and a **Copy** button. See [Install](install.md#the-terminal-command).
 
+![Settings, General pane: the terminal command for a copy of Ancla in Applications, and a Copy button under it](shots/settings-general.png)
+
 ## Appearance
 
 | Setting | Choices |
@@ -17,6 +19,8 @@ order: 2
 | Theme | Typewriter (the default), Paper, Book, Sans. Each theme has its own fonts and colours. |
 | Appearance | System (the default) follows the system appearance; Day and Night set it by hand. |
 | Text size | 80 % to 200 %, in steps of 10 %. ⌘+, ⌘− and ⌘0 change it too. |
+
+![Settings, Appearance pane: a sample of each theme, the appearance choice and the text size slider](shots/settings-appearance.png)
 
 The themes:
 
@@ -36,12 +40,16 @@ The themes:
 
 The line under the choice shows where an image of `posts/hello.md` would go.
 
+![Settings, Editor pane: the Images choice, with an example path under it](shots/settings-editor.png)
+
 ## Saving
 
 | Setting | Effect |
 |---|---|
 | Save automatically | On by default. Writes notes as you stop typing. In a git repository, records the changes and sends them to the remote after the pause below, when you leave a note, and at least every 30 minutes. |
 | Record history after | 5, 10 (the default), 20 or 30 minutes without typing. |
+
+![Settings, Saving pane: Save automatically turned on, and the pause before the history is recorded](shots/settings-saving.png)
 
 See [Saving and syncing](saving.md).
 
@@ -52,3 +60,5 @@ See [Saving and syncing](saving.md).
 | Account | For a folder with an HTTPS remote: the account it syncs with, and **Sign In with GitHub…**, **Use a Token…**, **Sign Out** or **Remove Token**. See [Sign in to GitHub](sign-in.md). |
 | Name, Email | The name and email address saved changes carry, for repositories without their own. A repository's own settings win. |
 | Initial branch | The branch a new history starts on, `master` unless set. |
+
+![Settings, Git pane: signed in to GitHub with a Sign Out button, the name and email of saved changes, and the initial branch](shots/settings-git.png)

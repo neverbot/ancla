@@ -4,7 +4,13 @@ section: Guide
 order: 6
 ---
 
-Formulas are written in TeX between dollar signs, as on GitHub, and drawn on the page while the caret is elsewhere. Put the caret inside a formula to edit its text.
+Formulas are written in TeX between dollar signs, as on GitHub, and drawn on the page while the caret is elsewhere.
+
+![A note with formulas inside its sentences and two formulas centred on their own lines](shots/math-page.png)
+
+Put the caret inside a formula to edit its text.
+
+![A formula being edited: its TeX between dollar signs inside a dashed frame, the next formula still drawn](shots/math-editing.png)
 
 ## Inline and display
 
