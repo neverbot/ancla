@@ -298,7 +298,7 @@ final class StyleApplier {
             case .dimmed:
                 storage.addAttribute(.foregroundColor, value: theme.muted, range: part)
             case .hidden:
-                storage.addAttributes([.font: theme.hiddenFont, .foregroundColor: NSColor.clear], range: part)
+                storage.addAttributes(theme.hidden, range: part)
                 if marker.kind == .code {
                     // A hidden backtick keeps room for the padding of the code's background.
                     storage.addAttribute(.kern, value: BlockLayoutFragment.codeSpanPadding,
@@ -317,7 +317,7 @@ final class StyleApplier {
                image.range.end <= text.length {
                 // The line holds only the image and blanks: all of it hides, and the image is drawn in its place.
                 let line = text.paragraphRange(for: image.range.nsRange)
-                storage.addAttributes([.font: theme.hiddenFont, .foregroundColor: NSColor.clear], range: line)
+                storage.addAttributes(theme.hidden, range: line)
                 hidden.append(line)
                 drawnImages.append((line, decoration))
             } else if let alt = Self.clip(image.altRange, to: range) {
@@ -329,7 +329,7 @@ final class StyleApplier {
         for (math, rendered) in mathBlocks {
             // Every line of the block hides, and the formula is drawn above the first.
             let lines = text.paragraphRange(for: math.range.nsRange)
-            storage.addAttributes([.font: theme.hiddenFont, .foregroundColor: NSColor.clear], range: lines)
+            storage.addAttributes(theme.hidden, range: lines)
             hidden.append(lines)
             let scale = rendered.scale(toFit: columnWidth)
             let decoration = DisplayMathDecoration(math: rendered, scale: scale, margin: Self.mathBlockMargin * theme.em)
@@ -339,7 +339,7 @@ final class StyleApplier {
         for (diagram, decoration) in drawnDiagrams {
             // Every line of the block hides, and the diagram is drawn above the first.
             let lines = text.paragraphRange(for: diagram.range.nsRange)
-            storage.addAttributes([.font: theme.hiddenFont, .foregroundColor: NSColor.clear], range: lines)
+            storage.addAttributes(theme.hidden, range: lines)
             hidden.append(lines)
             diagramLines.append((text.paragraphRange(for: NSRange(location: lines.location, length: 0)), decoration))
         }
@@ -598,9 +598,8 @@ final class StyleApplier {
             guard let rendered = renderer.render(source, family: family, size: size, color: color, display: false)
             else { continue }
             let part = math.range.nsRange
-            storage.addAttributes(
-                [.font: theme.hiddenFont, .foregroundColor: NSColor.clear, .anclaMath: InlineMathDecoration(math: rendered)],
-                range: part)
+            storage.addAttributes(theme.hidden, range: part)
+            storage.addAttribute(.anclaMath, value: InlineMathDecoration(math: rendered), range: part)
             storage.addAttribute(.kern, value: rendered.width + 2 * InlineMathDecoration.padding,
                                  range: NSRange(location: part.location, length: 1))
             let paragraph = text.paragraphRange(for: NSRange(location: part.location, length: 0)).location
@@ -722,7 +721,7 @@ final class StyleApplier {
         storage.enumerateAttribute(.anclaLink, in: lines) { value, range, _ in
             if let value { links.append((range, value)) }
         }
-        let hidden: [NSAttributedString.Key: Any] = [.font: theme.hiddenFont, .foregroundColor: NSColor.clear]
+        let hidden = theme.hidden
         var styles: [CGFloat: NSParagraphStyle] = [:]
         var rows = content.rowLines.makeIterator()
         var nextRow = rows.next()

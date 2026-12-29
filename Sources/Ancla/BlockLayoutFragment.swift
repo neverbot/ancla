@@ -1,4 +1,5 @@
 import AnclaDiagrams
+import AnclaEditor
 import AnclaMath
 import AppKit
 
@@ -258,6 +259,13 @@ final class BlockLayoutDelegate: NSObject, NSTextLayoutManagerDelegate {
             return NSTextLayoutFragment(textElement: textElement, range: range)
         }
         return BlockLayoutFragment(textElement: textElement, range: range)
+    }
+
+    /// Lines wrap as if hidden markup were not there.
+    func textLayoutManager(
+        _ textLayoutManager: NSTextLayoutManager, shouldBreakLineBefore location: any NSTextLocation, hyphenating: Bool
+    ) -> Bool {
+        HiddenMarkup.allowsLineBreak(before: location, in: textLayoutManager)
     }
 }
 

@@ -26,6 +26,8 @@ struct ThemeAttributes {
     let codeFont: NSFont
     /// Hidden markers: next to nothing wide or tall.
     let hiddenFont: NSFont
+    /// Hidden characters: the hidden font, no colour, and marked so no line breaks inside or right after them.
+    let hidden: [NSAttributedString.Key: Any]
     /// The three characters under a drawn task box: monospaced at body size, so a done box and an open one take
     /// the same width and their items line up.
     let taskBoxFont: NSFont
@@ -60,6 +62,7 @@ struct ThemeAttributes {
         bodyFont = FontRegistry.font(type.body, weight: .regular, italic: false, size: bodySize)
         codeFont = FontRegistry.font(.mono, weight: .regular, italic: false, size: bodySize * CGFloat(type.codeScale))
         hiddenFont = FontRegistry.font(type.body, weight: .regular, italic: false, size: 0.01)
+        hidden = [.font: hiddenFont, .foregroundColor: NSColor.clear, .anclaHidden: true]
         taskBoxFont = FontRegistry.font(.mono, weight: .regular, italic: false, size: bodySize)
         let body = Self.lineStyle(font: bodyFont, lineHeight: bodySize * CGFloat(type.lineHeight))
         bodyParagraph = body.copy() as! NSParagraphStyle
