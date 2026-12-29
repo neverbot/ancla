@@ -402,7 +402,7 @@ enum SnapshotFixtures {
 final class SnapshotGitHub: FormPoster, @unchecked Sendable {
     enum Outcome { case waits, expires }
 
-    static let userCode = "WDJB-MJHT"
+    static let userCode = "XXXX-XXXX"
     private let outcome: Outcome
 
     init(_ outcome: Outcome) {
