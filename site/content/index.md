@@ -4,7 +4,7 @@ section: Start
 order: 0
 ---
 
-Ancla is a macOS app for writing notes as plain markdown files in a folder. Each note opens in its own window, on a plain page, and its markdown takes its look as you type.
+Ancla is a macOS app for writing notes as plain markdown files in a folder. A note opens on a plain page, and its markdown takes its look as you type.
 
 ![A note in its window: a centred heading, a paragraph with underlined links, and a list of tasks with ticked and empty boxes](shots/index-note.png)
 

@@ -2,7 +2,7 @@
 
 Notes in markdown, kept as plain files in a folder.
 
-Ancla is a macOS app for writing notes as plain markdown files in a folder. Each note opens in its own window, on a plain page.
+Ancla is a macOS app for writing notes as plain markdown files in a folder. A note opens on a plain page, and its markdown takes its look as you type.
 
 Documentation: [neverbot.github.io/ancla](https://neverbot.github.io/ancla/). Downloads: [releases](https://github.com/neverbot/ancla/releases).
 

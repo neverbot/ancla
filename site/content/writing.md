@@ -46,7 +46,7 @@ A note that is not in UTF-8 opens read-only, with **Convert to UTF-8**. The conv
 
 ## Windows and panels
 
-Each note opens in its own window. ⌘N makes a new note in the folder of the note shown and starts its rename in the note list.
+A note chosen in the note list or through a link opens in the same window, in place of the one shown. ⌘-click on a link, or **Open in New Window** in the note list, opens it in a window of its own. ⌘N makes a new note in the folder of the note shown and starts its rename in the note list.
 
 - **Note list** (⌘1) shows the folder's notes as a tree.
 - **Backlinks** (⌘2) shows the notes that link to the open one, with the lines around each link.
