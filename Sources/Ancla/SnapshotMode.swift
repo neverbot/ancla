@@ -2606,6 +2606,10 @@ enum SnapshotMode {
                 status: gitStatus(changes: [setup]), remote: gitRemote,
                 problem: .interruptedUpdate(.rolledBack(unrestored: ["guides/setup.md"])))),
             ("sign-in", .init(status: gitStatus(ahead: 1), remote: gitHub, problem: .needsCredential(host: "github.com"))),
+            ("sign-in-again", .init(status: gitStatus(ahead: 1), remote: gitHub, problem: .signInAgain(host: "github.com"))),
+            ("token", .init(status: gitStatus(ahead: 1), remote: gitRemote, problem: .needsCredential(host: "example.invalid"))),
+            ("offline", .init(status: gitStatus(ahead: 2), remote: gitRemote, problem: .offline, lastSynced: synced)),
+            ("keychain-locked", .init(status: gitStatus(ahead: 1), remote: gitRemote, problem: .keychainLocked)),
             ("not-installed", .init(status: gitStatus(ahead: 1), remote: gitHub, problem: .notInstalled(host: "github.com"))),
             ("identity", .init(
                 status: gitStatus(changes: [GitChange(path: "readme.md", kind: .modified)]), remote: gitRemote,

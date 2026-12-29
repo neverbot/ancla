@@ -88,18 +88,22 @@ public struct SyncSummary: Equatable, Sendable {
     /// The headline is the first that applies: not a repository, a conflict, syncing, a problem that needs the
     /// user (an operation started elsewhere counts), the note's or the folder's uncommitted changes, commits to
     /// send, commits to bring in, all saved. Lines are the problem's paths when it has some, the conflicted paths
-    /// during a merge, otherwise the uncommitted changes. Save is offered while anything is not committed, Sync Now
-    /// while there is a remote it can sync with and no merge is in progress (saving concludes it), Undo the Merge
-    /// while it can be undone, then the problem's own action. Start a History is offered in a folder that is not a
-    /// repository, and Connect a Remote in one without a remote while no problem or merge shows.
+    /// during a merge, otherwise the uncommitted changes.
+    ///
+    /// Actions are in the order they show, the main one last. A problem that needs a credential offers only the
+    /// ways to give one. Otherwise: Sync Now while there is a remote it can sync with, no merge is in progress
+    /// (saving concludes it) and no problem makes syncing again useless until the user acts; Connect a Remote in a
+    /// repository without a remote while no problem or merge shows; Undo the Merge while it can be undone; Save
+    /// while anything is not committed, unless an interrupted update left files to check; then the problem's own
+    /// action. Start a History is offered in a folder that is not a repository.
     public static func make(
         noteEdited: Bool, notePath: String?, status: GitStatus?, remote: RemoteInfo?, activity: SyncActivity,
         problem: SyncProblem?, gitHubSignIn: Bool, canUndoMerge: Bool, canStartHistory: Bool = false,
         canConnectRemote: Bool = false
     ) -> SyncSummary {
         guard let status else {
-            var actions: [SyncAction] = noteEdited ? [.save] : []
-            if canStartHistory { actions.append(.startHistory) }
+            var actions: [SyncAction] = canStartHistory ? [.startHistory] : []
+            if noteEdited { actions.append(.save) }
             return SyncSummary(headline: .notRepository, actions: actions)
         }
         let shown = SyncProblem(status: status, problem: problem).flatMap { problem in
@@ -108,13 +112,21 @@ public struct SyncSummary: Equatable, Sendable {
         let heldElsewhere = if case .repositoryBusy = shown { true } else { false }
         let merging = !heldElsewhere && (!status.conflicts.isEmpty || status.state == .merging)
 
+        let fixes = shown?.fixes(remote: remote, gitHubSignIn: gitHubSignIn) ?? []
         var actions: [SyncAction] = []
-        if noteEdited || status.hasUncommittedChanges { actions.append(.save) }
-        // A merge is concluded by saving; syncing alone cannot bring in more changes until then.
-        if remote?.canSync == true, !merging { actions.append(.syncNow) }
-        if merging, canUndoMerge { actions.append(.undoMerge) }
-        if let shown { actions += shown.fixes(remote: remote, gitHubSignIn: gitHubSignIn) }
-        if canConnectRemote, remote == nil, shown == nil, !merging { actions.append(.connectRemote) }
+        if shown?.needsCredential == true {
+            actions = fixes
+        } else {
+            // A merge is concluded by saving; syncing alone cannot bring in more changes until then.
+            if remote?.canSync == true, !merging, shown?.blocksSync != true { actions.append(.syncNow) }
+            if canConnectRemote, remote == nil, shown == nil, !merging { actions.append(.connectRemote) }
+            if merging, canUndoMerge { actions.append(.undoMerge) }
+            // Save Anyway stays beside Save, which remains the main action.
+            actions += fixes.filter { $0 == .saveAnyway }
+            // After an update left files as they were, the user checks them before saving.
+            if noteEdited || status.hasUncommittedChanges, shown?.waitsForCheck != true { actions.append(.save) }
+            actions += fixes.filter { $0 != .saveAnyway }
+        }
 
         let headline: Headline
         var lines: [Line]
@@ -169,7 +181,32 @@ extension SyncProblem {
         }
     }
 
-    /// What the user can do about the problem beyond syncing again.
+    /// Whether the problem asks for a sign-in or a token before anything can sync.
+    var needsCredential: Bool {
+        switch self {
+        case .needsCredential, .signInAgain: true
+        default: false
+        }
+    }
+
+    /// Whether syncing again is of no use until the user does something first: gives a name, lets
+    /// the app reach the repository, unlocks the keychain, removes conflict markers, or checks or keeps what an
+    /// interrupted update left.
+    var blocksSync: Bool {
+        switch self {
+        case .needsCredential, .signInAgain, .identityMissing, .notInstalled, .repositoryNotFound, .keychainLocked,
+             .unsupportedRemote, .unsupportedPushURL, .unfinishedUpdate, .conflictMarkers:
+            true
+        default: waitsForCheck
+        }
+    }
+
+    /// Whether an interrupted update left files the user checks before anything else.
+    var waitsForCheck: Bool {
+        if case .interruptedUpdate(.rolledBack(let unrestored)) = self { !unrestored.isEmpty } else { false }
+    }
+
+    /// What the user can do about the problem beyond syncing again, the main action last.
     func fixes(remote: RemoteInfo?, gitHubSignIn: Bool) -> [SyncAction] {
         switch self {
         case .needsCredential(let host), .signInAgain(let host):
@@ -182,7 +219,7 @@ extension SyncProblem {
         case .needsManualUpdate(let paths, _), .incomplete(let paths):
             return paths.isEmpty ? [] : [.showInFinder(paths)]
         case .interruptedUpdate(.rolledBack(let unrestored)) where !unrestored.isEmpty:
-            return [.showInFinder(unrestored), .keepFolder]
+            return [.keepFolder, .showInFinder(unrestored)]
         case .unfinishedUpdate:
             return [.keepFolder]
         case .conflictMarkers:

@@ -54,13 +54,13 @@ import Testing
         let summary = make(status: status(changes: changes, ahead: 1, behind: 1), remote: remote())
         #expect(summary.headline == .unsaved(2))
         #expect(summary.lines == changes.map { .change($0) })
-        #expect(summary.actions == [.save, .syncNow])
+        #expect(summary.actions == [.syncNow, .save])
     }
 
     @Test func noteEditedWithNothingElseChanged() {
         let summary = make(noteEdited: true, status: status(), remote: remote())
         #expect(summary.headline == .noteUnsaved)
-        #expect(summary.actions == [.save, .syncNow])
+        #expect(summary.actions == [.syncNow, .save])
     }
 
     @Test func aheadThenBehind() {
@@ -91,7 +91,7 @@ import Testing
         #expect(summary.headline == .conflict)
         #expect(summary.lines == [.path("beta.md"), .path("gamma.md")])
         // Syncing does nothing until the merge is concluded.
-        #expect(summary.actions == [.save, .undoMerge])
+        #expect(summary.actions == [.undoMerge, .save])
     }
 
     @Test func undoIsOfferedOnlyWhileTheMergeCanBeUndone() {
@@ -104,7 +104,7 @@ import Testing
     @Test func resolvedMergeIsConcludedBySaving() {
         let resolved = make(status: status(changes: [alpha], state: .merging), remote: remote(), canUndoMerge: true)
         #expect(resolved.headline == .conflict)
-        #expect(resolved.actions == [.save, .undoMerge])
+        #expect(resolved.actions == [.undoMerge, .save])
     }
 
     @Test func unwrittenEditsCountWithTheFolder() {
@@ -122,7 +122,7 @@ import Testing
         let summary = make(status: status(changes: [alpha]), remote: remote(), problem: .conflictMarkers(["alpha.md"]))
         #expect(summary.headline == .problem(.conflictMarkers(["alpha.md"])))
         #expect(summary.lines == [.path("alpha.md")])
-        #expect(summary.actions == [.save, .syncNow, .saveAnyway])
+        #expect(summary.actions == [.saveAnyway, .save])
     }
 
     @Test func aNoteSavedOutsideAMergeIsNotRemembered() {
@@ -151,7 +151,7 @@ import Testing
         let summary = make(status: status(changes: [alpha]), remote: remote(), problem: .blockedByLocalChanges(["alpha.md"]))
         #expect(summary.headline == .problem(.blockedByLocalChanges(["alpha.md"])))
         #expect(summary.lines == [.path("alpha.md")])
-        #expect(summary.actions == [.save, .syncNow])
+        #expect(summary.actions == [.syncNow, .save])
     }
 
     @Test func problemPathsReplaceTheChanges() {
@@ -176,43 +176,65 @@ import Testing
     @Test func interruptedUpdateOffersToKeepTheFolder() {
         let rolledBack = SyncProblem.interruptedUpdate(.rolledBack(unrestored: ["beta.md"]))
         let summary = make(status: status(changes: [alpha]), remote: remote(), problem: rolledBack)
-        #expect(summary.actions == [.save, .syncNow, .showInFinder(["beta.md"]), .keepFolder])
+        // Syncing and saving wait until the user has checked the files left as they were.
+        #expect(summary.actions == [.keepFolder, .showInFinder(["beta.md"])])
         let unfinished = make(status: status(), remote: remote(), problem: .unfinishedUpdate)
         #expect(unfinished.headline == .problem(.unfinishedUpdate))
-        #expect(unfinished.actions == [.syncNow, .keepFolder])
+        #expect(unfinished.actions == [.keepFolder])
     }
 
     @Test func credentialsOnGitHub() {
         let problem = SyncProblem.needsCredential(host: "github.com")
         let summary = make(status: status(), remote: remote(), problem: problem)
         #expect(summary.headline == .problem(problem))
-        #expect(summary.actions == [.syncNow, .signIn(host: "github.com"), .useToken(host: "github.com")])
+        #expect(summary.actions == [.signIn(host: "github.com"), .useToken(host: "github.com")])
         let noApp = make(status: status(), remote: remote(), problem: problem, gitHubSignIn: false)
-        #expect(noApp.actions == [.syncNow, .useToken(host: "github.com")])
+        #expect(noApp.actions == [.useToken(host: "github.com")])
+    }
+
+    @Test func credentialsComeBeforeSaving() {
+        // Saving would stop at the same missing credential: only the ways to give one are offered.
+        let problem = SyncProblem.needsCredential(host: "github.com")
+        let summary = make(noteEdited: true, status: status(changes: [alpha]), remote: remote(), problem: problem)
+        #expect(summary.actions == [.signIn(host: "github.com"), .useToken(host: "github.com")])
+        #expect(summary.lines == [.change(alpha)])
     }
 
     @Test func credentialsElsewhere() {
         let problem = SyncProblem.needsCredential(host: "git.example.invalid")
         let summary = make(status: status(), remote: remote(), problem: problem)
-        #expect(summary.actions == [.syncNow, .useToken(host: "git.example.invalid")])
+        #expect(summary.actions == [.useToken(host: "git.example.invalid")])
         let again = make(status: status(), remote: remote(), problem: .signInAgain(host: "github.com"))
-        #expect(again.actions == [.syncNow, .signIn(host: "github.com"), .useToken(host: "github.com")])
+        #expect(again.actions == [.signIn(host: "github.com"), .useToken(host: "github.com")])
     }
 
     @Test func accessOnGitHub() {
         let installed = make(status: status(), remote: remote(), problem: .notInstalled(host: "github.com"))
-        #expect(installed.actions == [.syncNow, .allowAccess(host: "github.com")])
+        #expect(installed.actions == [.allowAccess(host: "github.com")])
         let missing = make(status: status(), remote: remote(), problem: .repositoryNotFound(host: "github.com"))
-        #expect(missing.actions == [.syncNow, .allowAccess(host: "github.com")])
+        #expect(missing.actions == [.allowAccess(host: "github.com")])
         let elsewhere = make(status: status(), remote: remote(), problem: .repositoryNotFound(host: "git.example.invalid"))
-        #expect(elsewhere.actions == [.syncNow])
+        #expect(elsewhere.actions == [])
         let noApp = make(status: status(), remote: remote(), problem: .notInstalled(host: "github.com"), gitHubSignIn: false)
-        #expect(noApp.actions == [.syncNow])
+        #expect(noApp.actions == [])
     }
 
     @Test func identityIsAsked() {
         let summary = make(status: status(changes: [alpha]), remote: remote(), problem: .identityMissing)
-        #expect(summary.actions == [.save, .syncNow, .enterIdentity])
+        #expect(summary.actions == [.save, .enterIdentity])
+    }
+
+    @Test(arguments: [SyncProblem.keychainLocked, .unfinishedUpdate, .identityMissing])
+    func syncNowWaitsForTheUser(problem: SyncProblem) {
+        let summary = make(status: status(ahead: 1), remote: remote(), problem: problem)
+        let offersSync = summary.actions.contains(.syncNow)
+        #expect(!offersSync)
+    }
+
+    @Test(arguments: [SyncProblem.offline, .keychainDenied, .remoteMovedAgain, .repositoryBusy(operation: "rebase")])
+    func syncNowIsTheWayToTryAgain(problem: SyncProblem) {
+        let summary = make(status: status(ahead: 1), remote: remote(), problem: problem)
+        #expect(summary.actions == [.syncNow])
     }
 
     @Test func sshOnGitHubOffersTheHTTPSAddress() throws {
@@ -268,7 +290,7 @@ import Testing
         let edited = SyncSummary.make(
             noteEdited: true, notePath: "alpha.md", status: nil, remote: nil, activity: .idle, problem: nil,
             gitHubSignIn: true, canUndoMerge: false, canStartHistory: true)
-        #expect(edited.actions == [.save, .startHistory])
+        #expect(edited.actions == [.startHistory, .save])
     }
 
     private func connectable(
@@ -284,7 +306,7 @@ import Testing
         #expect(saved.headline == .saved(hasRemote: false))
         #expect(saved.actions == [.connectRemote])
         let changed = connectable(status(changes: [alpha]))
-        #expect(changed.actions == [.save, .connectRemote])
+        #expect(changed.actions == [.connectRemote, .save])
         let refused = connectable(status(), canConnect: false)
         #expect(refused.actions == [])
         let withRemote = connectable(status(), remote: remote())

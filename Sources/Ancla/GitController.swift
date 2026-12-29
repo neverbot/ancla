@@ -580,11 +580,12 @@ final class GitController {
         start(.pull)
     }
 
-    /// The app became active again: a sync that stopped because the account could not reach the repository is
-    /// tried again, since access may have been granted on GitHub meanwhile.
+    /// The app became active again: a sync that stopped because the account could not reach the repository, or
+    /// because the keychain was locked, is tried again, since access may have been granted on GitHub or the
+    /// keychain unlocked meanwhile.
     func retryAfterActivation() {
         switch problem {
-        case .notInstalled?, .repositoryNotFound?: syncNow()
+        case .notInstalled?, .repositoryNotFound?, .keychainLocked?: syncNow()
         default: break
         }
     }
