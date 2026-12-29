@@ -6,9 +6,33 @@ Ancla is a macOS app for writing notes as plain markdown files in a folder. Each
 
 Documentation: [neverbot.github.io/ancla](https://neverbot.github.io/ancla/). Downloads: [releases](https://github.com/neverbot/ancla/releases).
 
+## Install
+
+Download `Ancla-<version>.dmg` from the [releases page](https://github.com/neverbot/ancla/releases), open it and drag Ancla to Applications. `SHA256SUMS` in the same release holds the checksums of its files; `shasum -a 256 -c SHA256SUMS --ignore-missing` checks a download in the same folder.
+
+Ancla is signed ad hoc, so macOS quarantines it and blocks the first launch with a message about not being able to verify the developer. Clear the quarantine:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Ancla.app
+```
+
+Or open **System Settings ▸ Privacy & Security** and press **Open Anyway**.
+
+A build you make yourself is never quarantined.
+
+### The terminal command
+
+The app carries a command, `ancla`, that opens a folder in Ancla from Terminal. Link it into the `PATH` once:
+
+```sh
+sudo mkdir -p /usr/local/bin && sudo ln -sf "/Applications/Ancla.app/Contents/SharedSupport/bin/ancla" /usr/local/bin/ancla
+```
+
+Settings ▸ General shows the same line for where the app is, with a Copy button. Then `ancla <folder>` opens that folder, and `ancla` alone opens the current one. Ancla starts when it is not running, and a folder already open comes to the front. `ancla --version` prints the app's version. Exit codes: 0 ok, 1 failed, 2 usage.
+
 ## The app
 
-- **A folder of notes.** File ▸ Open Folder… picks the folder, and the app opens it again at the next launch. Notes are the `.md` and `.markdown` files inside it, in any subfolder.
+- **A folder of notes.** File ▸ Open Folder… picks the folder, and the app opens it again at the next launch. A folder dropped on the app's icon, or given to the `ancla` command in Terminal, opens too. Notes are the `.md` and `.markdown` files inside it, in any subfolder.
 - **Markdown styled as you type.** Headings, emphasis, links, quotes, lists, tasks, code blocks, tables, rules and math take their look on the page. The page shows the styled text without its markup; the markup appears, dimmed, on the lines being edited. A note opens fully styled, with the caret at the start of its body, after any front matter. A table, code block, formula block, diagram or image being edited shows as markdown inside a dashed frame. Clicking a task box ticks it. Local images show inline.
 - **Math.** `$…$` draws a formula inside the line, and `$$…$$` on lines of its own or a `math` code block draws it centred on the page. A formula wider than the page is drawn smaller to fit. TeX the app cannot typeset shows as written.
 - **Diagrams.** A `mermaid` code block draws its diagram centred on the page, in the theme's colours and code font. A diagram wider than the page is drawn smaller to fit; a block the app cannot draw shows as written, with the reason under it.

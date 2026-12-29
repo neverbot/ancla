@@ -6,6 +6,13 @@ order: 2
 
 Ancla works on one folder of notes at a time. The first launch shows a page with an **Open** button; afterwards, **File › Open Folder…** (⌘O) picks another folder. The app opens the same folder again at the next launch.
 
+A folder also opens from outside the app:
+
+- **From Terminal**, with `ancla <folder>`, or `ancla` for the current folder. See [The terminal command](install.md#the-terminal-command).
+- **From the Finder**, by dropping a folder on Ancla's icon in the Dock or in Applications.
+
+Opening another folder saves and closes the notes of the one open before. A folder that is already open comes to the front.
+
 ## What counts as a note
 
 Every `.md` and `.markdown` file in the folder is a note, in any subfolder. Files and folders whose names start with a dot are left out, and so are symbolic links. Other files, such as images, stay where they are and show when a note links to them.

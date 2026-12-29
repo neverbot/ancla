@@ -4,7 +4,11 @@ section: Reference
 order: 2
 ---
 
-**Ancla › Settings…** (⌘,) has four panes. Every change reaches the open notes at once.
+**Ancla › Settings…** (⌘,) has five panes. Every change reaches the open notes at once.
+
+## General
+
+**Terminal command** shows the line that links the `ancla` command into Terminal, written for where this copy of Ancla is, and a **Copy** button. See [Install](install.md#the-terminal-command).
 
 ## Appearance
 

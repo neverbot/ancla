@@ -32,6 +32,25 @@ The same result from Terminal:
 xattr -dr com.apple.quarantine /Applications/Ancla.app
 ```
 
+## The terminal command
+
+Ancla carries a small command, `ancla`, that opens a folder from Terminal. Link it once:
+
+```sh
+sudo mkdir -p /usr/local/bin && sudo ln -sf "/Applications/Ancla.app/Contents/SharedSupport/bin/ancla" /usr/local/bin/ancla
+```
+
+**Settings › General** shows the same line for where your copy of Ancla is, with a **Copy** button. Terminal asks for your password.
+
+| Command | Effect |
+|---|---|
+| `ancla` | Opens the current folder in Ancla. |
+| `ancla <folder>` | Opens that folder. |
+| `ancla --version` | Prints the version of the app that holds the command. |
+| `ancla --help` | Prints the usage. |
+
+Ancla starts when it is not running. A folder that is already open comes to the front. Exit codes: 0 ok, 1 failed (the folder is missing, is a file, or the app cannot be found), 2 usage. The link follows the app through updates in place; after moving Ancla, link it again.
+
 ## After an update
 
 Install a new version the same way: drag it to Applications and replace the old one. macOS asks again before the first launch.
