@@ -24,6 +24,8 @@ enum SnapshotMode {
         case empty
         /// A fresh copy of the fixture notes, with one note open.
         case notes(String)
+        /// A fresh copy of the garden notes the documentation shows, with one note open.
+        case docs(String)
     }
 
     /// A named change to the interface, photographed after it settles.
@@ -34,6 +36,8 @@ enum SnapshotMode {
         var snaps = true
         /// The window to photograph; the step's note window, or the key window, when nil.
         var window: (@MainActor (NoteWindowController?) -> NSWindow?)? = nil
+        /// The part of the window to photograph, in the window's coordinates; the whole window when nil.
+        var crop: (@MainActor (NoteWindowController?) -> NSRect?)? = nil
         /// The note stays as it opened, at rest; other steps start with the caret at the end of the note.
         var atRest = false
         let setup: @MainActor (NoteWindowController?) async -> Void
@@ -64,10 +68,12 @@ enum SnapshotMode {
     }
 
     static var steps: [Step] {
-        start + editing + formatting + blocks + frames + tables + math + diagrams + scrolling + source + links + panels + noteList + search + tags + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
+        let documentation = only.contains { $0.hasPrefix("docs") } ? docs : []
+        return start + editing + formatting + blocks + frames + tables + math + diagrams + scrolling + source + links + panels + noteList + search + tags + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
             + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (memoryNote != nil ? [memory] : [])
+            + documentation
     }
 
     private static var start: [Step] { [
@@ -1580,6 +1586,22 @@ enum SnapshotMode {
         _ = try? workspace?.files?.create(Data("[back](../setup.md)\n".utf8), at: "guides/setup/tips.md")
         workspace?.itemsChanged(["guides/setup", "guides/setup/tips.md"])
         await waitUntil { workspace?.index?.notes["guides/setup/tips.md"] != nil }
+    }
+
+    /// Waits for the note window's sheet to finish sliding in, then calms it with `quiet(_:)`.
+    private static func settleSheet(_ controller: NoteWindowController) async {
+        await waitUntil(seconds: 5) { controller.window?.attachedSheet?.isVisible == true }
+        try? await Task.sleep(for: .milliseconds(800))
+        await quiet(controller.window?.attachedSheet)
+    }
+
+    /// Takes the keyboard away from the sheet's controls and steps the app back if it happens to be in front, so
+    /// every run draws the sheet as an inactive window: grey default button, no focus ring, no caret.
+    private static func quiet(_ sheet: NSWindow?) async {
+        sheet?.makeFirstResponder(nil)
+        if NSApp.isActive { NSApp.deactivate() }
+        await waitUntil { !NSApp.isActive }
+        try? await Task.sleep(for: .milliseconds(500))
     }
 
     private static func endSheet(_ controller: NoteWindowController) {
@@ -3855,6 +3877,336 @@ enum SnapshotMode {
         }
     }
 
+    // MARK: - Documentation
+
+    /// The size of a whole-window picture in the documentation, in points.
+    private static let docsWindow = NSSize(width: 900, height: 560)
+
+    /// A step for the documentation's pictures by day and by night, `docs-<name>-day` and `docs-<name>-night`: the
+    /// garden notes with `path` open in a window of `size` points, in the night look for the night step. `window`
+    /// and `crop` choose what is photographed.
+    private static func docs(
+        _ name: String, _ path: String = "readme.md", size: NSSize = docsWindow, atRest: Bool = false,
+        window: (@MainActor (NoteWindowController) -> NSWindow?)? = nil,
+        crop: (@MainActor (NoteWindowController) -> NSRect?)? = nil,
+        cleanup: @escaping @MainActor (NoteWindowController) async -> Void = { _ in },
+        _ setup: @escaping @MainActor (NoteWindowController) async -> Void
+    ) -> [Step] {
+        [Appearance.day, .night].map { appearance in
+            Step(
+                name: "docs-\(name)-\(appearance.rawValue)", folder: .docs(path),
+                window: { controller in controller.flatMap { window?($0) ?? $0.window } },
+                crop: { controller in controller.flatMap { crop?($0) } }, atRest: atRest,
+                setup: { controller in
+                    guard let controller else { return }
+                    shownAppURL = URL(fileURLWithPath: "/Applications/Ancla.app")
+                    if appearance == .night { await look(appearance: .night) }
+                    await resize(controller, to: size)
+                    await setup(controller)
+                },
+                cleanup: { controller in if let controller { await cleanup(controller) } })
+        }
+    }
+
+    /// Makes the note window `size` points, keeps it on the dense screen and lets the page settle.
+    private static func resize(_ controller: NoteWindowController, to size: NSSize) async {
+        guard let window = controller.window else { return }
+        window.setContentSize(size)
+        place(window)
+        window.contentView?.layoutSubtreeIfNeeded()
+        await passEvent()
+        await settle(controller.editor)
+    }
+
+    /// The frame of `view` in its window's coordinates.
+    private static func frameInWindow(_ view: NSView) -> NSRect {
+        view.convert(view.bounds, to: nil)
+    }
+
+    /// The rectangle of the first occurrence of `text` on the page, in window coordinates.
+    private static func textFrame(_ editor: EditorViewController, _ text: String) -> NSRect? {
+        let textView = editor.textView
+        guard let window = textView.window else { return nil }
+        let range = (textView.string as NSString).range(of: text)
+        guard range.location != NSNotFound else { return nil }
+        return window.convertFromScreen(textView.firstRect(forCharacterRange: range, actualRange: nil))
+    }
+
+    /// The left and right edges of the text column, in window coordinates; its top and height mean nothing.
+    private static func columnFrame(_ editor: EditorViewController) -> NSRect {
+        let textView = editor.textView
+        let width = textView.textContainer?.size.width ?? textView.bounds.width
+        let origin = textView.textContainerOrigin
+        return textView.convert(NSRect(x: origin.x, y: textView.visibleRect.minY, width: width, height: 1), to: nil)
+    }
+
+    /// `rects` together, padded by `padding` and widened to `minimumWidth` around their middle, kept inside the
+    /// window's content below the title bar.
+    private static func around(
+        _ rects: [NSRect], in controller: NoteWindowController, padding: CGFloat = 36, minimumWidth: CGFloat = 0
+    ) -> NSRect? {
+        guard let first = rects.first, let window = controller.window else { return nil }
+        var area = rects.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -padding, dy: -padding)
+        if area.width < minimumWidth { area = area.insetBy(dx: (area.width - minimumWidth) / 2, dy: 0) }
+        let content = window.contentLayoutRect
+        if area.minX < content.minX { area.origin.x = content.minX }
+        if area.maxX > content.maxX { area.origin.x = content.maxX - area.width }
+        return area.intersection(content).integral
+    }
+
+    /// The garden folder's remote on GitHub, as the documentation shows it.
+    private static let docsRemote = RemoteInfo(
+        name: "origin", url: RemoteURL("https://github.com/rowan-gardener/garden.git"),
+        pushURL: RemoteURL("https://github.com/rowan-gardener/garden.git"), remoteBranch: "main", hasUpstream: true)
+
+    /// The garden folder's remote on another host.
+    private static let docsOtherRemote = RemoteInfo(
+        name: "origin", url: RemoteURL("https://git.example.com/rowan/garden.git"),
+        pushURL: RemoteURL("https://git.example.com/rowan/garden.git"), remoteBranch: "main", hasUpstream: true)
+
+    /// The garden folder in the middle of a merge that stopped on the harvest log.
+    private static var docsConflict: GitController.SnapshotState {
+        .init(status: gitStatus(conflicts: ["harvest-log.md"], state: .merging), remote: docsRemote, canUndoMerge: true)
+    }
+
+    /// Opens the indicator's popover and lets it draw.
+    private static func showPopover(_ controller: NoteWindowController) async {
+        controller.showSyncPopover()
+        await waitUntil { controller.syncPopover.isShown }
+        try? await Task.sleep(for: .milliseconds(300))
+    }
+
+    /// Opens Settings on `pane` over the garden folder.
+    private static func docsSettings(_ name: String, _ pane: SettingsPane, state: GitController.SnapshotState? = nil) -> [Step] {
+        docs(name, window: { _ in appDelegate?.settings?.window }) { _ in
+            if let state { await showGit(state) }
+            await showSettings(pane, step: name)
+        }
+    }
+
+    /// Pictures of the garden notes for the documentation, by day and by night. Windows show the page alone or
+    /// with the note list; the backlinks panel shows cut out of its window.
+    private static var docs: [Step] {
+        let start: [[Step]] = [
+            docs("open-a-folder-welcome", size: NSSize(width: 640, height: 400), window: { _ in workspace?.welcomeWindow }) {
+                controller in
+                controller.window?.close()
+                workspace?.showWelcome(.start)
+                guard let welcome = workspace?.welcomeWindow else { return }
+                welcome.setContentSize(NSSize(width: 640, height: 400))
+                place(welcome)
+                try? await Task.sleep(for: .milliseconds(300))
+            },
+            docs("index-note", atRest: true) { controller in
+                await settle(controller.editor)
+            },
+            docs("open-a-folder-list", atRest: true) { controller in
+                await pinPanels(controller, sides: [.left])
+                controller.panels.model.expand("beds")
+                controller.panels.model.expand("recipes")
+                try? await Task.sleep(for: .milliseconds(300))
+            },
+            docs("open-a-folder-start-history", window: { $0.syncPopover.window }, cleanup: { $0.syncPopover.close() }) {
+                controller in
+                await showGit(.init(status: nil, canStartHistory: true))
+                await showPopover(controller)
+            },
+        ]
+        let writing: [[Step]] = [
+            docs("writing-markup", "beds/tomatoes.md", atRest: true) { controller in
+                caret(in: controller, after: "every week", offset: 2)
+                await settle(controller.editor)
+            },
+            docs("writing-frame", "beds/tomatoes.md", atRest: true) { controller in
+                caret(in: controller, after: "Plum Yellow", offset: 2)
+                await settle(controller.editor)
+                // The scroller a taller table brings up fades out first.
+                try? await Task.sleep(for: .seconds(2))
+            },
+            docs("writing-source", "beds/tomatoes.md") { controller in
+                controller.toggleSourceMode()
+                await settle(controller.editor)
+                controller.editor.textView.setSelectedRange(NSRange(location: 0, length: 0))
+                controller.editor.textView.scrollToBeginningOfDocument(nil)
+                try? await Task.sleep(for: .milliseconds(300))
+            },
+            docs("writing-panels", "beds/tomatoes.md", atRest: true) { controller in
+                await pinPanels(controller, sides: [.left])
+                controller.panels.model.expand("beds")
+                try? await Task.sleep(for: .milliseconds(300))
+            },
+            docs("writing-notice", "watering.md", size: NSSize(width: 900, height: 300)) { controller in
+                caret(in: controller, after: "Changed after", offset: 0)
+                type("Two minutes a day in August. ", in: controller)
+                write(read("watering.md").map { $0 + "\nThe timer battery was changed in June.\n" } ?? "", to: "watering.md")
+                await waitUntil { controller.session.diskNotice != nil }
+                await settle(controller.editor)
+                await show(controller, from: "# Watering", caret: nil)
+            },
+        ]
+        let links: [[Step]] = [
+            docs("links-preview", atRest: true, cleanup: { $0.editor.hideHoverLabel() }) { controller in
+                await settle(controller.editor)
+                await preview(controller.editor, text: "tomatoes", step: "docs-links-preview", starts: "# Tomatoes")
+            },
+            docs("links-broken", "beds/tomatoes.md", size: NSSize(width: 680, height: 420), atRest: true, crop: { controller in
+                let label = controller.editor.hoverLabel
+                let editor = controller.editor
+                guard let first = textFrame(editor, "Planted out"), let last = textFrame(editor, "open."),
+                      let link = textFrame(editor, "last frost"), !label.isHidden else { return nil }
+                guard var area = around([first, last, link, frameInWindow(label)], in: controller),
+                      let content = controller.window?.contentLayoutRect else { return nil }
+                let column = columnFrame(editor)
+                area.origin.x = column.minX - 36
+                area.size.width = column.width + 72
+                return area.intersection(content).integral
+            }, cleanup: { $0.editor.hideHoverLabel() }) { controller in
+                await settle(controller.editor)
+                hover(controller.editor, text: "last frost")
+                try? await Task.sleep(for: .milliseconds(300))
+            },
+            docs("links-backlinks", "beds/tomatoes.md", atRest: true, crop: { controller in
+                // The panel from just above its heading to below its last entry, without its edge.
+                let panel = frameInWindow(controller.panels.panelContent(.right))
+                return NSRect(x: panel.minX + 1, y: panel.maxY - 300, width: panel.width - 1, height: 264)
+            }) { controller in
+                await pinPanels(controller, sides: [.right])
+            },
+        ]
+        let changes = [
+            GitChange(path: "beds/tomatoes.md", kind: .modified), GitChange(path: "layout/beds.png", kind: .added),
+            GitChange(path: "recipes/chutney.md", kind: .added),
+        ]
+        let saving: [[Step]] = [
+            docs("saving-popover", window: { $0.syncPopover.window }, cleanup: { $0.syncPopover.close() }) { controller in
+                await showGit(.init(
+                    status: gitStatus(changes: changes, ahead: 1), remote: docsRemote,
+                    lastSynced: Date(timeIntervalSinceNow: -180)))
+                await showPopover(controller)
+            },
+            docs("conflicts-note", "harvest-log.md", size: NSSize(width: 900, height: 300)) { controller in
+                write(SnapshotDocsFixture.harvestLogInConflict, to: "harvest-log.md")
+                await waitUntil { controller.editor.textView.string == SnapshotDocsFixture.harvestLogInConflict }
+                await settle(controller.editor)
+                await showGit(docsConflict)
+                await show(controller, from: "# Harvest log", caret: nil)
+            },
+            docs("conflicts-popover", "harvest-log.md", window: { $0.syncPopover.window }, cleanup: {
+                $0.syncPopover.close()
+            }) { controller in
+                await showGit(docsConflict)
+                await showPopover(controller)
+            },
+        ]
+        let drawn: [[Step]] = [
+            docs("images-page", "layout.md", atRest: true) { controller in
+                try? await Task.sleep(for: .milliseconds(500))
+                await settle(controller.editor)
+            },
+            docs("math-page", "spacing.md", size: NSSize(width: 900, height: 500), atRest: true) { controller in
+                await settle(controller.editor)
+            },
+            docs("math-editing", "spacing.md", size: NSSize(width: 680, height: 420), atRest: true) { controller in
+                caret(in: controller, after: "\\frac{w", offset: 2)
+                await settle(controller.editor)
+            },
+            docs("diagrams-page", "season-plan.md", size: NSSize(width: 900, height: 420), atRest: true) { controller in
+                await waitUntil(seconds: 10) { !controller.editor.diagrams.isBusy }
+                await settle(controller.editor)
+                try? await Task.sleep(for: .milliseconds(300))
+            },
+            docs("diagrams-editing", "season-plan.md", size: NSSize(width: 680, height: 420)) { controller in
+                await showDiagrams(controller, from: "# Season plan", caret: "Transplant")
+            },
+            docs("markdown-page", "watering.md", size: NSSize(width: 900, height: 760), atRest: true) { controller in
+                await settle(controller.editor)
+            },
+        ]
+        let finding: [[Step]] = [
+            docs("tags-and-search-quick-open", atRest: true, cleanup: { $0.quickOpen.close(restoringFocus: false) }) {
+                controller in
+                showQuickOpen(controller, query: "re")
+                try? await Task.sleep(for: .milliseconds(300))
+            },
+            docs("tags-and-search-search", "season-plan.md", atRest: true) { controller in
+                await pinPanels(controller, sides: [.left])
+                await searchNotes(controller, "seed")
+            },
+            docs("tags-and-search-tags", "beds/beans.md", atRest: true) { controller in
+                await pinPanels(controller, sides: [.left])
+                controller.toggleTags()
+                await waitUntil { controller.panels.model.tagsRead }
+                try? await Task.sleep(for: .milliseconds(300))
+            },
+        ]
+        let moving: [[Step]] = [
+            docs("moving-notes-rename", "beds/herbs.md", cleanup: { $0.panels.renameField?.finish(nil) }) { controller in
+                await showListRow(controller, "beds/herbs.md")
+                controller.beginRename("beds/herbs.md", isFolder: false)
+                try? await Task.sleep(for: .milliseconds(300))
+            },
+            docs("moving-notes-update-links", "beds/herbs.md", window: { $0.window?.attachedSheet }, cleanup: {
+                endSheet($0)
+            }) { controller in
+                await showListRow(controller, "beds/herbs.md")
+                await waitUntil { controller.window?.attachedSheet == nil }
+                await waitUntil { workspace?.isIndexing == false }
+                controller.rename("beds/herbs.md", isFolder: false, typed: "kitchen herbs")
+                await waitUntil(seconds: 5) { controller.window?.attachedSheet != nil }
+                check(controller.window?.attachedSheet != nil, "docs-moving-notes-update-links", "renaming asks first")
+                await settleSheet(controller)
+            },
+            docs("moving-notes-move-to", "beds/herbs.md", window: { $0.window?.attachedSheet }, cleanup: {
+                endSheet($0)
+            }) { controller in
+                await showListRow(controller, "beds/herbs.md")
+                await waitUntil { controller.window?.attachedSheet == nil }
+                controller.chooseFolder(moving: "beds/herbs.md")
+                await waitUntil { controller.window?.attachedSheet != nil }
+                await settleSheet(controller)
+            },
+        ]
+        let account: [[Step]] = [
+            docs("sign-in-code", window: { _ in workspace?.sheet?.window }) { controller in
+                await showGit(.init(
+                    status: gitStatus(ahead: 1), remote: docsRemote, problem: .needsCredential(host: "github.com")))
+                workspace?.signInFlow = SnapshotGitHub.flow(.waits, interval: .seconds(5))
+                workspace?.present(.signIn(host: "github.com"), on: controller.window)
+                try? await Task.sleep(for: .milliseconds(500))
+                await quiet(workspace?.sheet?.window)
+            },
+            docs("sign-in-token", window: { _ in workspace?.sheet?.window }) { controller in
+                await showGit(.init(
+                    status: gitStatus(ahead: 1), remote: docsOtherRemote,
+                    problem: .needsCredential(host: "git.example.com")))
+                workspace?.present(.token(host: "git.example.com"), on: controller.window)
+                workspace?.sheet?.token?.username = "rowan"
+                workspace?.sheet?.token?.token = String(repeating: "x", count: 28)
+                try? await Task.sleep(for: .milliseconds(500))
+                await quiet(workspace?.sheet?.window)
+            },
+            docs("sign-in-popover", window: { $0.syncPopover.window }, cleanup: { $0.syncPopover.close() }) { controller in
+                workspace?.signInFlow = SnapshotGitHub.flow(.waits)
+                await showGit(.init(
+                    status: gitStatus(ahead: 1), remote: docsRemote, problem: .needsCredential(host: "github.com")))
+                await showPopover(controller)
+                controller.syncPopover.window?.makeFirstResponder(nil)
+                try? await Task.sleep(for: .milliseconds(100))
+            },
+        ]
+        let settings: [Step] = docsSettings("settings-general", .general)
+            + docsSettings("settings-appearance", .appearance)
+            + docsSettings("settings-editor", .editor)
+            + docsSettings("settings-saving", .saving)
+            + docs("settings-git", window: { _ in appDelegate?.settings?.window }) { _ in
+                workspace?.preferences.commitName = "Rowan Gardener"
+                workspace?.preferences.commitEmail = "rowan@example.com"
+                await showGit(.init(status: gitStatus(), remote: docsRemote, account: .gitHub(login: "rowan-gardener")))
+                await showSettings(.git, step: "docs-settings-git")
+            }
+        return (start + writing + links + saving + drawn + finding + moving + account).flatMap { $0 } + settings
+    }
+
     // MARK: - Running
 
     private static var appDelegate: AppDelegate? { NSApp.delegate as? AppDelegate }
@@ -3867,6 +4219,11 @@ enum SnapshotMode {
     }
 
     static var isActive: Bool { directory != nil }
+
+    /// Where Settings says the app is. Documentation steps set it to the usual place, so their pictures show the
+    /// line a reader runs; other steps show where this bundle is.
+    static var shownAppURL: URL?
+    static var appURL: URL { shownAppURL ?? Bundle.main.bundleURL }
 
     /// Whether the run ends through the app's own quit, saving as the app does; set by the step `git-quit`.
     static var quitsLikeTheApp = false
@@ -3948,16 +4305,21 @@ enum SnapshotMode {
                 let name = step.snaps ? String(format: "%02d-%@", number, step.name) : step.name
                 await reset()
                 let controller = await prepare(step, in: fixtures.appendingPathComponent(name, isDirectory: true))
-                if case .notes(let path) = step.folder, controller == nil {
-                    print("snapshot \(name): \(path) did not open")
-                    continue
+                switch step.folder {
+                case .notes(let path), .docs(let path):
+                    if controller == nil {
+                        print("snapshot \(name): \(path) did not open")
+                        continue
+                    }
+                case .none, .empty:
+                    break
                 }
                 await step.setup(controller)
                 if step.snaps {
                     let window = step.window?(controller)
                     if let window { place(window) }
                     try? await Task.sleep(for: .milliseconds(600))
-                    snap(name, window: window)
+                    snap(name, window: window, crop: step.crop?(controller))
                 }
                 await step.cleanup(controller)
             }
@@ -3978,6 +4340,7 @@ enum SnapshotMode {
         guard let workspace else { return }
         workspace.dismissSheet()
         workspace.signInFlow = nil
+        shownAppURL = nil
         appDelegate?.settings?.close()
         for controller in workspace.windows.values {
             controller.quickOpen.close(restoringFocus: false)
@@ -4013,8 +4376,12 @@ enum SnapshotMode {
         case .empty:
             await open { try SnapshotFixtures.makeEmptyFolder(in: directory) }
             return nil
-        case .notes(let path):
-            await open { try SnapshotFixtures.makeFolder(in: directory) }
+        case .notes(let path), .docs(let path):
+            if case .docs = step.folder {
+                await open { try SnapshotDocsFixture.makeFolder(in: directory) }
+            } else {
+                await open { try SnapshotFixtures.makeFolder(in: directory) }
+            }
             if workspace.windows[path] == nil {
                 for controller in Array(workspace.windows.values) { controller.window?.close() }
                 workspace.openNote(path: path)
@@ -4066,27 +4433,60 @@ enum SnapshotMode {
         }
     }
 
-    /// Writes a PNG of `window` (the key window, or the first visible one, when nil), title bar included, at twice
-    /// its size in points whatever the screen, so weights and contrast read as on a high-density display.
-    static func snap(_ name: String, window chosen: NSWindow?) {
+    /// `rep` drawn over the ground sheets show in these pictures: white by day, dark grey by night.
+    private static func onGround(_ rep: NSBitmapImageRep, dark: Bool) -> NSBitmapImageRep {
+        guard let ground = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: rep.pixelsWide, pixelsHigh: rep.pixelsHigh, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0,
+            bitsPerPixel: 0)?.retagging(with: .sRGB), let context = NSGraphicsContext(bitmapImageRep: ground)
+        else { return rep }
+        // The context draws in pixels; the picture keeps its size in points.
+        let pixels = NSRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        (dark ? NSColor(srgbRed: 42 / 255, green: 42 / 255, blue: 42 / 255, alpha: 1) : NSColor.white).setFill()
+        pixels.fill()
+        rep.draw(in: pixels, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+        NSGraphicsContext.restoreGraphicsState()
+        ground.size = rep.size
+        return ground
+    }
+
+    /// Writes a PNG of `window` (the key window, or the first visible one, when nil), title bar included, or of the
+    /// part `crop` of it, in window coordinates, at twice its size in points whatever the screen, so weights and
+    /// contrast read as on a high-density display.
+    static func snap(_ name: String, window chosen: NSWindow?, crop: NSRect? = nil) {
         guard let output else { return }
+        let window = chosen ?? NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil })
+        // A popover's frame draws its glass as flat grey here: its content is drawn alone, on an opaque ground.
+        let isPopover = window.map { String(describing: Swift.type(of: $0)).contains("Popover") } ?? false
+        // A sheet's glass comes out transparent: it is drawn on the same opaque ground.
+        let isSheet = window?.isSheet ?? false
         guard
-            let window = chosen ?? NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
-            let view = window.contentView?.superview ?? window.contentView,
-            let rep = NSBitmapImageRep(
-                bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2), pixelsHigh: Int(view.bounds.height * 2),
-                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                bytesPerRow: 0, bitsPerPixel: 0)?.retagging(with: .sRGB)
+            let window,
+            let view = isPopover ? window.contentView : window.contentView?.superview ?? window.contentView
         else {
             print("snapshot \(name): no window")
             return
         }
-        rep.size = view.bounds.size
+        let area = crop.map { view.convert($0, from: nil).integral.intersection(view.bounds) } ?? view.bounds
+        guard
+            !area.isEmpty,
+            let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(area.width * 2), pixelsHigh: Int(area.height * 2),
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0)?.retagging(with: .sRGB)
+        else {
+            print("snapshot \(name): nothing to photograph in \(crop.map { "\($0)" } ?? "the window")")
+            return
+        }
+        rep.size = area.size
         // In sRGB, so the theme's colours keep their values. cacheDisplay leaves glass materials transparent;
         // enough to check layout and drawing.
-        view.cacheDisplay(in: view.bounds, to: rep)
+        view.cacheDisplay(in: area, to: rep)
+        let picture = isPopover || isSheet ? onGround(rep, dark: window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua) : rep
         let file = output.appendingPathComponent("\(name).png")
-        guard let png = rep.representation(using: .png, properties: [:]) else {
+        guard let png = picture.representation(using: .png, properties: [:]) else {
             return print("snapshot \(name): no PNG")
         }
         do {
@@ -4105,5 +4505,7 @@ enum SnapshotMode {
     static let isActive = false
 
     @MainActor static func center(_ window: NSWindow) { window.center() }
+
+    @MainActor static var appURL: URL { Bundle.main.bundleURL }
 }
 #endif

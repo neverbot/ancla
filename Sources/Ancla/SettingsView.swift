@@ -47,7 +47,7 @@ enum SettingsPane: String, CaseIterable {
     @MainActor @ViewBuilder
     func view(workspace: Workspace, present: @escaping (AccountSheet.Kind) -> Void) -> some View {
         switch self {
-        case .general: GeneralSettings(command: OpenCommand.linkCommand(app: Bundle.main.bundleURL), copy: Pasteboard.copy)
+        case .general: GeneralSettings(command: OpenCommand.linkCommand(app: SnapshotMode.appURL), copy: Pasteboard.copy)
         case .appearance: AppearanceSettings(preferences: workspace.preferences, workspace: workspace)
         case .editor: EditorSettings(preferences: workspace.preferences)
         case .saving: SavingSettings(preferences: workspace.preferences)
