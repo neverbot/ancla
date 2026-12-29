@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings · ancla</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <details class="idx"><summary aria-label="Index"><svg class="burger" viewBox="0 0 18 14" aria-hidden="true"><path class="l1" d="M1 2H17"/><path class="l2" d="M1 7H17"/><path class="l3" d="M1 12H17"/></svg></summary>
+      <nav class="panel" aria-label="Index">
+<div class="head"><span>Index</span><span>v0.1.0</span></div>
+<p class="g">Start</p>
+<ul><li><a href="index.html">Overview</a></li><li><a href="install.html">Install</a></li><li><a href="open-a-folder.html">Open a notes folder</a></li><li><a href="sign-in.html">Sign in to GitHub</a></li></ul>
+<p class="g">Guide</p>
+<ul><li><a href="writing.html">Writing</a></li><li><a href="links.html">Links between notes</a></li><li><a href="saving.html">Saving and syncing</a></li><li><a href="conflicts.html">Conflicts</a></li><li><a href="images.html">Images</a></li><li><a href="math.html">Math</a></li><li><a href="diagrams.html">Diagrams</a></li><li><a href="tags-and-search.html">Tags and search</a></li><li><a href="moving-notes.html">Moving and renaming notes</a></li></ul>
+<p class="g">Reference</p>
+<ul><li><a href="keyboard-shortcuts.html">Keyboard shortcuts</a></li><li><a href="settings.html" aria-current="page">Settings</a></li><li><a href="markdown.html">Markdown support</a></li></ul>
+      </nav>
+    </details>
+    <a class="mark" href="index.html">ancla</a>
+  </div>
+  <nav aria-label="Site">
+    <a href="https://github.com/neverbot/ancla/releases">Download</a>
+  </nav>
+</header>
+
+<main>
+  <p class="trail">Reference</p>
+  <h1>Settings</h1>
+
+<p><strong>Ancla › Settings…</strong> (⌘,) has five panes. Every change reaches the open notes at once.</p>
+<h2 id="general">General</h2>
+<p><strong>Terminal command</strong> shows the line that links the <code>ancla</code> command into Terminal, written for where this copy of Ancla is, and a <strong>Copy</strong> button. See <a href="install.html#the-terminal-command">Install</a>.</p>
+<h2 id="appearance">Appearance</h2>
+<table>
+<thead>
+<tr><th>Setting</th><th>Choices</th></tr>
+</thead>
+<tbody>
+<tr><td>Theme</td><td>Typewriter (the default), Paper, Book, Sans. Each theme has its own fonts and colours.</td></tr>
+<tr><td>Appearance</td><td>System (the default) follows the system appearance; Day and Night set it by hand.</td></tr>
+<tr><td>Text size</td><td>80 % to 200 %, in steps of 10 %. ⌘+, ⌘− and ⌘0 change it too.</td></tr>
+</tbody>
+</table>
+<p>The themes:</p>
+<ul>
+<li><strong>Typewriter</strong>: IBM Plex Mono, centred headings, on a near-white page.</li>
+<li><strong>Paper</strong>: a duospaced face and larger headings on an ivory page.</li>
+<li><strong>Book</strong>: Source Serif 4 on a warm page.</li>
+<li><strong>Sans</strong>: IBM Plex Sans on a cool page.</li>
+</ul>
+<h2 id="editor">Editor</h2>
+<p><strong>Images</strong> sets where dropped and pasted images go:</p>
+<ul>
+<li>In a folder named after the note (the default): <code>posts/hello.md</code> puts them in <code>posts/hello/</code>.</li>
+<li>Next to the note.</li>
+<li>In a subfolder next to the note, <code>assets</code> unless you name another.</li>
+<li>In one folder for the whole repository, <code>images</code> unless you name another.</li>
+</ul>
+<p>The line under the choice shows where an image of <code>posts/hello.md</code> would go.</p>
+<h2 id="saving">Saving</h2>
+<table>
+<thead>
+<tr><th>Setting</th><th>Effect</th></tr>
+</thead>
+<tbody>
+<tr><td>Save automatically</td><td>On by default. Writes notes as you stop typing. In a git repository, records the changes and sends them to the remote after the pause below, when you leave a note, and at least every 30 minutes.</td></tr>
+<tr><td>Record history after</td><td>5, 10 (the default), 20 or 30 minutes without typing.</td></tr>
+</tbody>
+</table>
+<p>See <a href="saving.html">Saving and syncing</a>.</p>
+<h2 id="git">Git</h2>
+<table>
+<thead>
+<tr><th>Setting</th><th>Effect</th></tr>
+</thead>
+<tbody>
+<tr><td>Account</td><td>For a folder with an HTTPS remote: the account it syncs with, and <strong>Sign In with GitHub…</strong>, <strong>Use a Token…</strong>, <strong>Sign Out</strong> or <strong>Remove Token</strong>. See <a href="sign-in.html">Sign in to GitHub</a>.</td></tr>
+<tr><td>Name, Email</td><td>The name and email address saved changes carry, for repositories without their own. A repository's own settings win.</td></tr>
+<tr><td>Initial branch</td><td>The branch a new history starts on, <code>master</code> unless set.</td></tr>
+</tbody>
+</table>
+</main>
+
+<nav class="pager" aria-label="Pages">
+  <a href="keyboard-shortcuts.html" rel="prev"><small>Previous</small><span>Keyboard shortcuts</span></a>
+  <a class="next" href="markdown.html" rel="next"><small>Next</small><span>Markdown support</span></a>
+</nav>
+<script>
+const idx = document.querySelector('.idx');
+document.addEventListener('click', e => { if (idx.open && !idx.contains(e.target)) idx.open = false; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && idx.open) { idx.open = false; idx.querySelector('summary').focus(); } });
+</script>
+</body>
+</html>

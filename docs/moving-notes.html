@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moving and renaming notes · ancla</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <details class="idx"><summary aria-label="Index"><svg class="burger" viewBox="0 0 18 14" aria-hidden="true"><path class="l1" d="M1 2H17"/><path class="l2" d="M1 7H17"/><path class="l3" d="M1 12H17"/></svg></summary>
+      <nav class="panel" aria-label="Index">
+<div class="head"><span>Index</span><span>v0.1.0</span></div>
+<p class="g">Start</p>
+<ul><li><a href="index.html">Overview</a></li><li><a href="install.html">Install</a></li><li><a href="open-a-folder.html">Open a notes folder</a></li><li><a href="sign-in.html">Sign in to GitHub</a></li></ul>
+<p class="g">Guide</p>
+<ul><li><a href="writing.html">Writing</a></li><li><a href="links.html">Links between notes</a></li><li><a href="saving.html">Saving and syncing</a></li><li><a href="conflicts.html">Conflicts</a></li><li><a href="images.html">Images</a></li><li><a href="math.html">Math</a></li><li><a href="diagrams.html">Diagrams</a></li><li><a href="tags-and-search.html">Tags and search</a></li><li><a href="moving-notes.html" aria-current="page">Moving and renaming notes</a></li></ul>
+<p class="g">Reference</p>
+<ul><li><a href="keyboard-shortcuts.html">Keyboard shortcuts</a></li><li><a href="settings.html">Settings</a></li><li><a href="markdown.html">Markdown support</a></li></ul>
+      </nav>
+    </details>
+    <a class="mark" href="index.html">ancla</a>
+  </div>
+  <nav aria-label="Site">
+    <a href="https://github.com/neverbot/ancla/releases">Download</a>
+  </nav>
+</header>
+
+<main>
+  <p class="trail">Guide</p>
+  <h1>Moving and renaming notes</h1>
+
+<p>Notes and folders are renamed, moved, duplicated and removed from the note list (⌘1). Each change is an ordinary change to the folder: the indicator shows it as unsaved, and saving records it.</p>
+<h2 id="the-note-list-menu">The note list menu</h2>
+<p>A secondary click on a note opens a menu with Open in New Window, Show in Finder, Rename…, Move to…, Duplicate, New Note, New Folder, Copy Markdown Link, Copy Path and Move to Trash. A folder's menu has New Note, New Folder, Rename…, Move to…, Show in Finder, Copy Path and Move to Trash.</p>
+<h2 id="renaming">Renaming</h2>
+<ul>
+<li>Names are edited in place in the list: Return keeps the new name and Escape cancels. A note keeps its extension.</li>
+<li>Renaming a note or folder that other notes link to asks whether to update their links. Only the link destinations change, each in its own style (<code>./</code>, <code>../</code>, percent-encoding, <code>#heading</code>). Wiki links and HTML stay as written.</li>
+<li>A window showing the renamed note follows it.</li>
+<li>⌘Z gives back every name and link a rename changed.</li>
+</ul>
+<h2 id="moving">Moving</h2>
+<ul>
+<li>Drag a note or folder onto a folder in the list to move it there; drag it below the rows to move it to the top of the folder. The folder it would land in is outlined, and a closed folder opens when the drag rests on it.</li>
+<li><strong>Move to…</strong> lists the folders it can go to, with a field that filters them by name.</li>
+<li>Moving a note or folder that other notes link to asks whether to update their links.</li>
+<li>The relative links inside what moves are always rewritten from its new place, so they keep reaching the same notes and images.</li>
+<li>A window showing a moved note follows it, and ⌘Z puts everything back.</li>
+</ul>
+<h2 id="a-note-and-its-folder">A note and its folder</h2>
+<p>A note and the folder named after it beside it, such as <code>posts/hello.md</code> and <code>posts/hello/</code>, stay together:</p>
+<ul>
+<li>They move together, whichever of them is moved and whatever the folder holds.</li>
+<li>They get their new names together, whichever of them is renamed, and the links between them always follow.</li>
+<li>When the destination already has an item with either name, nothing moves or is renamed.</li>
+</ul>
+<p>New Note and New Folder pick a name that no note or folder beside them shares, so a new item never pairs with another.</p>
+<h2 id="other-commands">Other commands</h2>
+<ul>
+<li><strong>Duplicate</strong> names the copy <code>name copy.md</code>, then <code>name copy 2.md</code>, in the system language.</li>
+<li><strong>Copy Markdown Link</strong> copies <code>[First heading](relative/path.md)</code>, relative to the note in the window.</li>
+<li><strong>Move to Trash</strong> asks first and says how many notes link to the item. A window showing a note that goes to the Trash shows the next note in the list.</li>
+</ul>
+</main>
+
+<nav class="pager" aria-label="Pages">
+  <a href="tags-and-search.html" rel="prev"><small>Previous</small><span>Tags and search</span></a>
+  <a class="next" href="keyboard-shortcuts.html" rel="next"><small>Next</small><span>Keyboard shortcuts</span></a>
+</nav>
+<script>
+const idx = document.querySelector('.idx');
+document.addEventListener('click', e => { if (idx.open && !idx.contains(e.target)) idx.open = false; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && idx.open) { idx.open = false; idx.querySelector('summary').focus(); } });
+</script>
+</body>
+</html>

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview · ancla</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <details class="idx"><summary aria-label="Index"><svg class="burger" viewBox="0 0 18 14" aria-hidden="true"><path class="l1" d="M1 2H17"/><path class="l2" d="M1 7H17"/><path class="l3" d="M1 12H17"/></svg></summary>
+      <nav class="panel" aria-label="Index">
+<div class="head"><span>Index</span><span>v0.1.0</span></div>
+<p class="g">Start</p>
+<ul><li><a href="index.html" aria-current="page">Overview</a></li><li><a href="install.html">Install</a></li><li><a href="open-a-folder.html">Open a notes folder</a></li><li><a href="sign-in.html">Sign in to GitHub</a></li></ul>
+<p class="g">Guide</p>
+<ul><li><a href="writing.html">Writing</a></li><li><a href="links.html">Links between notes</a></li><li><a href="saving.html">Saving and syncing</a></li><li><a href="conflicts.html">Conflicts</a></li><li><a href="images.html">Images</a></li><li><a href="math.html">Math</a></li><li><a href="diagrams.html">Diagrams</a></li><li><a href="tags-and-search.html">Tags and search</a></li><li><a href="moving-notes.html">Moving and renaming notes</a></li></ul>
+<p class="g">Reference</p>
+<ul><li><a href="keyboard-shortcuts.html">Keyboard shortcuts</a></li><li><a href="settings.html">Settings</a></li><li><a href="markdown.html">Markdown support</a></li></ul>
+      </nav>
+    </details>
+    <a class="mark" href="index.html">ancla</a>
+  </div>
+  <nav aria-label="Site">
+    <a href="https://github.com/neverbot/ancla/releases">Download</a>
+  </nav>
+</header>
+
+<main>
+  <p class="trail">Start</p>
+  <h1>Overview</h1>
+
+<p>Ancla is a macOS app for writing notes as plain markdown files in a folder. Each note opens in its own window, on a plain page, and its markdown takes its look as you type.</p>
+<p>When the folder is a git repository with a remote, saving records the changes and sends them to the remote. The app shows at a glance whether everything is saved and synced.</p>
+<h2 id="what-it-does">What it does</h2>
+<ul>
+<li><strong>A folder of notes.</strong> Notes are the <code>.md</code> and <code>.markdown</code> files in the folder you open, in any subfolder. They stay plain files that any other editor can open.</li>
+<li><strong>Markdown styled as you type.</strong> Headings, emphasis, links, lists, tasks, quotes, code, tables, images, math and diagrams show styled on the page. The markup appears, dimmed, on the lines being edited.</li>
+<li><strong>Links are navigation.</strong> A link to another note opens it in the app, with back and forward, backlinks and a preview on hover.</li>
+<li><strong>Saved as typed.</strong> A note opened and saved without edits keeps every byte.</li>
+<li><strong>Synced with git.</strong> Saving commits and pushes; the app pulls on its own and shows conflicts plainly.</li>
+<li><strong>Themes.</strong> Typewriter, Paper, Book and Sans, each with a day and a night look.</li>
+<li><strong>English and Spanish</strong>, following the system language.</li>
+</ul>
+<h2 id="requirements">Requirements</h2>
+<p>macOS 14 or later, on a Mac with Apple silicon.</p>
+<h2 id="start-here">Start here</h2>
+<ol>
+<li><a href="install.html">Install</a> the app.</li>
+<li><a href="open-a-folder.html">Open a notes folder</a>.</li>
+<li><a href="sign-in.html">Sign in to GitHub</a> to sync with a remote.</li>
+</ol>
+</main>
+
+<nav class="pager" aria-label="Pages">
+  <span></span>
+  <a class="next" href="install.html" rel="next"><small>Next</small><span>Install</span></a>
+</nav>
+<script>
+const idx = document.querySelector('.idx');
+document.addEventListener('click', e => { if (idx.open && !idx.contains(e.target)) idx.open = false; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && idx.open) { idx.open = false; idx.querySelector('summary').focus(); } });
+</script>
+</body>
+</html>

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in to GitHub · ancla</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <details class="idx"><summary aria-label="Index"><svg class="burger" viewBox="0 0 18 14" aria-hidden="true"><path class="l1" d="M1 2H17"/><path class="l2" d="M1 7H17"/><path class="l3" d="M1 12H17"/></svg></summary>
+      <nav class="panel" aria-label="Index">
+<div class="head"><span>Index</span><span>v0.1.0</span></div>
+<p class="g">Start</p>
+<ul><li><a href="index.html">Overview</a></li><li><a href="install.html">Install</a></li><li><a href="open-a-folder.html">Open a notes folder</a></li><li><a href="sign-in.html" aria-current="page">Sign in to GitHub</a></li></ul>
+<p class="g">Guide</p>
+<ul><li><a href="writing.html">Writing</a></li><li><a href="links.html">Links between notes</a></li><li><a href="saving.html">Saving and syncing</a></li><li><a href="conflicts.html">Conflicts</a></li><li><a href="images.html">Images</a></li><li><a href="math.html">Math</a></li><li><a href="diagrams.html">Diagrams</a></li><li><a href="tags-and-search.html">Tags and search</a></li><li><a href="moving-notes.html">Moving and renaming notes</a></li></ul>
+<p class="g">Reference</p>
+<ul><li><a href="keyboard-shortcuts.html">Keyboard shortcuts</a></li><li><a href="settings.html">Settings</a></li><li><a href="markdown.html">Markdown support</a></li></ul>
+      </nav>
+    </details>
+    <a class="mark" href="index.html">ancla</a>
+  </div>
+  <nav aria-label="Site">
+    <a href="https://github.com/neverbot/ancla/releases">Download</a>
+  </nav>
+</header>
+
+<main>
+  <p class="trail">Start</p>
+  <h1>Sign in to GitHub</h1>
+
+<p>A folder synced with a remote on GitHub, or on any other host, needs an account the remote accepts. Ancla asks for one the first time a sync needs it: the indicator shows the problem, and a click on it offers <strong>Sign In…</strong> or <strong>Use a Token…</strong>. The same buttons are in <strong>Settings › Git</strong>, under Account.</p>
+<h2 id="a-personal-access-token">A personal access token</h2>
+<p>A token works with GitHub and with any other host that serves git over HTTPS.</p>
+<ol>
+<li>Create a token on the host. On GitHub, a fine-grained token with read and write access to the repository's <strong>Contents</strong> is enough.</li>
+<li>Choose <strong>Use a Token…</strong>, enter your user name on the host and paste the token.</li>
+<li>Ancla tries the token against the remote and keeps it once the remote accepts it.</li>
+</ol>
+<h2 id="sign-in-with-github">Sign in with GitHub</h2>
+<p>When the app offers <strong>Sign In with GitHub…</strong>, it signs in without a token to copy:</p>
+<ol>
+<li>Ancla shows a short code. <strong>Copy Code and Open GitHub</strong> copies it and opens GitHub in the browser.</li>
+<li>Paste the code on GitHub and allow access to the repositories you choose.</li>
+<li>The app finishes on its own once GitHub confirms.</li>
+</ol>
+<p>The access covers the contents of the repositories you allow, and the app renews it by itself. If GitHub stops showing a repository to your account, the indicator offers <strong>Allow Access on GitHub…</strong>.</p>
+<h2 id="where-the-sign-in-is-kept">Where the sign-in is kept</h2>
+<ul>
+<li>Tokens and sign-ins live in this Mac's Keychain, on this device only. One account per host.</li>
+<li>They never go into the repository, its settings or the remote address.</li>
+<li><strong>Sign Out</strong> or <strong>Remove Token</strong> in <strong>Settings › Git</strong> deletes them.</li>
+</ul>
+<p>After each update of Ancla, macOS asks once before the app reads the saved sign-in. Choose <strong>Always Allow</strong>.</p>
+<h2 id="remotes-that-sync">Remotes that sync</h2>
+<p>Ancla syncs over HTTPS. With a remote that uses SSH, the git protocol or plain HTTP, saving still records commits, and the indicator explains why the folder does not sync. For an SSH remote on GitHub, <strong>Use the HTTPS Address</strong> changes the folder's remote address after asking.</p>
+</main>
+
+<nav class="pager" aria-label="Pages">
+  <a href="open-a-folder.html" rel="prev"><small>Previous</small><span>Open a notes folder</span></a>
+  <a class="next" href="writing.html" rel="next"><small>Next</small><span>Writing</span></a>
+</nav>
+<script>
+const idx = document.querySelector('.idx');
+document.addEventListener('click', e => { if (idx.open && !idx.contains(e.target)) idx.open = false; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && idx.open) { idx.open = false; idx.querySelector('summary').focus(); } });
+</script>
+</body>
+</html>

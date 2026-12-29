@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Markdown support · ancla</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <details class="idx"><summary aria-label="Index"><svg class="burger" viewBox="0 0 18 14" aria-hidden="true"><path class="l1" d="M1 2H17"/><path class="l2" d="M1 7H17"/><path class="l3" d="M1 12H17"/></svg></summary>
+      <nav class="panel" aria-label="Index">
+<div class="head"><span>Index</span><span>v0.1.0</span></div>
+<p class="g">Start</p>
+<ul><li><a href="index.html">Overview</a></li><li><a href="install.html">Install</a></li><li><a href="open-a-folder.html">Open a notes folder</a></li><li><a href="sign-in.html">Sign in to GitHub</a></li></ul>
+<p class="g">Guide</p>
+<ul><li><a href="writing.html">Writing</a></li><li><a href="links.html">Links between notes</a></li><li><a href="saving.html">Saving and syncing</a></li><li><a href="conflicts.html">Conflicts</a></li><li><a href="images.html">Images</a></li><li><a href="math.html">Math</a></li><li><a href="diagrams.html">Diagrams</a></li><li><a href="tags-and-search.html">Tags and search</a></li><li><a href="moving-notes.html">Moving and renaming notes</a></li></ul>
+<p class="g">Reference</p>
+<ul><li><a href="keyboard-shortcuts.html">Keyboard shortcuts</a></li><li><a href="settings.html">Settings</a></li><li><a href="markdown.html" aria-current="page">Markdown support</a></li></ul>
+      </nav>
+    </details>
+    <a class="mark" href="index.html">ancla</a>
+  </div>
+  <nav aria-label="Site">
+    <a href="https://github.com/neverbot/ancla/releases">Download</a>
+  </nav>
+</header>
+
+<main>
+  <p class="trail">Reference</p>
+  <h1>Markdown support</h1>
+
+<p>Ancla reads GitHub Flavored Markdown. The file always keeps the text exactly as typed; the page shows it styled.</p>
+<h2 id="blocks">Blocks</h2>
+<table>
+<thead>
+<tr><th>Markdown</th><th>On the page</th></tr>
+</thead>
+<tbody>
+<tr><td><code>#</code> to <code>######</code></td><td>Headings, each with GitHub's anchor; underlined headings too</td></tr>
+<tr><td>A blank line</td><td>A new paragraph</td></tr>
+<tr><td><code>- item</code>, <code>* item</code>, <code>+ item</code></td><td>Bulleted lists</td></tr>
+<tr><td><code>1. item</code></td><td>Numbered lists</td></tr>
+<tr><td><code>- [ ] task</code>, <code>- [x] done</code></td><td>Tasks with a box to tick</td></tr>
+<tr><td><code>&gt; quote</code></td><td>Quotes</td></tr>
+<tr><td><code>```</code>, <code>~~~</code></td><td>Code blocks, also from four-space indentation; a fence's language shows at its top right</td></tr>
+<tr><td><code>| a | b |</code></td><td>Tables with a grid, a header row and the alignment of <code>:--</code>, <code>:-:</code> and <code>--:</code></td></tr>
+<tr><td><code>---</code>, <code>***</code>, <code>___</code></td><td>Rules</td></tr>
+<tr><td><code>$$…$$</code>, <code>```math</code></td><td>Display math, see <a href="math.html">Math</a></td></tr>
+<tr><td><code>```mermaid</code></td><td>Diagrams, see <a href="diagrams.html">Diagrams</a></td></tr>
+<tr><td><code>---</code>, <code>+++</code> at the top</td><td>YAML or TOML front matter, kept as written; <code>tags</code> gives the note its tags</td></tr>
+</tbody>
+</table>
+<h2 id="inline">Inline</h2>
+<table>
+<thead>
+<tr><th>Markdown</th><th>On the page</th></tr>
+</thead>
+<tbody>
+<tr><td><code>*italic*</code>, <code>_italic_</code></td><td>Italic</td></tr>
+<tr><td><code>**bold**</code>, <code>__bold__</code></td><td>Bold</td></tr>
+<tr><td><code>~~strikethrough~~</code></td><td>Strikethrough</td></tr>
+<tr><td><code>`code`</code></td><td>Code</td></tr>
+<tr><td><code>[text](path.md)</code>, <code>[text][label]</code></td><td>Links, see <a href="links.html">Links between notes</a></td></tr>
+<tr><td><code>&lt;https://example.com&gt;</code></td><td>Links</td></tr>
+<tr><td><code>![alt](image.png)</code></td><td>Images, see <a href="images.html">Images</a></td></tr>
+<tr><td><code>$…$</code></td><td>Inline math</td></tr>
+<tr><td><code>[[Name]]</code></td><td>Wiki links, followed by name</td></tr>
+<tr><td><code>\*</code></td><td>A backslash escape</td></tr>
+<tr><td><code>&amp;amp;</code>, <code>&amp;#123;</code></td><td>Character references</td></tr>
+</tbody>
+</table>
+<h2 id="shown-as-written">Shown as written</h2>
+<ul>
+<li>Raw HTML shows as code.</li>
+<li>Images on the web show their link; the app never downloads them.</li>
+</ul>
+</main>
+
+<nav class="pager" aria-label="Pages">
+  <a href="settings.html" rel="prev"><small>Previous</small><span>Settings</span></a>
+  <span></span>
+</nav>
+<script>
+const idx = document.querySelector('.idx');
+document.addEventListener('click', e => { if (idx.open && !idx.contains(e.target)) idx.open = false; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && idx.open) { idx.open = false; idx.querySelector('summary').focus(); } });
+</script>
+</body>
+</html>

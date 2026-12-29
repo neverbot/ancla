@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open a notes folder · ancla</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <details class="idx"><summary aria-label="Index"><svg class="burger" viewBox="0 0 18 14" aria-hidden="true"><path class="l1" d="M1 2H17"/><path class="l2" d="M1 7H17"/><path class="l3" d="M1 12H17"/></svg></summary>
+      <nav class="panel" aria-label="Index">
+<div class="head"><span>Index</span><span>v0.1.0</span></div>
+<p class="g">Start</p>
+<ul><li><a href="index.html">Overview</a></li><li><a href="install.html">Install</a></li><li><a href="open-a-folder.html" aria-current="page">Open a notes folder</a></li><li><a href="sign-in.html">Sign in to GitHub</a></li></ul>
+<p class="g">Guide</p>
+<ul><li><a href="writing.html">Writing</a></li><li><a href="links.html">Links between notes</a></li><li><a href="saving.html">Saving and syncing</a></li><li><a href="conflicts.html">Conflicts</a></li><li><a href="images.html">Images</a></li><li><a href="math.html">Math</a></li><li><a href="diagrams.html">Diagrams</a></li><li><a href="tags-and-search.html">Tags and search</a></li><li><a href="moving-notes.html">Moving and renaming notes</a></li></ul>
+<p class="g">Reference</p>
+<ul><li><a href="keyboard-shortcuts.html">Keyboard shortcuts</a></li><li><a href="settings.html">Settings</a></li><li><a href="markdown.html">Markdown support</a></li></ul>
+      </nav>
+    </details>
+    <a class="mark" href="index.html">ancla</a>
+  </div>
+  <nav aria-label="Site">
+    <a href="https://github.com/neverbot/ancla/releases">Download</a>
+  </nav>
+</header>
+
+<main>
+  <p class="trail">Start</p>
+  <h1>Open a notes folder</h1>
+
+<p>Ancla works on one folder of notes at a time. The first launch shows a page with an <strong>Open</strong> button; afterwards, <strong>File › Open Folder…</strong> (⌘O) picks another folder. The app opens the same folder again at the next launch.</p>
+<p>A folder also opens from outside the app:</p>
+<ul>
+<li><strong>From Terminal</strong>, with <code>ancla &lt;folder&gt;</code>, or <code>ancla</code> for the current folder. See <a href="install.html#the-terminal-command">The terminal command</a>.</li>
+<li><strong>From the Finder</strong>, by dropping a folder on Ancla's icon in the Dock or in Applications.</li>
+</ul>
+<p>Opening another folder saves and closes the notes of the one open before. A folder that is already open comes to the front.</p>
+<h2 id="what-counts-as-a-note">What counts as a note</h2>
+<p>Every <code>.md</code> and <code>.markdown</code> file in the folder is a note, in any subfolder. Files and folders whose names start with a dot are left out, and so are symbolic links. Other files, such as images, stay where they are and show when a note links to them.</p>
+<h2 id="the-first-note">The first note</h2>
+<p>The window shows the note you had open last. In a folder opened for the first time, it shows the <code>readme.md</code> at the top of the folder, or else the first note in path order.</p>
+<h2 id="the-folder-and-git">The folder and git</h2>
+<p>The app works with any folder, and adds more when the folder is a git repository:</p>
+<table>
+<thead>
+<tr><th>The folder is</th><th>Saving</th></tr>
+</thead>
+<tbody>
+<tr><td>A plain folder</td><td>Writes the notes as files.</td></tr>
+<tr><td>A git repository without a remote</td><td>Writes the notes and records the changes as commits.</td></tr>
+<tr><td>A git repository with an HTTPS remote</td><td>Writes, commits and sends the changes to the remote, and brings in the remote's changes.</td></tr>
+</tbody>
+</table>
+<p>The indicator at the bottom right of the page offers the next step:</p>
+<ul>
+<li><strong>Start a History…</strong> makes a plain folder a git repository. The files stay as they are. A new history starts on <code>master</code>, or on the branch set in <strong>Settings › Git</strong>.</li>
+<li><strong>Connect a Remote…</strong> adds a remote to a repository. Paste the HTTPS address of a repository that already exists, for example an empty one created on GitHub.</li>
+</ul>
+<p>To work on a repository that already lives on GitHub, clone it with your usual git tools and open the clone.</p>
+<h2 id="access-to-the-folder">Access to the folder</h2>
+<p>Ancla runs in the App Sandbox. It reads and writes only the folder you open, and connects only to that folder's git remote and, for signing in, to GitHub.</p>
+</main>
+
+<nav class="pager" aria-label="Pages">
+  <a href="install.html" rel="prev"><small>Previous</small><span>Install</span></a>
+  <a class="next" href="sign-in.html" rel="next"><small>Next</small><span>Sign in to GitHub</span></a>
+</nav>
+<script>
+const idx = document.querySelector('.idx');
+document.addEventListener('click', e => { if (idx.open && !idx.contains(e.target)) idx.open = false; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && idx.open) { idx.open = false; idx.querySelector('summary').focus(); } });
+</script>
+</body>
+</html>

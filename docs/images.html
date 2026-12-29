@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Images · ancla</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <details class="idx"><summary aria-label="Index"><svg class="burger" viewBox="0 0 18 14" aria-hidden="true"><path class="l1" d="M1 2H17"/><path class="l2" d="M1 7H17"/><path class="l3" d="M1 12H17"/></svg></summary>
+      <nav class="panel" aria-label="Index">
+<div class="head"><span>Index</span><span>v0.1.0</span></div>
+<p class="g">Start</p>
+<ul><li><a href="index.html">Overview</a></li><li><a href="install.html">Install</a></li><li><a href="open-a-folder.html">Open a notes folder</a></li><li><a href="sign-in.html">Sign in to GitHub</a></li></ul>
+<p class="g">Guide</p>
+<ul><li><a href="writing.html">Writing</a></li><li><a href="links.html">Links between notes</a></li><li><a href="saving.html">Saving and syncing</a></li><li><a href="conflicts.html">Conflicts</a></li><li><a href="images.html" aria-current="page">Images</a></li><li><a href="math.html">Math</a></li><li><a href="diagrams.html">Diagrams</a></li><li><a href="tags-and-search.html">Tags and search</a></li><li><a href="moving-notes.html">Moving and renaming notes</a></li></ul>
+<p class="g">Reference</p>
+<ul><li><a href="keyboard-shortcuts.html">Keyboard shortcuts</a></li><li><a href="settings.html">Settings</a></li><li><a href="markdown.html">Markdown support</a></li></ul>
+      </nav>
+    </details>
+    <a class="mark" href="index.html">ancla</a>
+  </div>
+  <nav aria-label="Site">
+    <a href="https://github.com/neverbot/ancla/releases">Download</a>
+  </nav>
+</header>
+
+<main>
+  <p class="trail">Guide</p>
+  <h1>Images</h1>
+
+<p>Images live in the notes folder, next to the notes, and a note shows them with a standard markdown image link:</p>
+<pre><code class="language-markdown">![A row of seedlings](garden/seedlings.png)</code></pre>
+<p>An image link alone on its line shows the image on the page. Put the caret on the line to edit the link.</p>
+<h2 id="adding-images">Adding images</h2>
+<p>Drop an image on the page, from the Finder or a browser, or paste it with ⌘V. The app copies it into the folder and writes a link to it, <code>![name](path)</code>, on a line of its own. Several images get one line each. One ⌘Z removes the links and the copied files.</p>
+<ul>
+<li>A dropped file keeps its name. A pasted image is named <code>image-YYYYMMDD-HHMMSS.png</code>.</li>
+<li>A name in use gets <code> 2</code>, <code> 3</code>. Existing files are never replaced.</li>
+<li>The bytes are copied as they are; only bitmap data on the pasteboard is saved as PNG.</li>
+<li>A file already inside the folder is linked where it is.</li>
+<li>The new files are ordinary changes to the folder: the indicator shows them as unsaved, and saving records them.</li>
+</ul>
+<h2 id="where-images-go">Where images go</h2>
+<p><strong>Settings › Editor › Images</strong> sets the folder:</p>
+<table>
+<thead>
+<tr><th>Choice</th><th>For <code>posts/hello.md</code></th></tr>
+</thead>
+<tbody>
+<tr><td>In a folder named after the note (the default)</td><td><code>posts/hello/image.png</code></td></tr>
+<tr><td>Next to the note</td><td><code>posts/image.png</code></td></tr>
+<tr><td>In a subfolder next to the note</td><td><code>posts/assets/image.png</code>, or the folder you name</td></tr>
+<tr><td>In one folder for the whole repository</td><td><code>images/image.png</code>, or the folder you name</td></tr>
+</tbody>
+</table>
+<h2 id="images-on-the-web">Images on the web</h2>
+<p>The app shows images from the notes folder only. It never downloads an image. When a drag or a paste carries only the address of an image, the app adds nothing and asks for the image itself: use <strong>Copy Image</strong> in the browser and paste it.</p>
+</main>
+
+<nav class="pager" aria-label="Pages">
+  <a href="conflicts.html" rel="prev"><small>Previous</small><span>Conflicts</span></a>
+  <a class="next" href="math.html" rel="next"><small>Next</small><span>Math</span></a>
+</nav>
+<script>
+const idx = document.querySelector('.idx');
+document.addEventListener('click', e => { if (idx.open && !idx.contains(e.target)) idx.open = false; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && idx.open) { idx.open = false; idx.querySelector('summary').focus(); } });
+</script>
+</body>
+</html>
