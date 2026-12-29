@@ -132,9 +132,9 @@ th.right, td.right { text-align: right; }
 .idx > summary:hover { background: var(--code); color: var(--ink); }
 .burger { width: 18px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; overflow: visible; }
 .burger path { transition: transform 180ms cubic-bezier(.16,1,.3,1), opacity 120ms ease-out; transform-origin: 9px 7px; }
-.idx[open] .l1 { transform: translateY(5px) rotate(45deg); }
+.idx[open] .l1 { transform: rotate(45deg) translateY(5px); }
 .idx[open] .l2 { opacity: 0; }
-.idx[open] .l3 { transform: translateY(-5px) rotate(-45deg); }
+.idx[open] .l3 { transform: rotate(-45deg) translateY(-5px); }
 @media (prefers-reduced-motion: reduce) { .burger path { transition: none; } }
 
 @media (max-width: 1060px) {
