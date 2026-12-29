@@ -4,7 +4,8 @@
 # usage: scripts/make-release.sh <version> [--dry-run | --draft]
 #
 # <version> must be the CFBundleShortVersionString of packaging/Info.plist. The script runs the tests, builds
-# dist/Ancla.app, packages dist/Ancla-<version>.dmg and dist/SHA256SUMS, writes the site into docs/ and commits it.
+# dist/Ancla.app, packages dist/Ancla-<version>.dmg and dist/SHA256SUMS, makes the screenshots, writes the site with
+# them into docs/ and commits it.
 # Then it prints the commands that publish the release: pushing master, and filing the draft release.
 #
 #   --dry-run  builds everything, writes the site into dist/site, and commits nothing
@@ -101,7 +102,10 @@ mounted=""
 [ "$packaged" = "$version" ] || die "the packaged app says version $packaged, not $version"
 ls -lh "$dmg" | awk '{print $5, $9}'
 
-# 6. The documentation site.
+# 6. The documentation site, with screenshots of this version.
+say "Making the screenshots"
+"$repo/scripts/make-shots.sh"
+
 say "Building the documentation site"
 if [ "$dry_run" = 1 ]; then
   "$repo/scripts/make-site.sh" --output "$repo/dist/site"

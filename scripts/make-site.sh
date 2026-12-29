@@ -2,7 +2,8 @@
 # Builds the documentation site from site/ into docs/, which GitHub Pages serves.
 # usage: scripts/make-site.sh [--output <directory>] [--clean]
 #
-# The version shown in the site comes from packaging/Info.plist. The generator removes only the files it wrote
+# The version shown in the site comes from packaging/Info.plist. The screenshots come from .build/docs-shots/, made by
+# scripts/make-shots.sh when that folder is missing. The generator removes only the files it wrote
 # before, listed in the output's `.site-files`, and stops when it finds any other file. Paths in the output that git
 # ignores are passed to it to leave alone: it never enters, reads, writes or removes them. `--clean` removes the
 # generated files and nothing else.
@@ -41,9 +42,13 @@ if [ "$clean" = 1 ]; then
   exit 0
 fi
 
+shots="$repo/.build/docs-shots"
+[ -d "$shots" ] || "$repo/scripts/make-shots.sh" --output "$shots"
+
 version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$repo/packaging/Info.plist")
 fonts="$repo/packaging/fonts/plex-mono"
 "$bin_dir/ancla-docs" --site "$repo/site" --output "$out" --version "$version" \
   --font "$fonts/IBMPlexMono-Regular.ttf" --font "$fonts/IBMPlexMono-Italic.ttf" \
   --font "$fonts/IBMPlexMono-Bold.ttf" --font-licence "$repo/packaging/licenses/ibm-plex.txt" \
+  --shots "$shots" \
   "${leave[@]+"${leave[@]}"}"
