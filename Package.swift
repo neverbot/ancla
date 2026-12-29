@@ -11,6 +11,7 @@ let package = Package(
         .executable(name: "ancla-cli", targets: ["ancla-cli"]),
         .executable(name: "Ancla", targets: ["Ancla"]),
         .executable(name: "ancla-docs", targets: ["ancla-docs"]),
+        .executable(name: "ancla-open", targets: ["ancla-open"]),
     ],
     dependencies: [
         .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-markdown.git", exact: "0.5.4"),
@@ -86,6 +87,11 @@ let package = Package(
         ),
         .target(name: "AnclaCLI", dependencies: ["AnclaCore"]),
         .executableTarget(name: "ancla-cli", dependencies: ["AnclaCLI"]),
+        // The `ancla` command inside the app bundle, `Contents/SharedSupport/bin/ancla`: opens a folder in the app
+        // that holds it. Its product has another name, since `ancla` and the app's `Ancla` are one file name on a
+        // case-insensitive volume.
+        .target(name: "AnclaOpen"),
+        .executableTarget(name: "ancla-open", dependencies: ["AnclaOpen"]),
         .target(name: "AnclaEditor", dependencies: ["AnclaCore"]),
         .target(name: "AnclaGit", dependencies: ["CLibgit2", "CLibgit2Options"]),
         // The SwiftMath release is the git submodule in `SwiftMath/`; `MathBundle` and `MathRender` link to its
@@ -111,7 +117,8 @@ let package = Package(
         // Snapshot mode and the performance probe exist in debug builds, and in release builds made with
         // `-Xswiftc -DANCLA_DEVELOPMENT` (`scripts/make-app.sh --development`).
         .executableTarget(
-            name: "Ancla", dependencies: ["AnclaCore", "AnclaEditor", "AnclaGit", "AnclaMath", "AnclaDiagrams"],
+            name: "Ancla",
+            dependencies: ["AnclaCore", "AnclaEditor", "AnclaGit", "AnclaMath", "AnclaDiagrams", "AnclaOpen"],
             swiftSettings: [.define("ANCLA_DEVELOPMENT", .when(configuration: .debug))]
         ),
         // The documentation site's generator: markdown pages through the engine's parser into static HTML.
@@ -122,7 +129,7 @@ let package = Package(
             ]
         ),
         .executableTarget(name: "ancla-docs", dependencies: ["AnclaSite"]),
-        .testTarget(name: "AnclaCoreTests", dependencies: ["AnclaCore", "AnclaCLI"]),
+        .testTarget(name: "AnclaCoreTests", dependencies: ["AnclaCore", "AnclaCLI", "AnclaOpen"]),
         .testTarget(
             name: "AnclaEditorTests", dependencies: ["AnclaEditor", "AnclaCore", "AnclaMath", "AnclaDiagrams"],
             exclude: ["Fixtures"]
