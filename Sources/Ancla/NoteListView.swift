@@ -3,8 +3,9 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The folder's notes in their folders. A click on a note shows it (⌘-click: in a new window); a click on a folder
-/// opens or closes it. The window's own note is marked across the row. A secondary click opens the row's menu
+/// The folder's notes in their folders, and with the setting for every file, the other folders and files. Notes are
+/// in ink; folders and other files in the muted colour. A click on a note shows it (⌘-click: in a new window); a click on another file opens it outside the
+/// app; a click on a folder opens or closes it. The window's own note is marked across the row. A secondary click opens the row's menu
 /// (`PanelHostingView`), and the row it targets is outlined while the menu shows; a row being renamed hides its name
 /// under the field that edits it. A row dragged onto a folder, or onto the list outside the rows for the root, moves
 /// there; the folder it would land in is outlined, and a closed folder opens when the drag rests on it. Whenever the
@@ -48,7 +49,7 @@ struct NoteListView: View {
         let node = row.node
         let type = fonts.type
         let isOpen = model.expanded.contains(node.path)
-        let isCurrent = !node.isFolder && node.path == model.current
+        let isCurrent = node.isNote && node.path == model.current
         let isMarked = model.marked == node.path
         let isRenaming = model.renaming == node.path
         let isDropTarget = node.isFolder && model.dropFolder == node.path
@@ -64,7 +65,7 @@ struct NoteListView: View {
             .frame(width: CGFloat(type.chevronWidth), alignment: .center)
             Text(verbatim: node.name)
                 .font(isCurrent ? fonts.current : fonts.name)
-                .foregroundStyle(node.isFolder ? colors.muted : colors.ink)
+                .foregroundStyle(node.isNote ? colors.ink : colors.muted)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .opacity(isRenaming ? 0 : 1)
@@ -95,8 +96,10 @@ struct NoteListView: View {
             if node.isFolder {
                 let animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 withAnimation(animated ? .easeOut(duration: 0.15) : nil) { model.toggleFolder(node.path) }
-            } else {
+            } else if node.isNote {
                 model.onOpen?(node.path, nil, NSEvent.modifierFlags.contains(.command))
+            } else {
+                model.onOpenFile?(node.path)
             }
         }
         .accessibilityElement(children: .ignore)

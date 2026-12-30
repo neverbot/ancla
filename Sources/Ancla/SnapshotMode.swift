@@ -1176,6 +1176,34 @@ enum SnapshotMode {
     /// The note list's row menu and what it does. A menu cannot be photographed: its items are checked instead,
     /// and the photograph shows the outlined row.
     private static var noteList: [Step] { [
+        // With every file listed: the note's image folder and its image, the other folders and files dimmed.
+        note("list-all-files", "guides/setup.md") { controller in
+            await showAllFiles(controller, "list-all-files")
+        },
+        note("list-all-files-night", "guides/setup.md") { controller in
+            await look(appearance: .night)
+            await showAllFiles(controller, "list-all-files-night")
+        },
+        note("list-all-files-off", "guides/setup.md", snaps: false) { controller in
+            await showAllFiles(controller, "list-all-files-off")
+            let model = controller.panels.model
+            model.preferences.noteListShowsAllFiles = false
+            await waitUntil { model.node("guides/setup/photo.png") == nil }
+            check(model.node("guides/setup/photo.png") == nil && model.node("img") == nil, "list-all-files-off",
+                  "turning the setting off lists only notes again")
+            check(model.node("guides/setup.md")?.isNote == true, "list-all-files-off", "the notes stay")
+        },
+        note("list-all-files-menu", "guides/setup.md", snaps: false) { controller in
+            await showAllFiles(controller, "list-all-files-menu")
+            guard let node = controller.panels.model.node("guides/setup/photo.png"),
+                  let menu = controller.noteListMenu(for: node)
+            else { return check(false, "list-all-files-menu", "the file's row has a menu") }
+            let newWindow = menu.items.first { $0.title == String(localized: "Open in New Window") }
+            check(newWindow?.isEnabled == false, "list-all-files-menu", "a file cannot open in a new window")
+            if let menu = menu as? NoteListMenu { menu.menuDidClose(menu) }
+            let next = FolderTree.note(replacing: "guides/setup.md", in: controller.panels.model.tree)
+            check(next.map(LinkResolver.isMarkdown) == true, "list-all-files-menu", "the note after a trash is a note")
+        },
         note("list-menu-note", cleanup: { _ in closeListMenu() }) { controller in
             await showListRow(controller, "guides/setup.md")
             let model = controller.panels.model
@@ -1560,6 +1588,27 @@ enum SnapshotMode {
     private static func closeListMenu() {
         if let menu = listMenu as? NoteListMenu { menu.menuDidClose(menu) }
         listMenu = nil
+    }
+
+    /// Adds an image in the folder named after `guides/setup.md`, lists every file, and shows the image's row and
+    /// the fixture's image folder.
+    private static func showAllFiles(_ controller: NoteWindowController, _ step: String) async {
+        guard let png = try? SnapshotFixtures.shapesPNG() else { return check(false, step, "the image is drawn") }
+        _ = try? workspace?.files?.createFolder("guides/setup")
+        _ = try? workspace?.files?.create(png, at: "guides/setup/photo.png")
+        workspace?.itemsChanged(["guides/setup", "guides/setup/photo.png"])
+        let model = controller.panels.model
+        model.preferences.noteListShowsAllFiles = true
+        await waitUntil { model.node("guides/setup/photo.png") != nil }
+        await showListRow(controller, "guides/setup/photo.png")
+        model.expand("img")
+        try? await Task.sleep(for: .milliseconds(300))
+        let photo = model.node("guides/setup/photo.png")
+        check(photo?.kind == .file && photo?.name == "photo.png", step, "the image shows with its extension")
+        check(model.node("guides/setup")?.isFolder == true, step, "the note's image folder shows")
+        check(model.node("img/shapes.png")?.kind == .file, step, "files outside note folders show")
+        check(model.node("img/linked.png") == nil, step, "a symbolic link never shows")
+        check(model.node("guides/setup.md")?.name == "setup", step, "a note shows without its extension")
     }
 
     /// Pins the note list and opens the folders holding `path`, so its row shows.
@@ -4367,6 +4416,7 @@ enum SnapshotMode {
         preferences.imageFolder = .namedAfterNote
         preferences.imageSubfolder = nil
         preferences.imageRepositoryFolder = nil
+        preferences.noteListShowsAllFiles = false
         await look(theme: .typewriter, appearance: .day, scale: TextScale.standard)
     }
 

@@ -157,4 +157,72 @@ import Testing
         #expect(paths == ["a", "b", "b/x"])
         #expect(depths == [0, 0, 1])
     }
+
+    @Test func everyFileOnlyWhenAsked() {
+        let snapshot = RepositorySnapshot(files: ["note.md", "note/image.png", "tools/x.js"], directories: ["empty"])
+        let plain = FolderTree.build(snapshot)
+        let off = FolderTree.build(snapshot, showingAllFiles: false)
+        let names = plain.map(\.name)
+        #expect(off == plain)
+        #expect(names == ["empty", "note"])
+    }
+
+    @Test func everyFolderAndFileWithTheirKinds() {
+        let snapshot = RepositorySnapshot(
+            files: ["README.md", "README/image.png", "tools/x.js", "a.markdown", "b/n.md", "zeta.txt"],
+            directories: ["empty"])
+        let tree = FolderTree.build(snapshot, showingAllFiles: true)
+        let top = tree.map(\.name)
+        let kinds = tree.map(\.kind)
+        let inReadme = tree[2].children.map(\.name)
+        let imagePath = tree[2].children.first?.path
+        let imageKind = tree[2].children.first?.kind
+        #expect(top == ["b", "empty", "README", "tools", "a", "README", "zeta.txt"])
+        #expect(kinds == [.folder, .folder, .folder, .folder, .note, .note, .file])
+        #expect(inReadme == ["image.png"])
+        #expect(imagePath == "README/image.png")
+        #expect(imageKind == .file)
+    }
+
+    @Test func onlyNotesAreNotes() {
+        let tree = FolderTree.build(
+            RepositorySnapshot(files: ["a.md", "a/b.png"], directories: []), showingAllFiles: true)
+        let folder = tree[0]
+        let note = tree[1]
+        let file = folder.children[0]
+        #expect(folder.isFolder)
+        #expect(!folder.isNote)
+        #expect(note.isNote)
+        #expect(!note.isFolder)
+        #expect(!file.isNote)
+        #expect(!file.isFolder)
+    }
+
+    @Test func notesAndFilesShareOneOrder() {
+        let tree = FolderTree.build(
+            RepositorySnapshot(files: ["b.md", "a.png", "B.txt", "file 10.pdf", "file 2.pdf"], directories: []),
+            showingAllFiles: true)
+        let names = tree.map(\.name)
+        #expect(names == ["a.png", "b", "B.txt", "file 2.pdf", "file 10.pdf"])
+    }
+
+    @Test func hiddenNamesNeverShow() {
+        let snapshot = RepositorySnapshot(
+            files: [".hidden", ".git/config", "a.md", "x/.DS_Store", "x/.notes/y.md"], directories: [])
+        let tree = FolderTree.build(snapshot, showingAllFiles: true)
+        let top = tree.map(\.name)
+        let inX = tree[0].children
+        #expect(top == ["x", "a"])
+        #expect(inX.isEmpty)
+    }
+
+    @Test func noteReplacingARemovedOneSkipsFiles() {
+        let tree = FolderTree.build(
+            RepositorySnapshot(files: ["a/one.md", "a/z.png", "b.md"], directories: []), showingAllFiles: true)
+        let next = FolderTree.note(replacing: "a/one.md", in: tree)
+        #expect(next == "b.md")
+        let none = FolderTree.note(replacing: "b.md", in: FolderTree.build(
+            RepositorySnapshot(files: ["b.md", "c.png"], directories: []), showingAllFiles: true))
+        #expect(none == nil)
+    }
 }

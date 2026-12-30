@@ -77,7 +77,9 @@ extension NoteWindowController {
             menu.addItem(.separator())
             add(String(localized: "Copy Path")) { $0.copyPath(path) }
         } else {
-            add(String(localized: "Open in New Window")) { $0.open(path, scrollingTo: nil, newWindow: true) }
+            add(String(localized: "Open in New Window"), enabled: node.isNote) {
+                $0.open(path, scrollingTo: nil, newWindow: true)
+            }
             add(String(localized: "Show in Finder")) { $0.revealInFinder(path) }
             menu.addItem(.separator())
             add(String(localized: "Rename…"), enabled: canChange) { $0.beginRename(path, isFolder: false) }
@@ -221,11 +223,16 @@ extension NoteWindowController {
     // MARK: - Rename
 
     /// Edits the name of the item at `path` in its row. A note's name shows without its extension, which it keeps
-    /// unless the typed name ends in `.md` or `.markdown`. `text` is shown in place of the name, after a refused name.
+    /// unless the typed name ends in `.md` or `.markdown`; another file's name shows whole, with the part before its
+    /// extension selected. `text` is shown in place of the name, after a refused name.
     func beginRename(_ path: String, isFolder: Bool, text: String? = nil) {
         let name = (path as NSString).lastPathComponent
-        let shown = text ?? (isFolder ? name : (name as NSString).deletingPathExtension)
-        panels.beginRename(path, text: shown, selection: NSRange(location: 0, length: (shown as NSString).length)) {
+        let isNote = !isFolder && LinkResolver.isMarkdown(name)
+        let shown = text ?? (isNote ? (name as NSString).deletingPathExtension : name)
+        let stem = (shown as NSString).deletingPathExtension as NSString
+        let whole = (shown as NSString).length
+        let selected = !isFolder && !isNote && text == nil && stem.length > 0 ? stem.length : whole
+        panels.beginRename(path, text: shown, selection: NSRange(location: 0, length: selected)) {
             [weak self] typed in
             guard let self, let typed else { return }
             self.rename(path, isFolder: isFolder, typed: typed)
@@ -238,7 +245,7 @@ extension NoteWindowController {
     func rename(_ path: String, isFolder: Bool, typed: String) {
         guard let workspace, let files = workspace.files else { return }
         let oldName = (path as NSString).lastPathComponent
-        let name = isFolder
+        let name = isFolder || !LinkResolver.isMarkdown(oldName)
             ? ItemName.folder(typed)
             : ItemName.note(typed, fileExtension: (oldName as NSString).pathExtension)
         guard name != oldName else { return }

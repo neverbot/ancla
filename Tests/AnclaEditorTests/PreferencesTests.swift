@@ -127,6 +127,15 @@ import Testing
         #expect(third.commitName == nil)
     }
 
+    @Test func noteListShowsAllFilesOffByDefaultAndPersists() {
+        let store = defaults()
+        let first = Preferences(defaults: store)
+        #expect(!first.noteListShowsAllFiles)
+        first.noteListShowsAllFiles = true
+        let second = Preferences(defaults: store)
+        #expect(second.noteListShowsAllFiles)
+    }
+
     @Test(arguments: [(1, 5), (5, 5), (7, 5), (8, 10), (12, 10), (15, 20), (25, 30), (600, 30)])
     func pauseBeforeRecordingIsOneOfTheChoices(asked: Int, kept: Int) {
         let store = defaults()

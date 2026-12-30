@@ -101,6 +101,8 @@ final class PanelModel {
 
     /// A note was clicked in a panel: its path, the line to show (nil for the top) and whether ⌘ was held.
     @ObservationIgnored var onOpen: ((String, Int?, Bool) -> Void)?
+    /// A file that is not a note was clicked in the note list: its path.
+    @ObservationIgnored var onOpenFile: ((String) -> Void)?
     /// A pinned panel was resized by dragging its edge; its width is already in the preferences.
     @ObservationIgnored var onResize: ((PanelSide) -> Void)?
     /// The pin button of a panel was clicked.
@@ -133,6 +135,7 @@ final class PanelModel {
         leftVisible = preferences.leftPanelPinned
         rightVisible = preferences.rightPanelPinned
         expandAncestors()
+        followAllFilesSetting()
     }
 
     func isPinned(_ side: PanelSide) -> Bool {
@@ -167,12 +170,34 @@ final class PanelModel {
     func setIndex(_ index: RepositoryIndex?) {
         self.index = index
         if index == nil, backlinksRead { backlinksRead = false }
-        let built = index.map { FolderTree.build($0.snapshot) } ?? []
-        if built != tree { tree = built }
+        buildTree()
         updateBacklinks()
         updateTags()
         if searching, searchQuery != nil { runSearch(delayed: false, refreshing: true) }
         onRowsChange?()
+    }
+
+    /// Lists the folder's index as the note list, with every file when the setting asks for it.
+    private func buildTree() {
+        let all = preferences.noteListShowsAllFiles
+        let built = index.map { FolderTree.build($0.snapshot, showingAllFiles: all) } ?? []
+        if built != tree { tree = built }
+    }
+
+    /// Lists the note list again whenever the setting for every file changes. Re-armed after each change:
+    /// observation reports one change and stops.
+    private func followAllFilesSetting() {
+        withObservationTracking {
+            _ = preferences.noteListShowsAllFiles
+        } onChange: { [weak self] in
+            // Called before the new value is stored.
+            Task { @MainActor in
+                guard let self else { return }
+                self.buildTree()
+                self.onRowsChange?()
+                self.followAllFilesSetting()
+            }
+        }
     }
 
     /// The node at `path` in the note list, shown or inside a closed folder.

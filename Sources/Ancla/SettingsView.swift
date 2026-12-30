@@ -40,14 +40,17 @@ enum SettingsPane: String, CaseIterable {
         [String(localized: "Theme"), String(localized: "Appearance"), String(localized: "Text size"),
          String(localized: "Automatic"), String(localized: "Account"), String(localized: "Name"),
          String(localized: "Email"), String(localized: "Initial branch"), String(localized: "Images"),
-         String(localized: "Terminal command")]
+         String(localized: "Terminal command"), String(localized: "Note list")]
     }
 
     /// The pane's content. Every change reaches the open notes at once.
     @MainActor @ViewBuilder
     func view(workspace: Workspace, present: @escaping (AccountSheet.Kind) -> Void) -> some View {
         switch self {
-        case .general: GeneralSettings(command: OpenCommand.linkCommand(app: SnapshotMode.appURL), copy: Pasteboard.copy)
+        case .general:
+            GeneralSettings(
+                preferences: workspace.preferences, command: OpenCommand.linkCommand(app: SnapshotMode.appURL),
+                copy: Pasteboard.copy)
         case .appearance: AppearanceSettings(preferences: workspace.preferences, workspace: workspace)
         case .editor: EditorSettings(preferences: workspace.preferences)
         case .saving: SavingSettings(preferences: workspace.preferences)
@@ -56,14 +59,24 @@ enum SettingsPane: String, CaseIterable {
     }
 }
 
-/// The line that links the `ancla` command inside this copy of the app into the `PATH`, with a button that copies it.
+/// Whether the note list shows every file, and the line that links the `ancla` command inside this copy of the app
+/// into the `PATH`, with a button that copies it.
 private struct GeneralSettings: View {
+    let preferences: Preferences
     let command: String
     /// Puts the text on the clipboard.
     let copy: (String) -> Void
 
     var body: some View {
         SettingsGrid.pane {
+            SettingsGrid.row(
+                String(localized: "Note list"),
+                help: String(localized: "Files that are not notes show dimmed. A click opens one in its default app."),
+                helpIndent: SettingsGrid.checkboxIndent
+            ) {
+                Toggle(String(localized: "Show all files"), isOn: showsAllFiles)
+            }
+            SettingsGrid.separator
             SettingsGrid.row(
                 String(localized: "Terminal command"),
                 help: String(localized: "Run this line once in Terminal; it asks for your password. Then “ancla <folder>” opens a folder in Ancla, and “ancla” alone opens the current one.")
@@ -76,6 +89,10 @@ private struct GeneralSettings: View {
                 Button(String(localized: "Copy")) { copy(command) }
             }
         }
+    }
+
+    private var showsAllFiles: Binding<Bool> {
+        Binding(get: { preferences.noteListShowsAllFiles }, set: { preferences.noteListShowsAllFiles = $0 })
     }
 }
 

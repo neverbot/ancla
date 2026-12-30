@@ -29,6 +29,7 @@ public final class Preferences {
         static let imageFolder = "imageFolder"
         static let imageSubfolder = "imageSubfolder"
         static let imageRepositoryFolder = "imageRepositoryFolder"
+        static let noteListShowsAllFiles = "noteListShowsAllFiles"
         /// Held the pause before an automatic save of an earlier version; removed when read.
         static let retiredQuietSeconds = "autoSaveQuietSeconds"
     }
@@ -152,6 +153,11 @@ public final class Preferences {
         didSet { store(imageRepositoryFolder, for: Key.imageRepositoryFolder) }
     }
 
+    /// The note list shows every folder and file of the folder, beside the notes and the folders holding them.
+    public var noteListShowsAllFiles: Bool {
+        didSet { store(noteListShowsAllFiles, for: Key.noteListShowsAllFiles) }
+    }
+
     /// The three image settings together.
     public var imagePlacement: ImagePlacement {
         ImagePlacement(choice: imageFolder, subfolder: imageSubfolder, repositoryFolder: imageRepositoryFolder)
@@ -190,6 +196,7 @@ public final class Preferences {
             ?? .namedAfterNote
         imageSubfolder = defaults.string(forKey: Key.imageSubfolder)
         imageRepositoryFolder = defaults.string(forKey: Key.imageRepositoryFolder)
+        noteListShowsAllFiles = defaults.bool(forKey: Key.noteListShowsAllFiles)
         defaults.removeObject(forKey: Key.retiredQuietSeconds)
     }
 

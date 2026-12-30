@@ -1095,16 +1095,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         case .openNote(let path, let fragment):
             onOpenNote?(path, fragment, newWindow)
         case .openFile(let path):
-            // Only a regular file reached without following a symbolic link is opened or shown.
-            guard let opening = fileOpening(path) else {
-                NSSound.beep()
-                return
-            }
-            let url = session.files.root.appending(path: path)
-            switch opening {
-            case .openInDefaultApp: NSWorkspace.shared.open(url)
-            case .revealInFinder: NSWorkspace.shared.activateFileViewerSelecting([url])
-            }
+            Self.openFile(path, in: session.files)
         case .revealFolder:
             NSSound.beep()
         case .openURL(let url):
@@ -1115,9 +1106,23 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         }
     }
 
-    /// What a click does with the file at `path`; nil when it is not a regular file inside the folder.
-    private func fileOpening(_ path: String) -> FileOpening? {
-        guard let executable = try? session.files.isExecutable(path) else { return nil }
+    /// Opens the file at `path` of `files` in its default app, or shows it in Finder when it could run code. Only a
+    /// regular file reached without following a symbolic link is opened or shown; anything else beeps.
+    static func openFile(_ path: String, in files: RepositoryFiles) {
+        guard let opening = fileOpening(path, in: files) else {
+            NSSound.beep()
+            return
+        }
+        let url = files.root.appending(path: path)
+        switch opening {
+        case .openInDefaultApp: NSWorkspace.shared.open(url)
+        case .revealInFinder: NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
+    /// What a click does with the file at `path` of `files`; nil when it is not a regular file inside the folder.
+    private static func fileOpening(_ path: String, in files: RepositoryFiles) -> FileOpening? {
+        guard let executable = try? files.isExecutable(path) else { return nil }
         return FileOpening.decide(fileName: (path as NSString).lastPathComponent, isExecutable: executable)
     }
 
@@ -1176,7 +1181,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         case .refuse(.unsupportedScheme)?: (Localized.linkRefusal(.unsupportedScheme), false)
         case .openURL(let url)?: (url.absoluteString, false)
         case .openFile(let path)?:
-            fileOpening(path) == .revealInFinder ? (String(localized: "Shows the file in Finder."), false) : nil
+            Self.fileOpening(path, in: session.files) == .revealInFinder ? (String(localized: "Shows the file in Finder."), false) : nil
         default: nil
         }
     }

@@ -82,6 +82,10 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         model.onOpen = { [weak self] path, line, newWindow in
             self?.open(path, scrollingTo: line.map { .line($0) }, newWindow: newWindow)
         }
+        model.onOpenFile = { [weak self] path in
+            guard let self else { return }
+            EditorViewController.openFile(path, in: self.session.files)
+        }
         model.onOpenMatch = { [weak self] path, range, newWindow in
             self?.open(path, scrollingTo: .range(range), newWindow: newWindow)
         }

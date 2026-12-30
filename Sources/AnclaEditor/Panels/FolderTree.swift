@@ -1,22 +1,33 @@
 import AnclaCore
 import Foundation
 
-/// A folder or a note in the note list.
+/// A folder, a note or another file in the note list.
 public struct FolderNode: Identifiable, Equatable, Sendable {
-    /// Repository-relative path: the folder's, or the note's file with its extension.
+    public enum Kind: Equatable, Sendable {
+        case folder
+        /// A markdown file.
+        case note
+        /// Any other file, listed only when the note list shows every file.
+        case file
+    }
+
+    /// Repository-relative path: the folder's, or the file's with its extension.
     public let path: String
-    /// What the list shows: the folder's name, or the note's file name without `.md`/`.markdown`.
+    /// What the list shows: the folder's name, a note's file name without `.md`/`.markdown`, or another file's
+    /// whole name.
     public let name: String
-    public let isFolder: Bool
-    /// Folders first, then notes; empty for a note.
+    public let kind: Kind
+    /// Folders first, then notes and files; empty for a note or a file.
     public let children: [FolderNode]
 
     public var id: String { path }
+    public var isFolder: Bool { kind == .folder }
+    public var isNote: Bool { kind == .note }
 
-    public init(path: String, name: String, isFolder: Bool, children: [FolderNode]) {
+    public init(path: String, name: String, kind: Kind, children: [FolderNode]) {
         self.path = path
         self.name = name
-        self.isFolder = isFolder
+        self.kind = kind
         self.children = children
     }
 }
@@ -24,28 +35,33 @@ public struct FolderNode: Identifiable, Equatable, Sendable {
 /// The note list: the folder's notes in their folders.
 public enum FolderTree {
     /// The notes of `snapshot`, the folders that hold at least one note at any depth, and the folders that hold
-    /// nothing at all. Each level lists folders first, then notes, each in Finder's order (case-insensitive, numbers
-    /// compared by value).
-    public static func build(_ snapshot: RepositorySnapshot) -> [FolderNode] {
-        children(of: "", in: snapshot)
+    /// nothing at all; with `showingAllFiles`, every folder and file. Names starting with `.` never show. Each level
+    /// lists folders first, then notes and files together, each in Finder's order (case-insensitive, numbers
+    /// compared by value) of the names shown.
+    public static func build(_ snapshot: RepositorySnapshot, showingAllFiles: Bool = false) -> [FolderNode] {
+        children(of: "", in: snapshot, showingAllFiles: showingAllFiles)
     }
 
-    private static func children(of folder: String, in snapshot: RepositorySnapshot) -> [FolderNode] {
+    private static func children(
+        of folder: String, in snapshot: RepositorySnapshot, showingAllFiles: Bool
+    ) -> [FolderNode] {
         var folders: [FolderNode] = []
-        var notes: [FolderNode] = []
-        for entry in snapshot.entries[folder] ?? [] {
+        var files: [FolderNode] = []
+        for entry in snapshot.entries[folder] ?? [] where entry.name.unicodeScalars.first != "." {
             let path = folder.isEmpty ? entry.name : folder + "/" + entry.name
             if entry.isDirectory {
-                let inside = children(of: path, in: snapshot)
-                if !inside.isEmpty || (snapshot.entries[path] ?? []).isEmpty {
-                    folders.append(FolderNode(path: path, name: entry.name, isFolder: true, children: inside))
+                let inside = children(of: path, in: snapshot, showingAllFiles: showingAllFiles)
+                if showingAllFiles || !inside.isEmpty || (snapshot.entries[path] ?? []).isEmpty {
+                    folders.append(FolderNode(path: path, name: entry.name, kind: .folder, children: inside))
                 }
             } else if LinkResolver.isMarkdown(entry.name) {
                 let name = (entry.name as NSString).deletingPathExtension
-                notes.append(FolderNode(path: path, name: name, isFolder: false, children: []))
+                files.append(FolderNode(path: path, name: name, kind: .note, children: []))
+            } else if showingAllFiles {
+                files.append(FolderNode(path: path, name: entry.name, kind: .file, children: []))
             }
         }
-        return sorted(folders) + sorted(notes)
+        return sorted(folders) + sorted(files)
     }
 
     private static func sorted(_ nodes: [FolderNode]) -> [FolderNode] {
@@ -99,7 +115,7 @@ public enum FolderTree {
         while let node = stack.popLast() {
             if node.isFolder {
                 stack.append(contentsOf: node.children.reversed())
-            } else {
+            } else if node.isNote {
                 notesIn[parent(of: node.path), default: []].append(node.path)
                 listed.append(node.path)
             }
