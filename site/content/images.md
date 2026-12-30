@@ -26,7 +26,7 @@ Drop an image on the page, from the Finder or a browser, or paste it with ⌘V. 
 
 ## Images no longer used
 
-Removing an image link leaves the image in the folder. After a save, the indicator's popover lists the images in the image folders of the saved notes that no note links to, with **Keep** and **Delete**. Delete removes those files and any image folder left empty; the next save records the removal. Keep leaves them and stops listing them while the folder stays open. The app never deletes an image on its own: with automatic saving, the list waits for the next click on the indicator.
+Removing an image link leaves the image in the folder. After a save, the indicator's popover lists the images in the image folders of the saved notes that no note links to, with **Keep** and **Delete**. Delete removes those files and any image folder left empty; the next save records the removal. Keep leaves them, and the app does not list them again for that folder. The app never deletes an image on its own: with automatic saving, the list waits for the next click on the indicator.
 
 ## Where images go
 
