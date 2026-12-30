@@ -144,10 +144,14 @@ After an update, macOS asks once before Ancla reads the saved sign-in; choose **
 
 \`SHA256SUMS\` holds the checksum of the disk image.
 NOTES
+  # Release tags are made on GitHub when a draft is published; fetch them so the previous one is known here.
+  git fetch --quiet --tags origin || true
   previous=$(git describe --tags --abbrev=0 2>/dev/null || true)
-  if [ -n "$previous" ]; then
+  changes=""
+  [ -z "$previous" ] || changes=$(git log --reverse --pretty='- %s' "$previous..HEAD" | grep -E '^- (feat|fix)(\(.*\))?!?: ' || true)
+  if [ -n "$changes" ]; then
     printf '\n## Changes\n'
-    git log --reverse --pretty='- %s' "$previous..HEAD"
+    printf '%s\n' "$changes"
   fi
 } > "$notes"
 
