@@ -57,6 +57,11 @@ final class GitController {
     private(set) var stillMarked: Set<String> = []
     /// Notes whose conflict markers kept the last save from committing anything.
     private(set) var markedNotes: Set<String> = []
+    /// Images in the image folders of saved notes that no note links to, offered for deletion in the popover until
+    /// the user deletes or keeps them.
+    private(set) var unusedImages: [String] = []
+    /// Images the user chose to keep; never offered again while the folder stays open.
+    @ObservationIgnored private(set) var keptImages: Set<String> = []
 
     /// The credential saved for a host, without its secret.
     enum AccountState: Equatable {
@@ -92,6 +97,8 @@ final class GitController {
     @ObservationIgnored var onIdentityNeeded: (() -> Void)?
     /// Told when automatic saves waited for a name and an email address and one is now known.
     @ObservationIgnored var onIdentityFound: (() -> Void)?
+    /// Told the paths a save committed, a rename's old path included, once its operation ends.
+    @ObservationIgnored var onCommitted: (([String]) -> Void)?
     /// GitHub was asked for its suggested identity since the account last changed.
     @ObservationIgnored private var askedGitHubIdentity = false
     /// What the merge that stopped at conflicts wrote, for undoing it; nil once it ended or when it was started
@@ -362,6 +369,7 @@ final class GitController {
         // Only this save's own check for conflict markers says which notes still hold them.
         if case .save(let reason) = operation, reason != .syncOnly, !markedNotes.isEmpty { markedNotes = [] }
         let holdingBack = undoneIncoming
+        let commit = CommittedPaths()
         do {
             let (report, used, identity, resolution, undoable) = try await worker.withRepository { repository in
                 // Conflicted notes saved without markers are resolved first, so the save can conclude the merge.
@@ -376,7 +384,8 @@ final class GitController {
                     let status = try repository.status()
                     request = SyncRequest(
                         commitMessage: reason == .syncOnly ? nil : CommitMessage.describe(status.changes),
-                        identity: identity, push: true, allowingConflictMarkers: reason == .anyway)
+                        identity: identity, push: true, allowingConflictMarkers: reason == .anyway,
+                        onCommit: { commit.record($0) })
                 case .pull:
                     // The identity signs a merge commit; a folder with uncommitted changes is never merged into.
                     request = SyncRequest(commitMessage: nil, identity: identity, push: false, holdingBack: holdingBack)
@@ -454,7 +463,22 @@ final class GitController {
         }
         guard !isClosed else { return }
         activity = .idle
+        if let paths = commit.take() { onCommitted?(paths) }
         runPendingSave()
+    }
+
+    // MARK: - Images no note links to
+
+    /// Offers `paths` for deletion, in place of what was offered before.
+    func offerUnusedImages(_ paths: [String]) {
+        let offered = paths.filter { !keptImages.contains($0) }
+        if unusedImages != offered { unusedImages = offered }
+    }
+
+    /// The user keeps the images offered: they are not offered again while the folder stays open.
+    func keepUnusedImages() {
+        keptImages.formUnion(unusedImages)
+        unusedImages = []
     }
 
     // MARK: - Identity and account
@@ -833,6 +857,7 @@ final class GitController {
         var stillMarked: Set<String> = []
         var canStartHistory = false
         var canConnectRemote = false
+        var unusedImages: [String] = []
     }
 
     /// Shows `state` and stops reading the folder, so the snapshot keeps it. Only in snapshot runs.
@@ -855,6 +880,7 @@ final class GitController {
         stillMarked = state.stillMarked
         canStartHistory = state.canStartHistory
         canConnectRemote = state.canConnectRemote
+        unusedImages = state.unusedImages
     }
     #endif
 
@@ -921,6 +947,29 @@ enum TerminationHold {
         if count == 0 {
             ProcessInfo.processInfo.enableAutomaticTermination("Saving to git")
             ProcessInfo.processInfo.enableSuddenTermination()
+        }
+    }
+}
+
+/// The paths of the commit a save made, told from the worker's thread.
+private final class CommittedPaths: @unchecked Sendable {
+    private let lock = NSLock()
+    private var paths: [String]?
+
+    func record(_ changes: [GitChange]) {
+        var found: [String] = []
+        for change in changes {
+            found.append(change.path)
+            if case .renamed(let from) = change.kind { found.append(from) }
+        }
+        lock.withLock { paths = found }
+    }
+
+    /// The paths recorded, once.
+    func take() -> [String]? {
+        lock.withLock {
+            defer { paths = nil }
+            return paths
         }
     }
 }

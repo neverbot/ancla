@@ -121,6 +121,10 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         }
         editor.onIndicatorChange = { [weak self] in self?.updateIndicator() }
         syncPopover.model.perform = { [weak self] action in self?.perform(action) }
+        syncPopover.model.settleUnusedImages = { [weak self] delete in
+            guard let self else { return }
+            if delete { self.workspace?.deleteUnusedImages() } else { self.git?.keepUnusedImages() }
+        }
         followGit()
     }
 
@@ -597,6 +601,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         if model.lastSynced != lastSynced { model.lastSynced = lastSynced }
         let syncing = activity == .syncing
         if model.isSyncing != syncing { model.isSyncing = syncing }
+        let unused = git?.unusedImages ?? []
+        if model.unusedImages != unused { model.unusedImages = unused }
     }
 
     /// The popover's actions this window can run.
@@ -611,6 +617,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func showSyncPopover() {
+        workspace?.recheckUnusedImages()
         updateIndicator()
         syncPopover.show(relativeTo: editor.indicator, night: editor.applier.theme.variant == .night)
     }

@@ -10,8 +10,12 @@ final class SyncPopoverModel {
     var summary = SyncSummary(headline: .notRepository)
     var lastSynced: Date?
     var isSyncing = false
+    /// Images in the image folders of saved notes that no note links to, offered for deletion.
+    var unusedImages: [String] = []
     /// Runs an action the popover offers.
     @ObservationIgnored var perform: (SyncAction) -> Void = { _ in }
+    /// Deletes the unused images (true) or keeps them (false).
+    @ObservationIgnored var settleUnusedImages: (Bool) -> Void = { _ in }
 }
 
 /// The popover opened from the page's indicator: a short title and a sentence about the folder, the changes it is
@@ -131,6 +135,12 @@ private struct SyncPopoverView: View {
                 row(summary.actions)
                     .padding(.top, 12)
             }
+            if !model.unusedImages.isEmpty {
+                Divider()
+                    .padding(.top, 12)
+                unusedImages(model.unusedImages)
+                    .padding(.top, 12)
+            }
         }
         .font(.system(size: 13))
         .padding(SyncPopover.padding)
@@ -156,6 +166,41 @@ private struct SyncPopoverView: View {
         Button(SyncText.title(action)) { model.perform(action) }
             .fixedSize()
             .disabled(model.isSyncing)
+    }
+
+    /// The images no note links to any more, a few of them by path, with Keep and Delete.
+    private func unusedImages(_ paths: [String]) -> some View {
+        let shown = paths.prefix(SyncText.unusedImageLines)
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: SyncText.unusedImagesTitle(paths.count))
+                .font(.system(size: 13, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(shown.enumerated()), id: \.offset) { _, path in
+                    Text(verbatim: path)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(path)
+                }
+                if paths.count > shown.count {
+                    Text(verbatim: String(format: String(localized: "and %lld more"), paths.count - shown.count))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .font(.system(size: 11))
+            .padding(.top, 8)
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button(String(localized: "Keep")) { model.settleUnusedImages(false) }
+                    .fixedSize()
+                Button(String(localized: "Delete")) { model.settleUnusedImages(true) }
+                    .fixedSize()
+                    .buttonStyle(MainButtonStyle(height: 21, radius: 5))
+                    .accessibilityHint(Text(verbatim: SyncText.unusedImagesHint(paths.count)))
+            }
+            .padding(.top, 12)
+        }
+        .accessibilityElement(children: .contain)
     }
 
     /// The way to give a credential as a button across the popover, and the other way, if there is one, as a link
@@ -416,6 +461,21 @@ enum SyncText {
         case .submodule:
             String(localized: "The remote's changes touch a submodule, which ancla does not update.")
         }
+    }
+
+    /// How many unused images are listed by path; the rest are counted.
+    static let unusedImageLines = 4
+
+    static func unusedImagesTitle(_ count: Int) -> String {
+        count == 1
+            ? String(localized: "1 image is no longer used")
+            : String(format: String(localized: "%lld images are no longer used"), count)
+    }
+
+    static func unusedImagesHint(_ count: Int) -> String {
+        count == 1
+            ? String(localized: "Deletes the image from the folder. The next save records it.")
+            : String(localized: "Deletes the images from the folder. The next save records them.")
     }
 
     /// Said under the conflicted paths: rename detection is off, so a renamed note can show under both names.

@@ -81,6 +81,8 @@ final class Workspace {
     @ObservationIgnored var allowsAutomaticSaving = !SnapshotMode.isActive
     /// How long quitting waits for the remote, at most.
     static let quitLimit: Duration = .seconds(5)
+    /// Notes saved whose image folders wait for the index to be current to be looked at.
+    @ObservationIgnored private var imageCheckNotes: Set<String> = []
 
     init(preferences: Preferences) {
         self.preferences = preferences
@@ -192,6 +194,7 @@ final class Workspace {
         files = RepositoryFiles(root: folder)
         images = ImageCache(files: RepositoryFiles(root: folder))
         index = nil
+        imageCheckNotes = []
         changedSinceBuild = []
         needsFullScan = false
         recentPaths = []
@@ -210,6 +213,11 @@ final class Workspace {
         git.onIdentityNeeded = { [weak self, weak git] in
             guard let self, let git, self.git === git else { return }
             self.present(.identity, on: self.sheetParent)
+        }
+        git.onCommitted = { [weak self, weak git] paths in
+            guard let self, let git, self.git === git else { return }
+            self.imageCheckNotes.formUnion(paths.filter(LinkResolver.isMarkdown))
+            self.checkUnusedImages()
         }
         git.onIdentityFound = { [weak self, weak git] in
             // Automatic saves that waited for a name commit what they could not.
@@ -737,6 +745,62 @@ final class Workspace {
         } else {
             updateWrittenNotes()
         }
+        checkUnusedImages()
+    }
+
+    // MARK: - Images no note links to
+
+    /// Whether the index holds every change the app knows of: nothing is being read into it or waits to be.
+    private var isIndexCurrent: Bool {
+        index != nil && !isIndexing && writtenNotes.isEmpty && changedSinceBuild.isEmpty && !needsFullScan
+    }
+
+    /// The paths links reach now: the index's, and those of the current text of every open note of the folder.
+    /// Nil when nothing can be known for sure.
+    private func linkedPaths() -> UnusedImages.Linked? {
+        guard let index, let files else { return nil }
+        let root = files.root
+        var texts: [String: String] = [:]
+        for (path, controller) in windows where controller.session.files.root == root {
+            texts[path] = controller.editor.textView.string
+        }
+        return UnusedImages.linkedPaths(index: index, openTexts: texts) { path in
+            try files.read(path, maxSize: UnusedImages.maxUnreadNoteSize)
+        }
+    }
+
+    /// Once the index is current, looks at the image folders of the notes saved since the last look, and offers
+    /// in the popover the images there that nothing links to, together with those offered earlier that still are
+    /// not linked. Nothing is offered while the index cannot say.
+    private func checkUnusedImages() {
+        guard !imageCheckNotes.isEmpty, isIndexCurrent, let files, let git else { return }
+        let notes = imageCheckNotes.sorted()
+        imageCheckNotes = []
+        guard let linked = linkedPaths() else { return }
+        let earlier = UnusedImages.stillUnused(git.unusedImages, linked: linked, files: files)
+        let found = UnusedImages.candidates(
+            notes: notes, placement: preferences.imagePlacement, linked: linked, files: files, excluding: git.keptImages)
+        git.offerUnusedImages(Array(Set(earlier).union(found)).sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) })
+    }
+
+    /// Drops from the offer the images that are linked again or gone, before the popover shows it. With no index
+    /// to ask, nothing is offered.
+    func recheckUnusedImages() {
+        guard let git, !git.unusedImages.isEmpty, let files else { return }
+        guard let linked = linkedPaths() else { return git.offerUnusedImages([]) }
+        git.offerUnusedImages(UnusedImages.stillUnused(git.unusedImages, linked: linked, files: files))
+    }
+
+    /// Deletes the images offered that still no note links to, and each image folder left empty. The deletion is
+    /// a change like any other, committed by the next save.
+    func deleteUnusedImages() {
+        recheckUnusedImages()
+        guard let git, let files else { return }
+        let paths = git.unusedImages
+        git.offerUnusedImages([])
+        guard !paths.isEmpty else { return }
+        let removed = changingFiles { UnusedImages.remove(paths, files: files) }
+        if !removed.isEmpty { itemsChanged(removed) }
     }
 
     // MARK: - Notes

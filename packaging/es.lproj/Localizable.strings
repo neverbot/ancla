@@ -321,6 +321,12 @@
 "A note renamed on one side may show twice, under its old and new names." = "Una nota renombrada en una parte puede aparecer dos veces, con su nombre antiguo y con el nuevo.";
 "Keep Mine" = "Conservar la mía";
 "Keep Theirs" = "Conservar la del remoto";
+"1 image is no longer used" = "1 imagen ya no se usa";
+"%lld images are no longer used" = "%lld imágenes ya no se usan";
+"Keep" = "Conservar";
+"Delete" = "Eliminar";
+"Deletes the image from the folder. The next save records it." = "Elimina la imagen de la carpeta. El próximo guardado lo registra.";
+"Deletes the images from the folder. The next save records them." = "Elimina las imágenes de la carpeta. El próximo guardado lo registra.";
 "Opens the note" = "Abre la nota";
 "These notes still have conflict markers, so nothing was saved to the history. Remove the markers and save, or save anyway." = "Estas notas aún tienen marcas de conflicto, así que no se ha guardado nada en el historial. Quita las marcas y guarda, o guarda de todos modos.";
 "Save Anyway" = "Guardar de todos modos";
