@@ -1,10 +1,33 @@
-# ancla
+<p align="center">
+  <img src="docs/assets/icon.png" width="128" height="128" alt="Ancla icon: an ink anchor on a paper-coloured square">
+</p>
 
-Notes in markdown, kept as plain files in a folder.
+<h1 align="center">Ancla</h1>
 
-Ancla is a macOS app for writing notes as plain markdown files in a folder. A note opens on a plain page, and its markdown takes its look as you type.
+<p align="center">Notes in markdown, kept as plain files in a folder.</p>
 
-Documentation: [neverbot.github.io/ancla](https://neverbot.github.io/ancla/). Downloads: [releases](https://github.com/neverbot/ancla/releases).
+<p align="center">
+  <a href="https://neverbot.github.io/ancla/">Documentation</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/neverbot/ancla/releases">Download</a>
+  &nbsp;·&nbsp;
+  <a href="#build">Build from source</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/neverbot/ancla/releases"><img src="https://img.shields.io/github/v/release/neverbot/ancla?include_prereleases&label=release&color=6f6c66" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B%20%C2%B7%20Apple%20silicon-6f6c66" alt="macOS 14 or later, Apple silicon">
+  <a href="license.md"><img src="https://img.shields.io/badge/licence-MIT-6f6c66" alt="MIT licence"></a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/shots/index-note-night.png">
+    <img src="docs/assets/shots/index-note.png" width="820" alt="A note in Ancla: a centred title, a paragraph with links to other notes, and a task list on a plain page">
+  </picture>
+</p>
+
+Ancla is a macOS app for writing notes as plain markdown files in a folder. A note opens on a plain page, and its markdown takes its look as you type. When the folder is a git repository with a remote, saving records the changes and sends them to the remote.
 
 ## Install
 
@@ -178,6 +201,7 @@ scripts/build.sh -c release --product ancla-cli   # the command, in .build/out/P
 ### Documentation site and releases
 
 ```sh
+scripts/make-shots.sh                             # the documentation screenshots, from the app in snapshot mode
 scripts/make-site.sh                              # the documentation site, from site/ into docs/
 scripts/make-site.sh --clean                      # removes the generated files from docs/
 scripts/make-release.sh 0.1.0 --dry-run           # a release build in dist/, nothing committed
@@ -186,7 +210,7 @@ git push origin master
 scripts/make-release.sh 0.1.0 --draft             # the draft release on GitHub, from the files in dist/
 ```
 
-The site is built by `ancla-docs` from the markdown pages in `site/content`, with `site/template.html` and `site/static`. Each page's front matter gives its `title`, its `section` (Start, Guide or Reference) and its `order` in the section. The site's version comes from `packaging/Info.plist`. GitHub Pages serves `docs/` on `master`. The generator lists the files it writes in `docs/.site-files`, removes only those on the next build, and stops when `docs/` holds any other file that git does not ignore.
+The site is built by `ancla-docs` from the markdown pages in `site/content`, with `site/template.html` and `site/static`. Pages show screenshots with `![alt](shots/<name>.png)`; a `<name>-night.png` beside it is shown in dark mode. `make-site.sh` runs `make-shots.sh` when the screenshots are missing, and `make-release.sh` always makes them again. Each page's front matter gives its `title`, its `section` (Start, Guide or Reference) and its `order` in the section. The site's version comes from `packaging/Info.plist`. GitHub Pages serves `docs/` on `master`. The generator lists the files it writes in `docs/.site-files`, removes only those on the next build, and stops when `docs/` holds any other file that git does not ignore.
 
 `scripts/make-release.sh <version>` takes the version in `packaging/Info.plist` and a clean tree on `master`. It runs the tests, builds `dist/Ancla.app`, packages `dist/Ancla-<version>.dmg` with `dist/SHA256SUMS` and `dist/release-notes.md`, and commits the site. Once `master` is pushed, `--draft` builds nothing: it checks `dist/SHA256SUMS` and files the draft release with `gh` from the files in `dist/`. Delete `dist/` afterwards.
 
