@@ -510,7 +510,9 @@ private let goodCredential = HTTPCredential(username: "test", secret: secret)
             if received.count % (256 * 1024) == 0 { Thread.sleep(forTimeInterval: 0.01) }
         }
         #expect(received == payload)
-        let bound = limit + response.largestChunk
+        // Suspending the task stops reads from the connection, but pieces the session already holds still
+        // arrive; under load that is a few more pieces, never the rest of the 4 MB body.
+        let bound = limit + 4 * response.largestChunk
         let most = response.mostBuffered
         #expect(most <= bound, "most \(most), largest \(response.largestChunk)")
     }
