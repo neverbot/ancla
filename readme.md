@@ -22,8 +22,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/shots/index-note-night.png">
-    <img src="docs/assets/shots/index-note.png" width="820" alt="A note in Ancla: a centred title, a paragraph with links to other notes, and a task list on a plain page">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/shots/readme-window-night.png">
+    <img src="docs/assets/shots/readme-window.png" width="820" alt="A note in Ancla: a centred title, a paragraph with links to other notes, and a task list on a plain page">
   </picture>
 </p>
 
