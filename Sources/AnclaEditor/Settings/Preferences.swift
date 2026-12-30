@@ -30,6 +30,7 @@ public final class Preferences {
         static let imageSubfolder = "imageSubfolder"
         static let imageRepositoryFolder = "imageRepositoryFolder"
         static let noteListShowsAllFiles = "noteListShowsAllFiles"
+        static let keptImages = "keptUnusedImages"
         /// Held the pause before an automatic save of an earlier version; removed when read.
         static let retiredQuietSeconds = "autoSaveQuietSeconds"
     }
@@ -198,6 +199,20 @@ public final class Preferences {
         imageRepositoryFolder = defaults.string(forKey: Key.imageRepositoryFolder)
         noteListShowsAllFiles = defaults.bool(forKey: Key.noteListShowsAllFiles)
         defaults.removeObject(forKey: Key.retiredQuietSeconds)
+    }
+
+    /// The images of the folder at `folder` (a standardized path) the user chose to keep when offered as unused,
+    /// as repository-relative paths.
+    public func keptImages(in folder: String) -> Set<String> {
+        let stored = defaults.dictionary(forKey: Key.keptImages)?[folder] as? [String] ?? []
+        return Set(stored)
+    }
+
+    /// Remembers `paths` as the kept images of the folder at `folder`; none forgets the folder.
+    public func setKeptImages(_ paths: Set<String>, in folder: String) {
+        var all = defaults.dictionary(forKey: Key.keptImages) ?? [:]
+        all[folder] = paths.isEmpty ? nil : paths.sorted()
+        store(all.isEmpty ? nil : all, for: Key.keptImages)
     }
 
     private func store(_ value: Any?, for key: String) {

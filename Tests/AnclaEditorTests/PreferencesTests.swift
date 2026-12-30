@@ -20,6 +20,21 @@ import Testing
         #expect(second.lastNotePath == "guides/setup.md")
     }
 
+    @Test func remembersKeptImagesPerFolder() {
+        let store = defaults()
+        let first = Preferences(defaults: store)
+        first.setKeptImages(["beans/pod.png", "beans/leaf.png"], in: "/garden")
+        first.setKeptImages(["peas/pod.png"], in: "/orchard")
+        let second = Preferences(defaults: store)
+        let garden = second.keptImages(in: "/garden")
+        #expect(garden == ["beans/leaf.png", "beans/pod.png"])
+        second.setKeptImages([], in: "/orchard")
+        let orchard = Preferences(defaults: store).keptImages(in: "/orchard")
+        #expect(orchard.isEmpty)
+        let gardenAgain = Preferences(defaults: store).keptImages(in: "/garden")
+        #expect(gardenAgain.count == 2)
+    }
+
     @Test func startsEmpty() {
         let preferences = Preferences(defaults: defaults())
         #expect(preferences.folderBookmark == nil)
