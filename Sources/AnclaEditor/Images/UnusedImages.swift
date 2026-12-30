@@ -127,6 +127,65 @@ public enum UnusedImages {
         return removed
     }
 
+    /// One look at the folder, made off the main thread from values taken on it.
+    public struct Request: Sendable {
+        /// Notes saved since the last look, whose image folders are looked at.
+        public var notes: [String]
+        /// Images offered before, looked at again.
+        public var earlier: [String]
+        public var placement: ImagePlacement
+        /// Images the user chose to keep, never offered.
+        public var kept: Set<String>
+        /// The current text of the notes open in the app, by path.
+        public var openTexts: [String: String]
+
+        public init(
+            notes: [String], earlier: [String], placement: ImagePlacement, kept: Set<String>,
+            openTexts: [String: String]
+        ) {
+            self.notes = notes
+            self.earlier = earlier
+            self.placement = placement
+            self.kept = kept
+            self.openTexts = openTexts
+        }
+    }
+
+    /// The images to offer for `request`: those offered before that still no note links to, and the unlinked
+    /// images of the saved notes' folders, sorted. The folder is listed again and every note whose stamp differs from
+    /// `base` (or that `base` lacks) is read again first, so changes made on disk since `base` was built count. Nil
+    /// when that cannot be done (cancelled, folder unreadable, a note left out that cannot be read): nothing is
+    /// offered then.
+    public static func find(
+        _ request: Request, base: RepositoryIndex, files: RepositoryFiles, options: IndexBuildOptions = IndexBuildOptions()
+    ) -> [String]? {
+        guard let snapshot = try? RepositorySnapshot.scan(files.root) else { return nil }
+        let root = files.root
+        let maxSize = options.maxFileSize
+        guard let index = RepositoryIndex.build(
+            snapshot: snapshot, options: options, reusing: base.notes, stamp: { NoteStamp.of($0, root: root) },
+            read: { path in
+                do {
+                    return try files.read(path, maxSize: maxSize)
+                } catch RepositoryFileError.tooLarge {
+                    throw RepositoryIndex.FileTooLarge()
+                }
+            })
+        else { return nil }
+        guard let linked = linkedPaths(index: index, openTexts: request.openTexts, read: {
+            try files.read($0, maxSize: maxUnreadNoteSize)
+        }) else { return nil }
+        let earlier = stillUnused(request.earlier, linked: linked, files: files).filter { !request.kept.contains($0) }
+        let found = candidates(
+            notes: request.notes, placement: request.placement, linked: linked, files: files, excluding: request.kept)
+        return Set(earlier).union(found).sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+    }
+
+    /// The paths of `paths` that are still raster images on disk, as regular files.
+    public static func existing(_ paths: Set<String>, files: RepositoryFiles) -> Set<String> {
+        paths.filter { isImageName(($0 as NSString).lastPathComponent) && (try? files.kind(of: $0)) == .file }
+    }
+
     /// Whether `name` is a raster image the editor draws, and not hidden.
     public static func isImageName(_ name: String) -> Bool {
         guard name.unicodeScalars.first != ".", let dot = name.lastIndex(of: ".") else { return false }

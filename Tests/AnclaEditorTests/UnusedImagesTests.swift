@@ -190,6 +190,54 @@ import Testing
         #expect(linked == nil)
     }
 
+    @Test func findReadsNotesChangedOnDiskSinceTheIndex() throws {
+        let folder = try TemporaryFolder(files: [
+            "beans.md": "![pod](beans/pod.png)\n",
+            "beans/pod.png": Self.pixel,
+            "beans/leaf.png": Self.pixel,
+            "beans/root.png": Self.pixel,
+        ])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        let base = try #require(RepositoryIndex.build(
+            snapshot: try RepositorySnapshot.scan(folder.url), options: IndexBuildOptions(), reusing: [:],
+            stamp: { NoteStamp.of($0, root: folder.url) }, read: { try files.read($0) }))
+        // Written after the index: a new note links the leaf, and the saved note now links the root only.
+        try Data("![leaf](beans/leaf.png)\n".utf8).write(to: folder.url.appendingPathComponent("peas.md"))
+        try Data("![root](beans/root.png) and more text\n".utf8).write(to: folder.url.appendingPathComponent("beans.md"))
+        let request = UnusedImages.Request(
+            notes: ["beans.md"], earlier: [], placement: ImagePlacement(), kept: [], openTexts: [:])
+        let found = UnusedImages.find(request, base: base, files: files)
+        #expect(found == ["beans/pod.png"])
+    }
+
+    @Test func findLooksAgainAtEarlierOffersAndSkipsKeptImages() throws {
+        let folder = try TemporaryFolder(files: [
+            "beans.md": "Nothing.\n",
+            "beans/pod.png": Self.pixel,
+            "beans/leaf.png": Self.pixel,
+            "peas/old.png": Self.pixel,
+            "peas/linked.png": Self.pixel,
+            "peas.md": "![l](peas/linked.png)\n",
+        ])
+        defer { folder.remove() }
+        let files = RepositoryFiles(root: folder.url)
+        let base = try RepositoryIndex.build(root: folder.url)
+        let request = UnusedImages.Request(
+            notes: ["beans.md"], earlier: ["peas/old.png", "peas/linked.png", "peas/gone.png"],
+            placement: ImagePlacement(), kept: ["beans/leaf.png"], openTexts: [:])
+        let found = UnusedImages.find(request, base: base, files: files)
+        #expect(found == ["beans/pod.png", "peas/old.png"])
+    }
+
+    @Test func existingKeepsImagesStillOnDisk() throws {
+        let folder = try TemporaryFolder(files: ["beans/pod.png": Self.pixel, "beans/notes.txt": "x"])
+        defer { folder.remove() }
+        let left = UnusedImages.existing(
+            ["beans/pod.png", "beans/gone.png", "beans/notes.txt"], files: RepositoryFiles(root: folder.url))
+        #expect(left == ["beans/pod.png"])
+    }
+
     @Test func stillUnusedDropsWhatIsLinkedOrGone() throws {
         let folder = try TemporaryFolder(files: [
             "beans/pod.png": Self.pixel,

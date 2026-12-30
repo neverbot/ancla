@@ -12,6 +12,8 @@ final class SyncPopoverModel {
     var isSyncing = false
     /// Images in the image folders of saved notes that no note links to, offered for deletion.
     var unusedImages: [String] = []
+    /// While `.checking` the list is not shown; while `.deleting` its buttons are disabled.
+    var imageCheck: GitController.ImageCheck = .idle
     /// Runs an action the popover offers.
     @ObservationIgnored var perform: (SyncAction) -> Void = { _ in }
     /// Deletes the unused images (true) or keeps them (false).
@@ -135,7 +137,7 @@ private struct SyncPopoverView: View {
                 row(summary.actions)
                     .padding(.top, 12)
             }
-            if !model.unusedImages.isEmpty {
+            if !model.unusedImages.isEmpty, model.imageCheck != .checking {
                 Divider()
                     .padding(.top, 12)
                 unusedImages(model.unusedImages)
@@ -193,8 +195,10 @@ private struct SyncPopoverView: View {
                 Spacer(minLength: 0)
                 Button(String(localized: "Keep")) { model.settleUnusedImages(false) }
                     .fixedSize()
+                    .disabled(model.imageCheck != .idle)
                 Button(String(localized: "Delete")) { model.settleUnusedImages(true) }
                     .fixedSize()
+                    .disabled(model.imageCheck != .idle)
                     .buttonStyle(MainButtonStyle(height: 21, radius: 5))
                     .accessibilityHint(Text(verbatim: SyncText.unusedImagesHint(paths.count)))
             }

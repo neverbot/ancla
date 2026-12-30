@@ -81,8 +81,10 @@ final class Workspace {
     @ObservationIgnored var allowsAutomaticSaving = !SnapshotMode.isActive
     /// How long quitting waits for the remote, at most.
     static let quitLimit: Duration = .seconds(5)
-    /// Notes saved whose image folders wait for the index to be current to be looked at.
+    /// Notes saved whose image folders wait for an index to be looked at.
     @ObservationIgnored private var imageCheckNotes: Set<String> = []
+    /// The look at the images running now, or the last one; each look waits for the one before.
+    @ObservationIgnored private var imageTask: Task<Void, Never>?
 
     init(preferences: Preferences) {
         self.preferences = preferences
@@ -225,6 +227,7 @@ final class Workspace {
             git.save(reason: .automatic)
         }
         self.git = git
+        restoreKeptImages(into: git)
         applySavingPreferences()
         startPullTimer()
         Task {
@@ -750,57 +753,100 @@ final class Workspace {
 
     // MARK: - Images no note links to
 
-    /// Whether the index holds every change the app knows of: nothing is being read into it or waits to be.
-    private var isIndexCurrent: Bool {
-        index != nil && !isIndexing && writtenNotes.isEmpty && changedSinceBuild.isEmpty && !needsFullScan
+    /// What a look at the images is for.
+    private enum ImageLook {
+        /// After a save: the saved notes' folders, and what was offered before.
+        case offer
+        /// Before the popover shows the offer: the images offered, again.
+        case recheck
+        /// The images offered, again, then deleted.
+        case delete
     }
 
-    /// The paths links reach now: the index's, and those of the current text of every open note of the folder.
-    /// Nil when nothing can be known for sure.
-    private func linkedPaths() -> UnusedImages.Linked? {
-        guard let index, let files else { return nil }
-        let root = files.root
+    /// The key the folder's kept images are stored under.
+    private var keptImagesKey: String? { root?.standardizedFileURL.path }
+
+    /// The current text of every open note of the folder, by path.
+    private func openTexts() -> [String: String] {
+        guard let root = files?.root else { return [:] }
         var texts: [String: String] = [:]
         for (path, controller) in windows where controller.session.files.root == root {
             texts[path] = controller.editor.textView.string
         }
-        return UnusedImages.linkedPaths(index: index, openTexts: texts) { path in
-            try files.read(path, maxSize: UnusedImages.maxUnreadNoteSize)
-        }
+        return texts
     }
 
-    /// Once the index is current, looks at the image folders of the notes saved since the last look, and offers
-    /// in the popover the images there that nothing links to, together with those offered earlier that still are
-    /// not linked. Nothing is offered while the index cannot say.
+    /// Looks at the image folders of the notes saved since the last look, once an index exists.
     private func checkUnusedImages() {
-        guard !imageCheckNotes.isEmpty, isIndexCurrent, let files, let git else { return }
+        guard !imageCheckNotes.isEmpty, index != nil, git != nil else { return }
         let notes = imageCheckNotes.sorted()
         imageCheckNotes = []
-        guard let linked = linkedPaths() else { return }
-        let earlier = UnusedImages.stillUnused(git.unusedImages, linked: linked, files: files)
-        let found = UnusedImages.candidates(
-            notes: notes, placement: preferences.imagePlacement, linked: linked, files: files, excluding: git.keptImages)
-        git.offerUnusedImages(Array(Set(earlier).union(found)).sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) })
+        lookAtImages(notes: notes, for: .offer)
     }
 
-    /// Drops from the offer the images that are linked again or gone, before the popover shows it. With no index
-    /// to ask, nothing is offered.
+    /// Looks again at the images offered before the popover shows them; the popover lists them once the look ends.
     func recheckUnusedImages() {
-        guard let git, !git.unusedImages.isEmpty, let files else { return }
-        guard let linked = linkedPaths() else { return git.offerUnusedImages([]) }
-        git.offerUnusedImages(UnusedImages.stillUnused(git.unusedImages, linked: linked, files: files))
+        guard let git, !git.unusedImages.isEmpty else { return }
+        lookAtImages(notes: [], for: .recheck)
     }
 
     /// Deletes the images offered that still no note links to, and each image folder left empty. The deletion is
     /// a change like any other, committed by the next save.
     func deleteUnusedImages() {
-        recheckUnusedImages()
-        guard let git, let files else { return }
-        let paths = git.unusedImages
-        git.offerUnusedImages([])
-        guard !paths.isEmpty else { return }
-        let removed = changingFiles { UnusedImages.remove(paths, files: files) }
-        if !removed.isEmpty { itemsChanged(removed) }
+        guard let git, !git.unusedImages.isEmpty else { return }
+        lookAtImages(notes: [], for: .delete)
+    }
+
+    /// Keeps the images offered, for this folder from now on.
+    func keepUnusedImages() {
+        guard let git, let key = keptImagesKey else { return }
+        git.keepUnusedImages()
+        preferences.setKeptImages(git.keptImages, in: key)
+    }
+
+    /// The images kept in earlier sessions of the folder that are still there; the others are forgotten.
+    private func restoreKeptImages(into git: GitController) {
+        guard let key = keptImagesKey, let files else { return }
+        let stored = preferences.keptImages(in: key)
+        guard !stored.isEmpty else { return }
+        let left = UnusedImages.existing(stored, files: files)
+        if left != stored { preferences.setKeptImages(left, in: key) }
+        git.restoreKeptImages(left)
+    }
+
+    /// Runs one look after those already asked for, off the main thread at the index's priority: the folder is
+    /// listed again and the notes changed since the index read again before anything is offered, so nothing is
+    /// offered on an index that lags behind the disk. When the look cannot be sure, nothing is offered.
+    private func lookAtImages(notes: [String], for look: ImageLook) {
+        guard let git else { return }
+        switch look {
+        case .offer: break
+        case .recheck: git.setImageCheck(.checking)
+        case .delete: git.setImageCheck(.deleting)
+        }
+        let previous = imageTask
+        let generation = self.generation
+        imageTask = Task { [weak self, weak git] in
+            await previous?.value
+            guard let self, let git, self.generation == generation, self.git === git else { return }
+            defer { if look != .offer { git.setImageCheck(.idle) } }
+            guard let base = self.index, let files = self.files else {
+                git.offerUnusedImages([])
+                return
+            }
+            let request = UnusedImages.Request(
+                notes: notes, earlier: git.unusedImages, placement: self.preferences.imagePlacement,
+                kept: git.keptImages, openTexts: self.openTexts())
+            let lock = git.folderLock
+            let result: (offered: [String], removed: [String]) = await Task.detached(priority: .utility) {
+                guard let found = UnusedImages.find(request, base: base, files: files) else { return ([], []) }
+                guard look == .delete else { return (found, []) }
+                return ([], lock.withLock { UnusedImages.remove(found, files: files) })
+            }.value
+            guard self.generation == generation, self.git === git else { return }
+            git.offerUnusedImages(result.offered)
+            if !result.removed.isEmpty { self.itemsChanged(result.removed) }
+        }
     }
 
     // MARK: - Notes

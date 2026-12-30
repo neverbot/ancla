@@ -123,7 +123,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         syncPopover.model.perform = { [weak self] action in self?.perform(action) }
         syncPopover.model.settleUnusedImages = { [weak self] delete in
             guard let self else { return }
-            if delete { self.workspace?.deleteUnusedImages() } else { self.git?.keepUnusedImages() }
+            if delete { self.workspace?.deleteUnusedImages() } else { self.workspace?.keepUnusedImages() }
         }
         followGit()
     }
@@ -603,6 +603,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         if model.isSyncing != syncing { model.isSyncing = syncing }
         let unused = git?.unusedImages ?? []
         if model.unusedImages != unused { model.unusedImages = unused }
+        let check = git?.imageCheck ?? .idle
+        if model.imageCheck != check { model.imageCheck = check }
     }
 
     /// The popover's actions this window can run.

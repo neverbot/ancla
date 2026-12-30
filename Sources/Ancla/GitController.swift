@@ -60,8 +60,18 @@ final class GitController {
     /// Images in the image folders of saved notes that no note links to, offered for deletion in the popover until
     /// the user deletes or keeps them.
     private(set) var unusedImages: [String] = []
-    /// Images the user chose to keep; never offered again while the folder stays open.
+    /// What is being done with the images offered.
+    private(set) var imageCheck: ImageCheck = .idle
+    /// Images the user chose to keep; never offered again.
     @ObservationIgnored private(set) var keptImages: Set<String> = []
+
+    enum ImageCheck: Equatable {
+        case idle
+        /// The images offered are being looked at again: the list waits for the result.
+        case checking
+        /// The images offered are being deleted.
+        case deleting
+    }
 
     /// The credential saved for a host, without its secret.
     enum AccountState: Equatable {
@@ -475,10 +485,19 @@ final class GitController {
         if unusedImages != offered { unusedImages = offered }
     }
 
-    /// The user keeps the images offered: they are not offered again while the folder stays open.
+    /// The user keeps the images offered: they are not offered again.
     func keepUnusedImages() {
         keptImages.formUnion(unusedImages)
         unusedImages = []
+    }
+
+    /// The images kept in earlier sessions of the folder.
+    func restoreKeptImages(_ paths: Set<String>) {
+        keptImages = paths
+    }
+
+    func setImageCheck(_ check: ImageCheck) {
+        if imageCheck != check { imageCheck = check }
     }
 
     // MARK: - Identity and account

@@ -2738,6 +2738,7 @@ enum SnapshotMode {
                 await showGit(.init(status: gitStatus(), remote: gitRemote, lastSynced: synced))
                 await committed(["compost.md"])
                 controller.showSyncPopover()
+                await waitUntil { workspace?.git?.imageCheck == .idle }
                 try? await Task.sleep(for: .milliseconds(300))
                 let offered = controller.syncPopover.model.unusedImages
                 check(offered == images.sorted(), "git-popover-unused-images", "every unlinked image offered: \(offered)")
@@ -2746,14 +2747,15 @@ enum SnapshotMode {
             note("git-unused-images-delete", snaps: false) { controller in
                 guard let workspace, let root = workspace.root else { return }
                 writeImages(["compost/gone.png", "compost/linked.png", "compost/typed.png"])
+                // Written on disk just before the save, before the index hears of it.
                 try? Data("# Links\n\n![heap](compost/linked.png)\n".utf8).write(to: root.appendingPathComponent("links.md"))
-                await waitUntil { workspace.index?.notes["links.md"] != nil }
                 type("\n![typed](compost/typed.png)\n", in: controller)
                 await showGit(.init(status: gitStatus(), remote: gitRemote))
                 await committed(["compost.md"])
                 let offered = workspace.git?.unusedImages ?? []
                 check(offered == ["compost/gone.png"], "git-unused-images-delete", "only the unlinked image: \(offered)")
                 controller.syncPopover.model.settleUnusedImages(true)
+                await waitUntil { workspace.git?.imageCheck == .idle && workspace.git?.unusedImages.isEmpty == true }
                 let gone = !FileManager.default.fileExists(atPath: root.appendingPathComponent("compost/gone.png").path)
                 let left = FileManager.default.fileExists(atPath: root.appendingPathComponent("compost/linked.png").path)
                 check(gone && left, "git-unused-images-delete", "the unlinked image deleted, the linked ones left")
@@ -2767,23 +2769,38 @@ enum SnapshotMode {
                 let offered = workspace.git?.unusedImages ?? []
                 controller.syncPopover.model.settleUnusedImages(false)
                 workspace.git?.onCommitted?(["compost.md"])
-                try? await Task.sleep(for: .milliseconds(300))
+                try? await Task.sleep(for: .milliseconds(500))
                 let after = workspace.git?.unusedImages ?? []
                 let kept = FileManager.default.fileExists(atPath: root.appendingPathComponent("compost/spare.png").path)
                 check(offered == ["compost/spare.png"] && after.isEmpty && kept, "git-unused-images-keep",
                       "a kept image stays and is not offered again: \(offered) then \(after)")
+                let stored = workspace.preferences.keptImages(in: root.standardizedFileURL.path)
+                check(stored == ["compost/spare.png"], "git-unused-images-keep", "the kept image is remembered: \(stored)")
+                try? FileManager.default.removeItem(at: root.appendingPathComponent("compost/spare.png"))
+                writeImages(["compost/spare2.png"])
+                workspace.git?.offerUnusedImages(["compost/spare2.png"])
+                workspace.keepUnusedImages()
+                workspace.open(folder: root)
+                await waitUntil { workspace.git?.isBusy == false }
+                let restored = workspace.git?.keptImages ?? []
+                let pruned = workspace.preferences.keptImages(in: root.standardizedFileURL.path)
+                check(restored == ["compost/spare2.png"] && pruned == ["compost/spare2.png"], "git-unused-images-keep",
+                      "kept images come back after reopening, gone ones forgotten: \(restored), \(pruned)")
             },
             note("git-unused-images-relinked", snaps: false) { controller in
                 guard let workspace else { return }
-                writeImages(["compost/spare.png"])
+                writeImages(["compost/again.png"])
                 await showGit(.init(status: gitStatus(), remote: gitRemote))
                 await committed(["compost.md"])
-                type("\n![spare](compost/spare.png)\n", in: controller)
+                let before = workspace.git?.unusedImages ?? []
+                type("\n![again](compost/again.png)\n", in: controller)
                 controller.showSyncPopover()
-                try? await Task.sleep(for: .milliseconds(300))
+                let hidden = controller.syncPopover.model.imageCheck == .checking
+                await waitUntil { workspace.git?.imageCheck == .idle }
                 let offered = controller.syncPopover.model.unusedImages
                 controller.syncPopover.close()
-                check(offered.isEmpty, "git-unused-images-relinked", "an image linked again is not offered: \(offered)")
+                check(before == ["compost/again.png"] && hidden && offered.isEmpty, "git-unused-images-relinked",
+                      "an image linked again is not offered: \(before), hidden while checking \(hidden), then \(offered)")
             },
         ]
     }
