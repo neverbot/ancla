@@ -225,4 +225,43 @@ import Testing
             RepositorySnapshot(files: ["b.md", "c.png"], directories: []), showingAllFiles: true))
         #expect(none == nil)
     }
+
+    @Test func onlyWhatShowsWithEveryFileIsSecondary() {
+        let snapshot = RepositorySnapshot(
+            files: ["README.md", "README/image.png", "tools/x.js", "deep/one/n.md", "deep/one/i.png", "zeta.txt",
+                    "chain/empty-inside/.keep"],
+            directories: ["empty", "nested/empty"])
+        let tree = FolderTree.build(snapshot, showingAllFiles: true)
+        func node(_ path: String) -> FolderNode? {
+            var stack = tree
+            while let next = stack.popLast() {
+                if next.path == path { return next }
+                stack.append(contentsOf: next.children)
+            }
+            return nil
+        }
+        let secondary = ["README", "README/image.png", "tools", "tools/x.js", "deep/one/i.png", "zeta.txt",
+                         "chain", "chain/empty-inside"]
+        let primary = ["README.md", "deep", "deep/one", "deep/one/n.md", "empty", "nested", "nested/empty"]
+        for path in secondary {
+            let flag = node(path)?.isSecondary
+            #expect(flag == true, "\(path)")
+        }
+        for path in primary {
+            let flag = node(path)?.isSecondary
+            #expect(flag == false, "\(path)")
+        }
+    }
+
+    @Test func nothingIsSecondaryWithNotesOnly() {
+        let snapshot = RepositorySnapshot(
+            files: ["a.md", "a/b.png", "c/d.md"], directories: ["empty", "nested/empty"])
+        var stack = FolderTree.build(snapshot)
+        var secondary: [String] = []
+        while let node = stack.popLast() {
+            if node.isSecondary { secondary.append(node.path) }
+            stack.append(contentsOf: node.children)
+        }
+        #expect(secondary.isEmpty)
+    }
 }

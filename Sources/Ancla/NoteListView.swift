@@ -4,7 +4,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The folder's notes in their folders, and with the setting for every file, the other folders and files. Notes are
-/// in ink; folders and other files in the muted colour. A click on a note shows it (⌘-click: in a new window); a click on another file opens it outside the
+/// in ink; folders in the muted colour; other files, and folders shown only because every file shows, in a fainter
+/// muted. A click on a note shows it (⌘-click: in a new window); a click on another file opens it outside the
 /// app; a click on a folder opens or closes it. The window's own note is marked across the row. A secondary click opens the row's menu
 /// (`PanelHostingView`), and the row it targets is outlined while the menu shows; a row being renamed hides its name
 /// under the field that edits it. A row dragged onto a folder, or onto the list outside the rows for the root, moves
@@ -14,6 +15,9 @@ struct NoteListView: View {
     let model: PanelModel
 
     static let currentCornerRadius: CGFloat = 4
+
+    /// The share of the muted colour that secondary rows keep, higher with Increase Contrast.
+    static func secondaryOpacity(increasedContrast: Bool) -> Double { increasedContrast ? 0.75 : 0.6 }
 
     var body: some View {
         let colors = model.colors
@@ -53,19 +57,22 @@ struct NoteListView: View {
         let isMarked = model.marked == node.path
         let isRenaming = model.renaming == node.path
         let isDropTarget = node.isFolder && model.dropFolder == node.path
+        let faint = colors.muted.opacity(Self.secondaryOpacity(
+            increasedContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast))
+        let plainColor = node.isSecondary ? faint : colors.muted
         return HStack(spacing: 0) {
             Group {
                 if node.isFolder {
                     Image(systemName: "chevron.right")
                         .font(.system(size: CGFloat(type.chevronSize), weight: .semibold))
-                        .foregroundStyle(colors.muted)
+                        .foregroundStyle(plainColor)
                         .rotationEffect(.degrees(isOpen ? 90 : 0))
                 }
             }
             .frame(width: CGFloat(type.chevronWidth), alignment: .center)
             Text(verbatim: node.name)
                 .font(isCurrent ? fonts.current : fonts.name)
-                .foregroundStyle(node.isNote ? colors.ink : colors.muted)
+                .foregroundStyle(node.isNote ? colors.ink : plainColor)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .opacity(isRenaming ? 0 : 1)

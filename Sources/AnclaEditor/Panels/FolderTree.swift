@@ -19,16 +19,20 @@ public struct FolderNode: Identifiable, Equatable, Sendable {
     public let kind: Kind
     /// Folders first, then notes and files; empty for a note or a file.
     public let children: [FolderNode]
+    /// A file other than a note, or a folder that the list shows only because it shows every file: one that holds
+    /// something but no note at any depth.
+    public let isSecondary: Bool
 
     public var id: String { path }
     public var isFolder: Bool { kind == .folder }
     public var isNote: Bool { kind == .note }
 
-    public init(path: String, name: String, kind: Kind, children: [FolderNode]) {
+    public init(path: String, name: String, kind: Kind, children: [FolderNode], isSecondary: Bool = false) {
         self.path = path
         self.name = name
         self.kind = kind
         self.children = children
+        self.isSecondary = isSecondary
     }
 }
 
@@ -51,14 +55,17 @@ public enum FolderTree {
             let path = folder.isEmpty ? entry.name : folder + "/" + entry.name
             if entry.isDirectory {
                 let inside = children(of: path, in: snapshot, showingAllFiles: showingAllFiles)
-                if showingAllFiles || !inside.isEmpty || (snapshot.entries[path] ?? []).isEmpty {
-                    folders.append(FolderNode(path: path, name: entry.name, kind: .folder, children: inside))
+                // Without every file, the folders shown are exactly those that are not secondary.
+                let isPrimary = inside.contains { !$0.isSecondary } || (snapshot.entries[path] ?? []).isEmpty
+                if showingAllFiles || isPrimary {
+                    folders.append(FolderNode(
+                        path: path, name: entry.name, kind: .folder, children: inside, isSecondary: !isPrimary))
                 }
             } else if LinkResolver.isMarkdown(entry.name) {
                 let name = (entry.name as NSString).deletingPathExtension
                 files.append(FolderNode(path: path, name: name, kind: .note, children: []))
             } else if showingAllFiles {
-                files.append(FolderNode(path: path, name: entry.name, kind: .file, children: []))
+                files.append(FolderNode(path: path, name: entry.name, kind: .file, children: [], isSecondary: true))
             }
         }
         return sorted(folders) + sorted(files)

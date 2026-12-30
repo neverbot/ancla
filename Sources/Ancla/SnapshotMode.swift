@@ -1184,6 +1184,10 @@ enum SnapshotMode {
             await look(appearance: .night)
             await showAllFiles(controller, "list-all-files-night")
         },
+        note("list-all-files-paper", "guides/setup.md") { controller in
+            await look(theme: .paper)
+            await showAllFiles(controller, "list-all-files-paper")
+        },
         note("list-all-files-off", "guides/setup.md", snaps: false) { controller in
             await showAllFiles(controller, "list-all-files-off")
             let model = controller.panels.model
@@ -1609,6 +1613,9 @@ enum SnapshotMode {
         check(model.node("img/shapes.png")?.kind == .file, step, "files outside note folders show")
         check(model.node("img/linked.png") == nil, step, "a symbolic link never shows")
         check(model.node("guides/setup.md")?.name == "setup", step, "a note shows without its extension")
+        check(model.node("guides/setup")?.isSecondary == true && photo?.isSecondary == true, step,
+              "the image folder and its image are fainter")
+        check(model.node("guides")?.isSecondary == false, step, "a folder with notes keeps its look")
     }
 
     /// Pins the note list and opens the folders holding `path`, so its row shows.
