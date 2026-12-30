@@ -17,7 +17,7 @@ Opening another folder saves and closes the notes of the one open before. A fold
 
 ## What counts as a note
 
-Every `.md` and `.markdown` file in the folder is a note, in any subfolder. Files and folders whose names start with a dot are left out, and so are symbolic links. Other files, such as images, stay where they are and show when a note links to them.
+Every `.md` and `.markdown` file in the folder is a note, in any subfolder. Files and folders whose names start with a dot are left out, and so are symbolic links. Other files, such as images, stay where they are and show when a note links to them. The note list lists only notes, the folders that hold them and empty folders, unless **Show all files** is on in [Settings](settings.md#general).
 
 ![The note list pinned at the left of a note: two open folders with their notes, then the notes at the top of the folder](shots/open-a-folder-list.png)
 
