@@ -88,7 +88,7 @@ import Testing
         #expect(throws: SiteBuildError.self) { try builder.build(pages) }
     }
 
-    @Test func copiesTheShotsThePagesShow() throws {
+    @Test func copiesTheShotsThePagesShowAndTheReadmePictures() throws {
         let fileManager = FileManager.default
         let root = fileManager.temporaryDirectory.appendingPathComponent("site-shots-\(UUID().uuidString)")
         defer { try? fileManager.removeItem(at: root) }
@@ -102,8 +102,9 @@ import Testing
         try Self.png(1800, 1120).write(to: shots.appendingPathComponent("note.png"))
         try Self.png(1800, 1120).write(to: shots.appendingPathComponent("note-night.png"))
         try Self.png(600, 400).write(to: shots.appendingPathComponent("unused.png"))
+        try Self.png(600, 400).write(to: shots.appendingPathComponent("readme-window.png"))
         let files = try SiteCommand.build(site: site, version: "1", fonts: [], fontLicence: nil, shots: shots)
         let copied = files.keys.filter { $0.hasPrefix("assets/shots/") }.sorted()
-        #expect(copied == ["assets/shots/note-night.png", "assets/shots/note.png"])
+        #expect(copied == ["assets/shots/note-night.png", "assets/shots/note.png", "assets/shots/readme-window.png"])
     }
 }

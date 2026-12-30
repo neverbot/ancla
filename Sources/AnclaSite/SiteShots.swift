@@ -18,6 +18,8 @@ public struct SiteShot: Equatable, Sendable {
 
     /// The folder of the shots in the output.
     public static let outputFolder = "assets/shots/"
+    /// Pictures for the repository's readme, published with the site though no page shows them.
+    public static let readmePrefix = "readme-"
 
     public init(name: String, pixelWidth: Int, pixelHeight: Int, hasNight: Bool) {
         self.name = name

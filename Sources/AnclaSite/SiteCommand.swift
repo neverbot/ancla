@@ -6,7 +6,7 @@ import Foundation
 /// The site folder holds `content/` (the markdown pages, and any file they link to), `template.html` and `static/`
 /// (copied into `assets/`). Fonts given with `--font` go to `assets/fonts/`, with the licence given with
 /// `--font-licence`. Screenshots come from the folder given with `--shots`; those the pages show, and their night
-/// versions, go to `assets/shots/`. The output also gets an empty `.nojekyll`.
+/// versions, go to `assets/shots/`, with the pictures named `readme-…` that the repository's readme shows. The output also gets an empty `.nojekyll`.
 public enum SiteCommand {
     static let usage = """
         usage: ancla-docs --site <folder> --output <folder> --version <version> \
@@ -128,6 +128,10 @@ public enum SiteCommand {
             for name in shot.hasNight ? [shot.name, shot.nightName] : [shot.name] {
                 output[SiteShot.outputFolder + name] = shotFiles[name]
             }
+        }
+        // The repository's readme shows these from the published site; no page names them.
+        for (name, data) in shotFiles where name.hasPrefix(SiteShot.readmePrefix) {
+            output[SiteShot.outputFolder + name] = data
         }
         return output
     }

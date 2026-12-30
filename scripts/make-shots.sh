@@ -4,7 +4,8 @@
 #
 # Runs the `docs-` steps of snapshot mode, which photograph invented garden notes by day and by night, then copies
 # each picture with a stable name: `NN-docs-<name>-day.png` becomes `<name>.png` and `NN-docs-<name>-night.png`
-# becomes `<name>-night.png`. Fails when a step fails or a picture has no partner.
+# becomes `<name>-night.png`. `readme-window.png` and its night version are the note window framed for the readme.
+# Fails when a step fails or a picture has no partner.
 set -euo pipefail
 
 usage="usage: scripts/make-shots.sh [--output <directory>]"
@@ -36,6 +37,12 @@ for file in "$snap"/*-docs-*-day.png "$snap"/*-docs-*-night.png; do
   cp "$file" "$out/$name.png"
   count=$((count + 1))
 done
+
+# The readme's picture: the note window, framed as macOS shows a window.
+[ -e "$out/index-note.png" ] || { echo "make-shots: no index-note.png for the readme" >&2; exit 1; }
+swift "$repo/scripts/frame-window.swift" "$out/index-note.png" "$out/readme-window.png" day
+swift "$repo/scripts/frame-window.swift" "$out/index-note-night.png" "$out/readme-window-night.png" night
+count=$((count + 2))
 
 missing=0
 for file in "$out"/*.png; do
