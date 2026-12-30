@@ -14,16 +14,20 @@ public struct SyncRequest: Sendable {
     public var holdingBack: String?
     /// Commits files that hold the app's own conflict markers: the user asked for it.
     public var allowingConflictMarkers: Bool
+    /// Told the changes the commit recorded, as soon as it is made, before the network is used: a sync that stops
+    /// later still made it.
+    public var onCommit: (@Sendable ([GitChange]) -> Void)?
 
     public init(
         commitMessage: String?, identity: GitIdentity?, push: Bool, holdingBack: String? = nil,
-        allowingConflictMarkers: Bool = false
+        allowingConflictMarkers: Bool = false, onCommit: (@Sendable ([GitChange]) -> Void)? = nil
     ) {
         self.commitMessage = commitMessage
         self.identity = identity
         self.push = push
         self.holdingBack = holdingBack
         self.allowingConflictMarkers = allowingConflictMarkers
+        self.onCommit = onCommit
     }
 }
 
@@ -99,6 +103,7 @@ public enum SyncEngine {
             let text = concluding ? CommitMessage.merge(remote: remote?.name ?? "origin") : message
             committed = try repository.commitChanges(
                 message: text, identity: identity, allowingConflictMarkers: request.allowingConflictMarkers)
+            if committed != nil { request.onCommit?(start.changes) }
         }
 
         guard let remote else { return try report(nil, pushed: false) }

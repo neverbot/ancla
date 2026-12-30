@@ -25,6 +25,15 @@ private final class ContextSource: @unchecked Sendable {
     }
 }
 
+/// The changes the engine reported as committed.
+private final class CommitRecord: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [GitChange] = []
+
+    func add(_ changes: [GitChange]) { lock.withLock { recorded += changes } }
+    var changes: [GitChange] { lock.withLock { recorded } }
+}
+
 @Suite struct SyncEngineTests {
     private func save(_ message: String? = "Update alpha.md", identity: GitIdentity? = Fixture.author, push: Bool = true) -> SyncRequest {
         SyncRequest(commitMessage: message, identity: identity, push: push)
@@ -54,6 +63,28 @@ private final class ContextSource: @unchecked Sendable {
         #expect(report.status.upstream == "origin/main")
         let info = try Fixture.commitInfo(committed.hex, in: pair.a)
         #expect(info.message == "Update alpha.md")
+    }
+
+    @Test func theCommitIsReportedEvenWhenTheFetchFails() throws {
+        let pair = try Fixture.remotePair()
+        try Fixture.write("Lorem notes, mine.\n", "alpha.md", in: pair.a)
+        let recorded = CommitRecord()
+        var request = save()
+        request.onCommit = { recorded.add($0) }
+        struct Unreachable: Error {}
+        let source = ContextSource(before: [1: { throw Unreachable() }])
+        #expect(throws: Unreachable.self) { try run(request, in: pair.a, source: source) }
+        let paths = recorded.changes.map(\.path)
+        #expect(paths == ["alpha.md"])
+    }
+
+    @Test func nothingIsReportedWithoutACommit() throws {
+        let pair = try Fixture.remotePair()
+        let recorded = CommitRecord()
+        var request = save()
+        request.onCommit = { recorded.add($0) }
+        _ = try run(request, in: pair.a)
+        #expect(recorded.changes.isEmpty)
     }
 
     @Test func remoteChangesAreBroughtInBeforePushing() throws {
