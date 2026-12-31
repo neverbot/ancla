@@ -243,6 +243,70 @@ enum SnapshotFixtures {
                 The end.
 
                 """,
+            "spacing.md": """
+                # Spacing
+
+                A paragraph before the code.
+                ```sh
+                water --bed north --litres 4
+                ```
+                A paragraph after the code.
+
+                A paragraph before the gap.
+
+                ```sh
+                water --bed south --litres 2
+                ```
+
+                A paragraph after the gap.
+
+                1. Dig the bed
+                2. Sow the seeds in rows:
+
+                       sow --row 3 --depth 2
+                3. Water the rows
+                4. Rake the paths:
+
+                       rake --path east
+
+                5. Rest
+
+                > A quoted line.
+                > ```sh
+                > water --bed west
+                > ```
+                > The end of the quote.
+
+                Before the formula.
+                $$
+                w = 4 \\times n
+                $$
+                After the formula.
+
+                Before the diagram.
+                ```mermaid
+                flowchart LR
+                  Sow --> Water
+                ```
+                After the diagram.
+
+                Before the table.
+                | Bed | Litres |
+                |:----|-------:|
+                | North | 4 |
+
+                After the table.
+
+                - Tools:
+                  | Tool | Use |
+                  |------|-----|
+                  | Rake | Paths |
+                - Seeds
+
+                The end of the beds, the end of the paths, the end of the rows and the end of the note, written long \
+                enough to fill the page below the table so the page can scroll down to it.
+
+                """,
             "scrolling.md": scrollingNote(),
             "deleting.md": deletingNote(),
             "long.md": longNote(kilobytes: 50),

@@ -69,13 +69,17 @@ final class StyleApplier {
         // A code block's first and last drawn lines depend on its fences, so a change in one line restyles the
         // whole block. A table drawn as a grid is laid out from all of its rows, so a change in one restyles all of
         // them; a table shown as its rows restyles only the changed ones.
+        // Both also leave room around themselves unless the line next to them is blank, so a change in that line
+        // restyles them too.
         var covered = ranges
         for run in rendering.plan.runs {
-            guard case .codeBlock = run.role, ranges.contains(where: { $0.intersects(run.range) }) else { continue }
-            covered.append(run.range)
+            guard case .codeBlock = run.role else { continue }
+            let reach = Self.withNeighbourLines(run.range, in: text)
+            if ranges.contains(where: { $0.intersects(reach) }) { covered.append(run.range) }
         }
         for table in rendering.plan.tables where !showsRows(table, revealed: revealed) {
-            if ranges.contains(where: { $0.intersects(table.range) }) { covered.append(table.range) }
+            let reach = Self.withNeighbourLines(table.range, in: text)
+            if ranges.contains(where: { $0.intersects(reach) }) { covered.append(table.range) }
         }
         // A formula is drawn from all of its characters, which may span lines.
         for math in rendering.plan.math where ranges.contains(where: { $0.intersects(math.range) }) {
@@ -443,6 +447,9 @@ final class StyleApplier {
         guard let part = Self.clip(UTF16Range(location: first.location, length: NSMaxRange(last) - first.location),
                                    to: range)
         else { return }
+        // A block written right against a line of text keeps the room a blank line would leave.
+        let above = Self.blankBefore(opening, in: text) ? 0 : theme.blankLine
+        let below = Self.blankAfter(closing, in: text) ? 0 : theme.blankLine
         var location = part.location
         while location < NSMaxRange(part) {
             let line = text.paragraphRange(for: NSRange(location: location, length: 0))
@@ -450,12 +457,13 @@ final class StyleApplier {
             let isLast = line.location == last.location
             let decoration = CodeBlockDecoration(
                 isFirst: isFirst, isLast: isLast, language: language, showsLanguage: fencesHidden,
-                fill: theme.code, labelColor: theme.codeLabel, notice: isLast ? notice : nil)
+                fill: theme.code, labelColor: theme.codeLabel, notice: isLast ? notice : nil,
+                marginAbove: above, marginBelow: below)
             storage.addAttribute(.anclaBlock, value: decoration, range: line)
             if isFirst || isLast {
                 indent(line, storage: storage) { style in
-                    if isFirst { style.paragraphSpacingBefore = Self.codeBlockPadding }
-                    if isLast { style.paragraphSpacing = Self.codeBlockPadding + (notice?.room ?? 0) }
+                    if isFirst { style.paragraphSpacingBefore = above + Self.codeBlockPadding }
+                    if isLast { style.paragraphSpacing = Self.codeBlockPadding + (notice?.room ?? 0) + below }
                 }
             }
             location = NSMaxRange(line)
@@ -477,6 +485,38 @@ final class StyleApplier {
     }
 
     static let codeBlockPadding: CGFloat = 12
+
+    /// Whether the line before `line` holds only blanks and quote markers, or `line` starts the note.
+    static func blankBefore(_ line: NSRange, in text: NSString) -> Bool {
+        guard line.location > 0 else { return true }
+        return isBlank(text.paragraphRange(for: NSRange(location: line.location - 1, length: 0)), in: text)
+    }
+
+    /// Whether the line after `line` holds only blanks and quote markers, or `line` ends the note.
+    static func blankAfter(_ line: NSRange, in text: NSString) -> Bool {
+        let end = NSMaxRange(line)
+        guard end < text.length else { return true }
+        return isBlank(text.paragraphRange(for: NSRange(location: end, length: 0)), in: text)
+    }
+
+    private static func isBlank(_ line: NSRange, in text: NSString) -> Bool {
+        for index in line.location..<NSMaxRange(line) {
+            switch text.character(at: index) {
+            case 0x20, 0x09, 0x0A, 0x0D, 0x3E: continue // space, tab, line breaks, `>`
+            default: return false
+            }
+        }
+        return true
+    }
+
+    /// `range` with the whole line before it and the whole line after it.
+    static func withNeighbourLines(_ range: UTF16Range, in text: NSString) -> UTF16Range {
+        let lines = Self.lines(of: range, in: text)
+        let start = lines.location > 0 ? text.paragraphRange(for: NSRange(location: lines.location - 1, length: 0)).location : 0
+        let end = lines.end < text.length ? NSMaxRange(text.paragraphRange(for: NSRange(location: lines.end, length: 0)))
+            : lines.end
+        return UTF16Range(location: start, length: end - start)
+    }
 
     // MARK: Math
 
@@ -721,6 +761,11 @@ final class StyleApplier {
         storage.enumerateAttribute(.anclaLink, in: lines) { value, range, _ in
             if let value { links.append((range, value)) }
         }
+        // A table written right against a line of text keeps the room a blank line would leave.
+        let headerLine = text.paragraphRange(for: NSRange(location: lines.location, length: 0))
+        let lastLine = text.paragraphRange(for: NSRange(location: max(lines.location, NSMaxRange(lines) - 1), length: 0))
+        let above = RenderedTable.margin + (Self.blankBefore(headerLine, in: text) ? 0 : theme.blankLine)
+        let below = RenderedTable.margin + (Self.blankAfter(lastLine, in: text) ? 0 : theme.blankLine)
         let hidden = theme.hidden
         var styles: [CGFloat: NSParagraphStyle] = [:]
         var rows = content.rowLines.makeIterator()
@@ -733,12 +778,12 @@ final class StyleApplier {
             if let start = nextRow, start >= line.location, start < NSMaxRange(line) {
                 let isFirst = row == 0
                 let isLast = row == content.rowLines.count - 1
-                let top = isFirst ? RenderedTable.margin : 0
+                let top = isFirst ? above : 0
                 let before = top + grid.blockHeight(row)
                 if isLast {
                     let paragraph = theme.collapsedParagraph.mutableCopy() as! NSMutableParagraphStyle
                     paragraph.paragraphSpacingBefore = before
-                    paragraph.paragraphSpacing = RenderedTable.margin
+                    paragraph.paragraphSpacing = below
                     attributes[.paragraphStyle] = paragraph
                 } else if let known = styles[before] {
                     attributes[.paragraphStyle] = known

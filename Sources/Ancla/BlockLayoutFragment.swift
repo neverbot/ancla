@@ -29,10 +29,13 @@ final class CodeBlockDecoration: NSObject {
     let labelColor: NSColor
     /// A line written under the block, on the last line's decoration: why a diagram shows as written.
     let notice: BlockNotice?
+    /// Room left clear above the fill, on the first line, and below it (and below the notice), on the last line.
+    let marginAbove: CGFloat
+    let marginBelow: CGFloat
 
     init(
         isFirst: Bool, isLast: Bool, language: String?, showsLanguage: Bool, fill: NSColor, labelColor: NSColor,
-        notice: BlockNotice? = nil
+        notice: BlockNotice? = nil, marginAbove: CGFloat = 0, marginBelow: CGFloat = 0
     ) {
         self.isFirst = isFirst
         self.isLast = isLast
@@ -41,13 +44,15 @@ final class CodeBlockDecoration: NSObject {
         self.fill = fill
         self.labelColor = labelColor
         self.notice = notice
+        self.marginAbove = isFirst ? marginAbove : 0
+        self.marginBelow = isLast ? marginBelow : 0
     }
 
     override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? CodeBlockDecoration else { return false }
         return isFirst == other.isFirst && isLast == other.isLast && language == other.language
             && showsLanguage == other.showsLanguage && fill == other.fill && labelColor == other.labelColor
-            && notice == other.notice
+            && notice == other.notice && marginAbove == other.marginAbove && marginBelow == other.marginBelow
     }
 
     override var hash: Int { language.hashValue ^ (isFirst ? 1 : 0) ^ (isLast ? 2 : 0) }
@@ -355,8 +360,17 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
         drawCodeSpans(in: context)
     }
 
+    /// The room, in this fragment, outside a code block's fill: above it on the block's first line, below it (and
+    /// its notice) on the last. Zero on other lines and outside code blocks.
+    var codeMargins: (above: CGFloat, below: CGFloat) {
+        guard let code = block as? CodeBlockDecoration else { return (0, 0) }
+        return (code.marginAbove, code.marginBelow + (code.notice?.room ?? 0))
+    }
+
     private func drawCodeBlock(_ code: CodeBlockDecoration, in context: CGContext) {
         var rect = textColumnRect
+        rect.origin.y += code.marginAbove
+        rect.size.height = max(0, rect.height - code.marginAbove - code.marginBelow)
         // Reaches into the next line's fragment, which paints over it, so no seam shows between lines.
         if !code.isLast { rect.size.height += 1 }
         if code.isLast, let notice = code.notice {

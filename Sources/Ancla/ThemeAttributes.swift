@@ -106,6 +106,9 @@ struct ThemeAttributes {
     /// One em of body text.
     var em: CGFloat { bodyFont.pointSize }
 
+    /// The height of an empty line of body text: the room a blank line leaves between two paragraphs.
+    var blankLine: CGFloat { bodyParagraph.minimumLineHeight + bodyParagraph.lineSpacing }
+
     /// A paragraph style whose lines are `lineHeight` apart with the text centred in each line. TextKit 2 places
     /// the room that a minimum line height adds above the text and ignores a negative baseline offset (a positive
     /// one shortens the line), so half the room comes from the line height and half from the spacing after it.

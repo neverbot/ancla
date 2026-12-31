@@ -537,6 +537,41 @@ enum SnapshotMode {
             await settle(controller.editor)
             print("snapshot: blocks-task-clicked: checked \(controller.editor.textView.string.contains("[x] Order"))")
         },
+        // Code blocks and grids keep the room of a blank line from the text next to them, written or not.
+        note("spacing-day", "spacing.md") { controller in
+            await settle(controller.editor)
+            checkBlockRoom(controller.editor, "spacing-day", blocks: 7)
+        },
+        note("spacing-night", "spacing.md") { controller in
+            await look(appearance: .night)
+            checkBlockRoom(controller.editor, "spacing-night", blocks: 7)
+        },
+        note("spacing-lower-day", "spacing.md") { controller in
+            await show(controller, from: "5. Rest", caret: nil)
+        },
+        note("spacing-table", "spacing.md") { controller in
+            await show(controller, from: "Before the table.", caret: nil)
+        },
+        note("spacing-caret-in-code", "spacing.md") { controller in
+            caret(in: controller, after: "sow --row", offset: 2)
+            await settle(controller.editor)
+        },
+    ] + ThemeName.allCases.flatMap { theme in
+        [Appearance.day, .night].map { appearance in
+            note("spacing-\(theme.rawValue)-\(appearance.rawValue)", "spacing.md", snaps: false) { controller in
+                await look(theme: theme, appearance: appearance)
+                checkBlockRoom(controller.editor, "spacing-\(theme.rawValue)-\(appearance.rawValue)", blocks: 7)
+            }
+        }
+    } + [
+        // Text typed on the blank line after a block keeps the block's room from it.
+        note("spacing-typed", "spacing.md") { controller in
+            caret(in: controller, after: "A paragraph after the gap.", offset: -1)
+            await settle(controller.editor)
+            type("Then.", in: controller)
+            await settle(controller.editor)
+            checkBlockRoom(controller.editor, "spacing-typed", blocks: 7)
+        },
         note("image", "images.md") { _ in
             // The decode finishes after the first rendering; its lines are styled again when it does.
             try? await Task.sleep(for: .milliseconds(500))
@@ -4549,6 +4584,68 @@ enum SnapshotMode {
         let limit = container.size.width - container.lineFragmentPadding
         print("snapshot: \(step): \(blocks) code blocks, widest line reaches \(widest) of \(limit)")
         check(blocks > 0 && widest <= limit + 0.5, step, "every code line ends inside the column")
+    }
+
+    /// Checks that each code block's fill and each grid has at least a blank line's room above and below it, to the
+    /// nearest line of text, whether or not the note leaves a blank line there; and that a block's fill holds only
+    /// its own lines.
+    private static func checkBlockRoom(_ editor: EditorViewController, _ step: String, blocks count: Int) {
+        guard let layout = editor.textView.textLayoutManager else { return check(false, step, "the page is laid out") }
+        layout.ensureLayout(for: layout.documentRange)
+        var fragments: [NSTextLayoutFragment] = []
+        layout.enumerateTextLayoutFragments(from: layout.documentRange.location, options: []) { fragment in
+            fragments.append(fragment)
+            return true
+        }
+        func text(_ fragment: NSTextLayoutFragment) -> NSAttributedString? {
+            (fragment.textElement as? NSTextParagraph)?.attributedString
+        }
+        // A line of text: not blank, not collapsed, not part of a block.
+        func isText(_ fragment: NSTextLayoutFragment) -> Bool {
+            guard let string = text(fragment), fragment.layoutFragmentFrame.height >= 1 else { return false }
+            if string.length > 0, string.attribute(.anclaBlock, at: 0, effectiveRange: nil) != nil { return false }
+            return !string.string.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r\n>")).isEmpty
+        }
+        let needed = editor.applier.theme.blankLine - 0.5
+        var blocks = 0
+        var tight: [String] = []
+        for (index, fragment) in fragments.enumerated() {
+            guard let block = fragment as? BlockLayoutFragment, let string = text(fragment), string.length > 0 else {
+                continue
+            }
+            let decoration = string.attribute(.anclaBlock, at: 0, effectiveRange: nil)
+            let frame = fragment.layoutFragmentFrame
+            let name = string.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            var top: CGFloat?
+            var bottom: CGFloat?
+            if let code = decoration as? CodeBlockDecoration {
+                if code.isFirst { top = frame.minY + block.codeMargins.above }
+                if code.isLast { bottom = frame.maxY - block.codeMargins.below }
+                if code.isLast, string.attribute(.font, at: string.length - 1, effectiveRange: nil) as? NSFont
+                    != editor.applier.theme.codeFont, name != "```" {
+                    tight.append("\(name) is not code")
+                }
+            } else if let row = decoration as? TableRowDecoration, let table = row.table {
+                if row.row == 0 { top = frame.minY + (block.tableRowTop ?? 0) }
+                // The grid ends where the line's spacing after it starts, the margin included.
+                let style = string.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+                if row.row == table.rows.count - 1 { bottom = frame.maxY - (style?.paragraphSpacing ?? 0) }
+            } else {
+                continue
+            }
+            if let top {
+                blocks += 1
+                if let above = fragments[..<index].last(where: isText), top - above.layoutFragmentFrame.maxY < needed {
+                    tight.append("above \(name): \(top - above.layoutFragmentFrame.maxY)")
+                }
+            }
+            if let bottom, let below = fragments[(index + 1)...].first(where: isText),
+               below.layoutFragmentFrame.minY - bottom < needed {
+                tight.append("below \(name): \(below.layoutFragmentFrame.minY - bottom)")
+            }
+        }
+        print("snapshot: \(step): \(blocks) blocks, \(tight.count) short of \(needed + 0.5) points: \(tight)")
+        check(blocks == count && tight.isEmpty, step, "\(count) blocks keep a blank line's room from the text")
     }
 
     /// The middle of the first occurrence of `text`, in the text view's coordinates.

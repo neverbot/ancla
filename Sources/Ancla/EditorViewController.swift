@@ -1901,8 +1901,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let width = container.size.width - 2 * padding
         let rect: NSRect
         if block.kind == .code {
-            let top = first.layoutFragmentFrame.minY
-            let bottom = last.layoutFragmentFrame.maxY
+            let top = first.layoutFragmentFrame.minY + ((first as? BlockLayoutFragment)?.codeMargins.above ?? 0)
+            let bottom = last.layoutFragmentFrame.maxY - ((last as? BlockLayoutFragment)?.codeMargins.below ?? 0)
             // The border sits just outside the block's fill.
             rect = NSRect(x: left, y: origin.y + top, width: width, height: bottom - top).insetBy(dx: -1, dy: -1)
         } else {
