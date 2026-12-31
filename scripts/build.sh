@@ -9,5 +9,7 @@ set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
 source scripts/lib/swift-flags.sh
+source "$repo/scripts/lib/prune-caches.sh"
+prune_build_caches "$repo"
 
 swift build "${swift_flags[@]}" "$@" 2>&1 | drop_missing_search_paths

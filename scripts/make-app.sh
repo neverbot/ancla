@@ -35,6 +35,8 @@ entitlements="$repo/packaging/ancla.entitlements"
 #    In release, the prefix maps keep absolute source paths out of the binary; mapping only Sources (not the
 #    repository root) leaves Clang's module cache under .build working.
 source "$repo/scripts/lib/swift-flags.sh"
+source "$repo/scripts/lib/prune-caches.sh"
+prune_build_caches "$repo"
 if [ "$debug" = 1 ]; then
   flags=("${swift_flags[@]}")
 else

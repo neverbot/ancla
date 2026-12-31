@@ -12,6 +12,8 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
 
 source scripts/lib/swift-flags.sh
+source "$repo/scripts/lib/prune-caches.sh"
+prune_build_caches "$repo"
 
 filtered=0
 for arg in "$@"; do
