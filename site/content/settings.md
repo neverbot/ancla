@@ -8,7 +8,7 @@ order: 2
 
 ## General
 
-**Note list** › **Show all files**, off by default, lists every folder and file in the note list. Files that are not notes show dimmed, as folders do, with their whole names. A click on such a file opens it in its default app; a file that could run code shows in Finder instead.
+**Note list** › **Show all files**, off by default, lists every folder and file in the note list. Files that are not notes show dimmed, as folders do, with their whole names. A click on such a file selects it, and ↑ and ↓ move the selection through the list. A double click or Return opens the file in its default app; a file that could run code shows in Finder instead. Escape gives the keyboard back to the note.
 
 **Terminal command** shows the line that links the `ancla` command into Terminal, written for where this copy of Ancla is, and a **Copy** button. See [Install](install.md#the-terminal-command).
 

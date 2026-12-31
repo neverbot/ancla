@@ -5,8 +5,10 @@ import UniformTypeIdentifiers
 
 /// The folder's notes in their folders, and with the setting for every file, the other folders and files. Notes are
 /// in ink; folders in the muted colour; other files, and folders shown only because every file shows, in a fainter
-/// muted. A click on a note shows it (⌘-click: in a new window); a click on another file opens it outside the
-/// app; a click on a folder opens or closes it. The window's own note is marked across the row. A secondary click opens the row's menu
+/// muted. A click on a note shows it (⌘-click: in a new window); a click on another file selects it and gives the
+/// list the keyboard (↑ and ↓ select, Return opens, Escape ends), and a double click opens it outside the app
+/// (`PanelHostingView`); a click on a folder opens or closes it. The window's own note is marked across the row; the
+/// selected row is marked and outlined. A secondary click opens the row's menu
 /// (`PanelHostingView`), and the row it targets is outlined while the menu shows; a row being renamed hides its name
 /// under the field that edits it. A row dragged onto a folder, or onto the list outside the rows for the root, moves
 /// there; the folder it would land in is outlined, and a closed folder opens when the drag rests on it. Whenever the
@@ -32,6 +34,7 @@ struct NoteListView: View {
             }
             .onAppear { reveal(model.current, proxy) }
             .onChange(of: model.current) { _, current in reveal(current, proxy) }
+            .onChange(of: model.selected) { _, selected in reveal(selected ?? "", proxy) }
         }
         .scrollIndicators(.automatic)
         .overlay(model.dropFolder == ""
@@ -54,7 +57,8 @@ struct NoteListView: View {
         let type = fonts.type
         let isOpen = model.expanded.contains(node.path)
         let isCurrent = node.isNote && node.path == model.current
-        let isMarked = model.marked == node.path
+        let isSelected = model.selected == node.path
+        let isMarked = model.marked == node.path || isSelected
         let isRenaming = model.renaming == node.path
         let isDropTarget = node.isFolder && model.dropFolder == node.path
         let faint = colors.muted.opacity(Self.secondaryOpacity(
@@ -85,7 +89,7 @@ struct NoteListView: View {
         .padding(.leading, CGFloat(row.depth) * CGFloat(type.indent))
         .frame(height: CGFloat(type.rowHeight))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isCurrent || isDropTarget
+        .background(isCurrent || isDropTarget || isSelected
             ? RoundedRectangle(cornerRadius: Self.currentCornerRadius).fill(colors.code) : nil)
         .overlay(isDropTarget || isMarked
             ? RoundedRectangle(cornerRadius: Self.currentCornerRadius)
@@ -99,19 +103,24 @@ struct NoteListView: View {
         }
         .onDrop(of: [NoteListDrag.type], delegate: NoteListDropDelegate(model: model, row: node.path))
         .onTapGesture {
-            defer { model.onInteraction?() }
-            if node.isFolder {
+            // A double click on a file opens it from the hosting view's mouse-down; each click lands here as one.
+            switch NoteListClick.action(for: node.kind, clickCount: 1) {
+            case .toggleFolder:
                 let animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 withAnimation(animated ? .easeOut(duration: 0.15) : nil) { model.toggleFolder(node.path) }
-            } else if node.isNote {
+                model.onInteraction?()
+            case .openNote:
                 model.onOpen?(node.path, nil, NSEvent.modifierFlags.contains(.command))
-            } else {
+                model.onInteraction?()
+            case .select:
+                model.select(node.path)
+            case .openFile:
                 model.onOpenFile?(node.path)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: node.name))
-        .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAddTraits(isCurrent || isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityValue(node.isFolder ? (isOpen ? String(localized: "Expanded") : String(localized: "Collapsed")) : "")
         .accessibilityAction(.showMenu) { model.onShowMenu?(node.path) }
     }

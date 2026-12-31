@@ -62,6 +62,11 @@ final class PanelHost: NSViewController {
             return model.onMenu?(node)
         }
         model.onShowMenu = { [weak leftPanel] path in leftPanel?.contentView.showMenu(forRow: path) }
+        leftPanel.contentView.onListKey = { [weak model] key in model?.handleListKey(key) ?? false }
+        leftPanel.contentView.onResignKeyboard = { [weak model] in
+            if model?.selected != nil { model?.selected = nil }
+        }
+        leftPanel.contentView.onDoubleClickRow = { [weak model] path in model?.doubleClick(path) ?? false }
         leftSlot.view = NSView()
         rightSlot.view = NSView()
         leftItem = NSSplitViewItem(viewController: leftSlot)
@@ -84,6 +89,7 @@ final class PanelHost: NSViewController {
         split.addSplitViewItem(editorItem)
         split.addSplitViewItem(rightItem)
         model.onInteraction = { [weak self] in self?.returnKeyboardToText() }
+        model.onSelect = { [weak self] in self?.giveKeyboardToList() }
         split.isCollapsed = { [weak self] index in
             guard let self else { return true }
             return index == 0 ? self.leftItem.isCollapsed : self.rightItem.isCollapsed
@@ -198,6 +204,17 @@ final class PanelHost: NSViewController {
 
     /// The field of a rename in progress, for checks.
     var renameField: RenameField? { leftPanel.contentView.renameField }
+
+    /// The note list takes the keyboard while one of its rows is selected.
+    private func giveKeyboardToList() {
+        let list = leftPanel.contentView
+        guard let window = view.window, window.firstResponder !== list else { return }
+        list.holdsKeyboard = true
+        if !window.makeFirstResponder(list) {
+            list.holdsKeyboard = false
+            model.selected = nil
+        }
+    }
 
     /// Clicks in a panel leave the caret in the text, so typing goes on there and closes floating panels.
     private func returnKeyboardToText() {
@@ -566,11 +583,19 @@ final class PanelHost: NSViewController {
     }
 }
 
-/// Hosts a panel's content without ever taking the keyboard from the text. Shows the tool tips of the rows as
-/// native tool tips of its own, registered over each row's frame.
+/// Hosts a panel's content, which takes the keyboard from the text only while a note-list row is selected. Shows
+/// the tool tips of the rows as native tool tips of its own, registered over each row's frame.
 final class PanelHostingView: NSHostingView<PanelView>, NSViewToolTipOwner {
-    override var acceptsFirstResponder: Bool { false }
+    /// True from the selection of a note-list row until the view gives the keyboard up.
+    var holdsKeyboard = false
+    override var acceptsFirstResponder: Bool { holdsKeyboard }
     override var mouseDownCanMoveWindow: Bool { false }
+    /// A key the note list answers, while the view holds the keyboard; false when it was not used.
+    var onListKey: ((NoteListKey) -> Bool)?
+    /// The view gave the keyboard up.
+    var onResignKeyboard: (() -> Void)?
+    /// A double click on the note-list row at a path; true when it opened the row.
+    var onDoubleClickRow: ((String) -> Bool)?
 
     /// The tool tips registered, in this view's coordinates.
     private(set) var toolTips: [PanelToolTip] = []
@@ -607,7 +632,32 @@ final class PanelHostingView: NSHostingView<PanelView>, NSViewToolTipOwner {
 
     override func mouseDown(with event: NSEvent) {
         if event.modifierFlags.contains(.control), showMenu(for: event) { return }
+        if event.clickCount == 2, let row = row(at: convert(event.locationInWindow, from: nil)), !row.isFolder {
+            _ = onDoubleClickRow?(row.path)
+        }
         super.mouseDown(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let key: NoteListKey? = switch event.keyCode {
+        case 126: .up
+        case 125: .down
+        case 36, 76: .open
+        case 53: .end
+        default: nil
+        }
+        let plain = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        if holdsKeyboard, plain, let key, onListKey?(key) == true { return }
+        super.keyDown(with: event)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned, holdsKeyboard {
+            holdsKeyboard = false
+            onResignKeyboard?()
+        }
+        return resigned
     }
 
     /// Shows the menu of the row under the event; false when there is no row there or it has no menu.

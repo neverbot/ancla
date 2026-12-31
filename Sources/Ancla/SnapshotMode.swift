@@ -1208,6 +1208,11 @@ enum SnapshotMode {
             let next = FolderTree.note(replacing: "guides/setup.md", in: controller.panels.model.tree)
             check(next.map(LinkResolver.isMarkdown) == true, "list-all-files-menu", "the note after a trash is a note")
         },
+        // A click on a file selects it and gives the list the keyboard; arrows select, Return and a double click
+        // open it outside the app, Escape gives the keyboard back. The photograph shows the selected file.
+        note("list-file-click", "guides/setup.md") { controller in
+            await checkFileClicks(controller, "list-file-click")
+        },
         note("list-menu-note", cleanup: { _ in closeListMenu() }) { controller in
             await showListRow(controller, "guides/setup.md")
             let model = controller.panels.model
@@ -1616,6 +1621,87 @@ enum SnapshotMode {
         check(model.node("guides/setup")?.isSecondary == true && photo?.isSecondary == true, step,
               "the image folder and its image are fainter")
         check(model.node("guides")?.isSecondary == false, step, "a folder with notes keeps its look")
+    }
+
+    /// Clicks, double-clicks and presses keys on the row of an image in the note list, through the window's own
+    /// event handling, and checks which of them open it. Opening is recorded, never done.
+    private static func checkFileClicks(_ controller: NoteWindowController, _ step: String) async {
+        await showAllFiles(controller, step)
+        let model = controller.panels.model
+        let hosting = controller.panels.panelContent(.left)
+        guard let window = controller.window else { return check(false, step, "the window shows") }
+        let photo = "guides/setup/photo.png"
+        let opener = model.onOpenFile
+        var opened: [String] = []
+        model.onOpenFile = { opened.append($0) }
+        defer { model.onOpenFile = opener }
+        func click(_ path: String, count: Int) {
+            guard let rect = hosting.rows.first(where: { $0.path == path })?.rect else {
+                return check(false, step, "the row of \(path) has a frame")
+            }
+            let point = hosting.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+            for number in 1...count {
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    guard let event = NSEvent.mouseEvent(
+                        with: type, location: point, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: 0, clickCount: number, pressure: 1)
+                    else { return }
+                    window.sendEvent(event)
+                }
+            }
+        }
+        func press(_ keyCode: UInt16, _ characters: String) {
+            guard let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)
+            else { return }
+            window.sendEvent(event)
+        }
+        let settle = { try? await Task.sleep(for: .milliseconds(200)) }
+
+        click(photo, count: 1)
+        await settle()
+        check(opened.isEmpty, step, "a click on a file does not open it")
+        check(model.selected == photo, step, "a click on a file selects it")
+        check(window.firstResponder === hosting, step, "the list holds the keyboard after a click on a file")
+
+        let rows = model.rows.map(\.node.path)
+        let next = rows.firstIndex(of: photo).map { rows[min($0 + 1, rows.count - 1)] }
+        press(125, String(UnicodeScalar(NSDownArrowFunctionKey)!))
+        await settle()
+        check(model.selected == next && next != photo, step, "↓ selects the next row")
+        check(opened.isEmpty && model.current == "guides/setup.md", step, "↓ opens nothing")
+        press(126, String(UnicodeScalar(NSUpArrowFunctionKey)!))
+        await settle()
+        check(model.selected == photo, step, "↑ selects the file again")
+        check(opened.isEmpty, step, "↑ opens nothing")
+
+        press(36, "\r")
+        await settle()
+        check(opened == [photo], step, "Return opens the selected file")
+        check(model.selected == photo, step, "the file stays selected after Return")
+
+        press(53, "\u{1b}")
+        await settle()
+        check(model.selected == nil, step, "Escape ends the selection")
+        check(window.firstResponder === controller.editor.textView, step, "Escape gives the keyboard to the text")
+
+        opened = []
+        click(photo, count: 2)
+        await settle()
+        check(opened == [photo], step, "a double click opens the file once")
+
+        click("guides/setup.md", count: 1)
+        await settle()
+        check(opened == [photo], step, "a click on a note opens nothing outside the app")
+        check(model.selected == nil, step, "a click on a note ends the selection")
+        check(window.firstResponder === controller.editor.textView, step, "a click on a note gives the keyboard to the text")
+
+        click(photo, count: 1)
+        await settle()
+        check(model.selected == photo && opened == [photo], step, "the file is selected again, not opened")
     }
 
     /// Pins the note list and opens the folders holding `path`, so its row shows.

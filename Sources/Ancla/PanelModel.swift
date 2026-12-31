@@ -80,6 +80,9 @@ final class PanelModel {
     var fonts: PanelFonts
     /// The note-list row outlined: the one a menu shows for, or an item just made.
     var marked: String?
+    /// The note-list row chosen by a click on a file, or by the arrow keys after one, while the list holds the
+    /// keyboard; nil when the text has it.
+    var selected: String?
     /// The note-list row whose name is being edited in place.
     var renaming: String?
     /// The note-list row a drag is over, nil when none; see `dropFolder`.
@@ -101,8 +104,10 @@ final class PanelModel {
 
     /// A note was clicked in a panel: its path, the line to show (nil for the top) and whether ⌘ was held.
     @ObservationIgnored var onOpen: ((String, Int?, Bool) -> Void)?
-    /// A file that is not a note was clicked in the note list: its path.
+    /// A file that is not a note was opened from the note list (double click or Return): its path.
     @ObservationIgnored var onOpenFile: ((String) -> Void)?
+    /// A note-list row was selected: the list takes the keyboard.
+    @ObservationIgnored var onSelect: (() -> Void)?
     /// A pinned panel was resized by dragging its edge; its width is already in the preferences.
     @ObservationIgnored var onResize: ((PanelSide) -> Void)?
     /// The pin button of a panel was clicked.
@@ -182,6 +187,11 @@ final class PanelModel {
         let all = preferences.noteListShowsAllFiles
         let built = index.map { FolderTree.build($0.snapshot, showingAllFiles: all) } ?? []
         if built != tree { tree = built }
+        // A selected row that is gone gives the keyboard back to the text.
+        if let selected, node(selected) == nil {
+            self.selected = nil
+            onInteraction?()
+        }
     }
 
     /// Lists the note list again whenever the setting for every file changes. Re-armed after each change:
@@ -232,6 +242,46 @@ final class PanelModel {
 
     /// The note list rows as its folders are open now.
     var rows: [FolderTree.Row] { FolderTree.rows(tree, expanded: expanded) }
+
+    /// Selects the note-list row at `path`; the list takes the keyboard.
+    func select(_ path: String) {
+        if selected != path { selected = path }
+        onSelect?()
+    }
+
+    /// Answers a key pressed while the note list holds the keyboard; false when nothing is selected. Arrows select
+    /// without opening; Return opens a note in the window (the keyboard goes back to the text), another file in its
+    /// default app, and opens or closes a folder; Escape gives the keyboard back to the text.
+    func handleListKey(_ key: NoteListKey) -> Bool {
+        guard let selected else { return false }
+        switch key {
+        case .up, .down:
+            if let next = NoteListSelection.moved(selected, by: key == .up ? -1 : 1, in: rows), next != selected {
+                self.selected = next
+            }
+        case .open:
+            guard let node = node(selected) else { return false }
+            switch node.kind {
+            case .folder: toggleFolder(node.path)
+            case .note:
+                onOpen?(node.path, nil, false)
+                onInteraction?()
+            case .file: onOpenFile?(node.path)
+            }
+        case .end:
+            onInteraction?()
+        }
+        return true
+    }
+
+    /// A double click on the note-list row at `path`: opens it when it is a file; false otherwise.
+    func doubleClick(_ path: String) -> Bool {
+        guard let node = node(path), NoteListClick.action(for: node.kind, clickCount: 2) == .openFile else {
+            return false
+        }
+        onOpenFile?(node.path)
+        return true
+    }
 
     func toggleFolder(_ path: String) {
         if expanded.contains(path) { expanded.remove(path) } else { expanded.insert(path) }
