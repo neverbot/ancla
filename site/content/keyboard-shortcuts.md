@@ -75,6 +75,7 @@ The Format menu writes markdown around the selection, or around the word at the 
 | ⌘2 | Backlinks |
 | ⌘3 | Tags |
 | ⌘' | Source Mode |
+| Hold ⌘ in a table, formula block or diagram | Draw the block in place while ⌘ is held |
 | ⌘0 | Actual Size |
 | ⌘+ | Bigger |
 | ⌘− | Smaller |

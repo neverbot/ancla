@@ -8,9 +8,9 @@ Formulas are written in TeX between dollar signs, as on GitHub, and drawn on the
 
 ![A note with formulas inside its sentences and two formulas centred on their own lines](shots/math-page.png)
 
-Put the caret inside a formula to edit its text.
+Put the caret inside a formula to edit its text. Holding ⌘ alone while the caret is in a formula block draws the formula in place; releasing ⌘ shows its text again.
 
-![A formula being edited: its TeX between dollar signs inside a dashed frame, the next formula still drawn](shots/math-editing.png)
+![A formula being edited: its TeX between dollar signs inside a dashed frame with a Hold ⌘ to preview hint, the next formula still drawn](shots/math-editing.png)
 
 ## Inline and display
 

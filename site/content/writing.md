@@ -13,10 +13,11 @@ A note opens on a plain page, fully styled, with the caret at the start of its b
 - Headings, emphasis, strikethrough, inline code, links, lists, quotes, code blocks, tables and rules take their look on the page.
 - Tasks show a box. A click on the box ticks it, writing `[x]` or `[ ]` in the file.
 - A table, code block, formula block, diagram or image being edited shows as markdown inside a dashed frame. Move the caret out and it is drawn again.
+- Holding ⌘ alone while the caret is in a table, a formula block or a diagram draws it in place; releasing ⌘ shows its markdown again.
 - Local images show inline. See [Images](images.md).
 - Formulas and diagrams are drawn on the page. See [Math](math.md) and [Diagrams](diagrams.md).
 
-![A table being edited: its markdown rows inside a dashed frame, the paragraph above styled](shots/writing-frame.png)
+![A table being edited: its markdown rows inside a dashed frame with a Hold ⌘ to preview hint, the paragraph above styled](shots/writing-frame.png)
 
 ## The Format menu
 

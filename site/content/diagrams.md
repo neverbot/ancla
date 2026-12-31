@@ -8,9 +8,9 @@ A code block marked `mermaid` is drawn as a diagram on the page.
 
 ![A note with a flowchart of five boxes joined by arrows, drawn between two paragraphs](shots/diagrams-page.png)
 
-Put the caret inside the block to edit its text; move it out and the drawing comes back. The file keeps the text exactly as you typed it.
+Put the caret inside the block to edit its text; move it out and the drawing comes back. The file keeps the text exactly as you typed it. Holding ⌘ alone while the caret is in the block draws the diagram in place; releasing ⌘ shows its text again.
 
-![A diagram being edited: its mermaid code block inside a dashed frame](shots/diagrams-editing.png)
+![A diagram being edited: its mermaid code block inside a dashed frame with a Hold ⌘ to preview hint](shots/diagrams-editing.png)
 
 ````markdown
 ```mermaid
