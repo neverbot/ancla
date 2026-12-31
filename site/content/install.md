@@ -40,7 +40,7 @@ Ancla carries a small command, `ancla`, that opens a folder from Terminal. Link 
 sudo mkdir -p /usr/local/bin && sudo ln -sf "/Applications/Ancla.app/Contents/SharedSupport/bin/ancla" /usr/local/bin/ancla
 ```
 
-**Settings › General** shows the same line for where your copy of Ancla is, with a **Copy** button. Terminal asks for your password. A new Terminal window picks up the command.
+**Settings › General** shows the same line for where your copy of Ancla is, with a **Copy** button. Settings shows the line once Ancla is moved with the Finder to the folder where you keep it, for example Applications, and opened again. Terminal asks for your password. A new Terminal window picks up the command.
 
 ![Settings, General pane: the terminal command for a copy of Ancla in Applications, and a Copy button under it](shots/settings-general.png)
 
