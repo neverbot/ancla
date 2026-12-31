@@ -69,7 +69,7 @@ enum SnapshotMode {
 
     static var steps: [Step] {
         let documentation = only.contains { $0.hasPrefix("docs") } ? docs : []
-        return start + editing + formatting + blocks + frames + preview + tables + math + diagrams + scrolling + deleting + source + links + panels + noteList + search + tags + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
+        return start + editing + formatting + blocks + frames + preview + tables + math + diagrams + scrolling + deleting + reloading + source + links + panels + noteList + search + tags + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
             + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (memoryNote != nil ? [memory] : [])
@@ -1177,6 +1177,82 @@ enum SnapshotMode {
             await checkStaysAfterSaving(controller, step, "many lines inserted")
         },
     ] }
+
+    /// The note rewritten on disk by another program while it is open with no edits: the line at the caret, or the
+    /// first line on the page when the caret is off it, stays where it was on the page.
+    private static var reloading: [Step] { [
+        note("reloading-above", "deleting.md", snaps: false) { controller in
+            // Section 2 loses its table and diagram, far above the page.
+            await checkReload(controller, "reloading-above", caret: "Line 2 of section 5") { text in
+                let start = text.range(of: "| Bed | Plants | Litres |\n|:----|:------:|-------:|\n| North 2")!.lowerBound
+                let end = text.range(of: "Line 3 of section 2")!.lowerBound
+                return text.replacingCharacters(in: start..<end, with: "A short line instead.\n\n")
+            }
+        },
+        note("reloading-below", "deleting.md", snaps: false) { controller in
+            await checkReload(controller, "reloading-below", caret: "Line 2 of section 5") { text in
+                text.replacingOccurrences(of: "Line 3 of section 8", with: "A longer third line of section 8, rewritten")
+            }
+        },
+        note("reloading-inside", "deleting.md", snaps: false) { controller in
+            await checkReload(controller, "reloading-inside", caret: "Line 2 of section 5") { text in
+                text.replacingOccurrences(of: "Line 1 of section 5,", with: "The first line of section 5, rewritten,")
+            }
+        },
+        note("reloading-caret-off-page", "deleting.md", snaps: false) { controller in
+            await checkReload(controller, "reloading-caret-off-page", caret: nil) { text in
+                let start = text.range(of: "| Bed | Plants | Litres |\n|:----|:------:|-------:|\n| North 2")!.lowerBound
+                let end = text.range(of: "Line 3 of section 2")!.lowerBound
+                return text.replacingCharacters(in: start..<end, with: "A short line instead.\n\n")
+            }
+        },
+    ] }
+
+    /// Scrolls the second line of section 5 near the bottom of the page as a scroll wheel does, clicks the caret
+    /// into `caret` (or leaves it at the end of the note, off the page), has another program write `rewrite` of the
+    /// note to its file and checks that the line at the caret, or the line at the top of the page, stays in place.
+    private static func checkReload(
+        _ controller: NoteWindowController, _ step: String, caret: String?, _ rewrite: (String) -> String
+    ) async {
+        let editor = controller.editor
+        let textView = editor.textView
+        guard let scrollView = textView.enclosingScrollView else { return }
+        wheel(editor, to: index(editor, of: "Line 2 of section 5"), below: 380)
+        try? await Task.sleep(for: .milliseconds(1500))
+        if let caret, let point = textPoint(editor, at: index(editor, of: caret)) {
+            clickPoint(textView, at: point)
+            await settle(editor)
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        let topPoint = NSPoint(x: textView.textContainerOrigin.x + 1,
+                               y: scrollView.contentView.bounds.minY + scrollView.contentInsets.top + 1)
+        let anchorText: String
+        if caret != nil {
+            let location = textView.selectedRange().location
+            anchorText = (textView.string as NSString).substring(with: NSRange(location: location, length: 30))
+        } else {
+            // The first plain line below the top of the page, whose words name its section.
+            let top = textView.characterIndexForInsertion(at: topPoint)
+            let text = textView.string as NSString
+            let next = text.range(of: "Line ", range: NSRange(location: top, length: text.length - top)).location
+            anchorText = text.substring(with: NSRange(location: next, length: 30))
+        }
+        let before = pageY(editor, at: index(editor, of: anchorText)) ?? -1
+        let rewritten = rewrite(textView.string)
+        write(rewritten, to: controller.session.path)
+        await waitUntil(seconds: 5) { textView.string == rewritten }
+        await settle(editor)
+        textView.displayIfNeeded()
+        try? await Task.sleep(for: .milliseconds(500))
+        let anchor = index(editor, of: anchorText)
+        let after = pageY(editor, at: anchor) ?? -1
+        print("snapshot: \(step): \"\(anchorText)\" at \(before), after the reload at \(after)")
+        check(textView.string == rewritten, step, "the note shows the file's new text")
+        if caret != nil {
+            check(textView.selectedRange().location == anchor, step, "the caret stays on its text")
+        }
+        check(abs(after - before) < 1, step, "the line stays in place on the page")
+    }
 
     /// Scrolls `from` near the bottom of the page as a scroll wheel does, selects from it to the end of `to` with the
     /// mouse, deletes the selection with the Delete key and checks that the caret's line stays at the selection's

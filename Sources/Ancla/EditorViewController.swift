@@ -525,7 +525,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     }
 
     /// Shows the session's text again after the file changed on disk while the note had no unsaved edits. The
-    /// selection (clamped) and the scroll position stay; Undo starts afresh, since the old edits no longer apply.
+    /// selection follows its text through the change, and the line at the caret (the first line on the page when
+    /// the caret is off it) stays where it was on the page; Undo starts afresh, since the old edits no longer apply.
     func reloadKeepingPlace(previousNotice: NoteSession.Notice?, clearingUndo: Bool = true) {
         guard previousNotice == nil, session.notice == nil, let storage = textView.textStorage else {
             let location = currentLocation()
@@ -539,13 +540,59 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         if textView.hasMarkedText() { textView.unmarkText() }
         let selection = textView.selectedRange()
         let origin = scrollView.contentView.bounds.origin
+        let kept = keptPlace()
+        let change = TextChange(from: NSString(string: storage.string), to: session.text as NSString)
         // Edited in the storage directly: no Undo entry, and the note stays unedited.
         storage.replaceCharacters(
             in: NSRange(location: 0, length: storage.length),
             with: NSAttributedString(string: session.text, attributes: pageAttributes))
         if clearingUndo { textView.undoManager?.removeAllActions() }
-        restore(selection: selection, origin: origin)
+        let start = change.map(selection.location)
+        let end = max(change.map(NSMaxRange(selection)), start)
+        restore(selection: NSRange(location: start, length: end - start), origin: origin)
+        // The whole text was laid out again from estimated heights: the kept line goes back to its place now, and
+        // again once the styles, which change heights, are applied.
+        if let kept {
+            let moved = PagePlace(offset: change.map(kept.offset), measure: kept.measure, pageY: kept.pageY)
+            place(moved)
+            pendingPlace = moved
+        }
         renderAll()
+    }
+
+    /// A line and where it is on the page: its top, as `measure` places it, `pageY` points below the top of the
+    /// visible part of the text view.
+    private struct PagePlace {
+        let offset: Int
+        let measure: LineMeasure
+        let pageY: CGFloat
+    }
+
+    /// A line put back in place after the text was replaced, to put back again once its rendering is applied.
+    private var pendingPlace: PagePlace?
+
+    /// The line holding the caret while it is on the page, else the first line on the page, and where it is.
+    private func keptPlace() -> PagePlace? {
+        guard let line = visibleLine(at: textView.selectedRange().location) ?? firstVisibleLine() else { return nil }
+        let pageY = line.top + textView.textContainerOrigin.y - scrollView.contentView.bounds.minY
+        return PagePlace(offset: line.offset, measure: line.measure, pageY: pageY)
+    }
+
+    /// Scrolls so the line of `place` is `place.pageY` points below the top of the visible part of the text view,
+    /// laying out every line above it first so the place is exact.
+    private func place(_ place: PagePlace) {
+        guard let layout = textView.textLayoutManager, let content = layout.textContentManager else { return }
+        let start = content.documentRange.location
+        let offset = min(place.offset, (textView.string as NSString).length)
+        guard let location = content.location(start, offsetBy: offset) else { return }
+        let paragraph = layout.textLayoutFragment(for: location)?.rangeInElement.endLocation ?? location
+        layout.ensureLayout(for: NSTextRange(location: start, end: paragraph) ?? NSTextRange(location: start))
+        guard let top = lineTop(at: offset, measure: place.measure) else { return }
+        let clip = scrollView.contentView
+        let y = max(top + textView.textContainerOrigin.y - place.pageY, -scrollView.contentInsets.top)
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+        scrollView.reflectScrolledClipView(clip)
+        relayOutViewport()
     }
 
     /// Replaces the text with the file's bytes as one undoable edit, so Undo brings the typed text back.
@@ -903,6 +950,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             PerfProbe.shared?.recordApply(clock.now - start)
             #endif
             pendingEdits = nil
+            if let kept = pendingPlace {
+                pendingPlace = nil
+                place(kept)
+            }
             if let target = pendingScroll {
                 pendingScroll = nil
                 scroll(to: target, in: rendering)
@@ -979,6 +1030,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.typingAttributes = applier.typingAttributes(at: textView.selectedRange().location, in: storage, version: version)
         if showsSource { leaveSource() }
         updateEditingFrame()
+        if let kept = pendingPlace {
+            pendingPlace = nil
+            place(kept)
+        }
         if let target = pendingScroll {
             pendingScroll = nil
             scroll(to: target, in: rendering)
@@ -1591,6 +1646,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     private func charactersDidChange(in edited: UTF16Range, delta: Int) {
         version += 1
+        pendingPlace = nil
         // The text changed under the preview (a reload from disk): the block shows as it did, and the next rendering
         // reveals its lines again.
         if previewed != nil {
