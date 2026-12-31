@@ -34,9 +34,11 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     private let renderer = BackgroundRenderer()
     let applier: StyleApplier
-    /// Links are checked against it; set when the folder's index is rebuilt.
+    /// Links are checked against it; set when the folder's index is rebuilt. A new index restyles only the links whose
+    /// check changed and the images whose file it finds or no longer finds: styling the whole note outside an edit
+    /// would drop the layout of every line above the page, and the page would show other lines.
     var index: RepositoryIndex? {
-        didSet { renderAll() }
+        didSet { requestRendering() }
     }
     /// Grows with every change of the characters.
     private(set) var version = 0
@@ -925,6 +927,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
                 in: rendering, from: RevealedLines(appliedRevealed), to: revealed, heldTables: applier.heldTables)
             revealChanged = !reveal.isEmpty
             ranges += reveal
+            ranges += RenderingDiff.changedImages(
+                old: old.imagePaths, new: rendering.imagePaths, ranges: rendering.plan.images.map(\.range))
             let loaded = loadedImagePaths
             if !loaded.isEmpty { ranges += StyleApplier.imageRanges(in: rendering) { loaded.contains($0) } }
             let laidOut = renderedDiagramSources
@@ -952,8 +956,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let clock = ContinuousClock()
         let start = clock.now
         #endif
-        if revealChanged {
-            // Blocks the selection reached or left since the last pass change height: the caret's line stays.
+        // Blocks the selection reached or left since the last pass change height, and styles set outside an edit
+        // (a new index, an image or a diagram ready) may change lines above the page: the caret's line stays.
+        let outsideEdit = !needsFullApply && applier.rendering != nil && pendingEdits == nil && !ranges.isEmpty
+        if revealChanged || outsideEdit {
             keepingLineInPlace(at: textView.selectedRange().location) {
                 applier.apply(rendering, revealed: revealed, ranges: ranges, to: storage)
                 return Self.union(ranges)

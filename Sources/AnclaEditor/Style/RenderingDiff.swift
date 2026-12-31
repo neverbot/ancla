@@ -96,6 +96,15 @@ public enum RenderingDiff {
         }
         return changed
     }
+
+    /// The ranges, from `ranges` (each image's range in the new text, parallel to `new`), of images whose path to
+    /// read differs between two renderings: an image the index now finds, or no longer finds. With a different count
+    /// of images on each side none is reported: an edit added or removed an image, and its characters are styled
+    /// again anyway.
+    public static func changedImages(old: [String?], new: [String?], ranges: [UTF16Range]) -> [UTF16Range] {
+        guard old.count == new.count else { return [] }
+        return ranges.indices.filter { $0 < new.count && old[$0] != new[$0] }.map { ranges[$0] }
+    }
 }
 
 /// A link's visible text and whether its check found a problem: what decides how the link is drawn.

@@ -69,7 +69,7 @@ enum SnapshotMode {
 
     static var steps: [Step] {
         let documentation = only.contains { $0.hasPrefix("docs") } ? docs : []
-        return start + editing + formatting + blocks + frames + preview + tables + math + diagrams + scrolling + source + links + panels + noteList + search + tags + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
+        return start + editing + formatting + blocks + frames + preview + tables + math + diagrams + scrolling + deleting + source + links + panels + noteList + search + tags + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
             + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (memoryNote != nil ? [memory] : [])
@@ -1141,6 +1141,133 @@ enum SnapshotMode {
             checkFences(editor, "scrolling-table-clicked", shown: false)
         },
     ] }
+
+    /// A selection of several lines near the bottom of the page, made with the mouse and deleted with the Delete
+    /// key; then what automatic saving does once typing stops (the note written, the link index read again). The
+    /// caret's line stays where the deletion left it, on the page.
+    private static var deleting: [Step] { [
+        note("deleting-plain", "deleting.md") { controller in
+            await checkDeletion(controller, "deleting-plain", from: "Line 3 of section 5", to: "Line 4 of section 5")
+        },
+        note("deleting-table", "deleting.md", snaps: false) { controller in
+            await checkDeletion(controller, "deleting-table", from: "First point of section 5", to: "Line 1 of section 5")
+        },
+        note("deleting-math", "deleting.md", snaps: false) { controller in
+            await checkDeletion(controller, "deleting-math", from: "Line 1 of section 5", to: "Line 2 of section 5")
+        },
+        note("deleting-diagram", "deleting.md", snaps: false) { controller in
+            await checkDeletion(controller, "deleting-diagram", from: "Line 2 of section 5", to: "Line 3 of section 5")
+        },
+        note("deleting-heading", "deleting.md", snaps: false) { controller in
+            await checkDeletion(controller, "deleting-heading", from: "Line 4 of section 4", to: "Paragraph 5 has")
+        },
+        // Undo, Redo, typing and many lines inserted at once, each followed by the note written.
+        note("deleting-undo-typing", "deleting.md", snaps: false) { controller in
+            let step = "deleting-undo-typing"
+            await checkDeletion(controller, step, from: "Line 3 of section 5", to: "Line 4 of section 5")
+            let textView = controller.editor.textView
+            textView.undoManager?.undo()
+            await checkStaysAfterSaving(controller, step, "undo")
+            textView.undoManager?.redo()
+            await checkStaysAfterSaving(controller, step, "redo")
+            type("More words about the paths.", in: controller)
+            await checkStaysAfterSaving(controller, step, "typing")
+            let lines = (1...12).map { "Inserted line \($0) about the beds." }.joined(separator: "\n\n")
+            type(lines, in: controller)
+            await checkStaysAfterSaving(controller, step, "many lines inserted")
+        },
+    ] }
+
+    /// Scrolls `from` near the bottom of the page as a scroll wheel does, selects from it to the end of `to` with the
+    /// mouse, deletes the selection with the Delete key and checks that the caret's line stays at the selection's
+    /// first line, then that it stays once the note is written.
+    private static func checkDeletion(_ controller: NoteWindowController, _ step: String, from: String, to: String) async {
+        let editor = controller.editor
+        let textView = editor.textView
+        let start = index(editor, of: from)
+        let end = NSMaxRange((textView.string as NSString).range(of: to))
+        wheel(editor, to: start, below: 380)
+        // Diagrams are laid out off the main thread, and drawn when ready.
+        try? await Task.sleep(for: .milliseconds(1500))
+        guard let a = textPoint(editor, at: start), let b = textPoint(editor, at: end - 1) else {
+            return check(false, step, "the selection is laid out")
+        }
+        clickPoint(textView, at: a, dragTo: NSPoint(x: b.x + 8, y: b.y))
+        await settle(editor)
+        try? await Task.sleep(for: .milliseconds(300))
+        let selected = textView.selectedRange()
+        let before = pageY(editor, at: start) ?? -1
+        if let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: textView.window?.windowNumber ?? 0, context: nil, characters: "\u{7F}",
+            charactersIgnoringModifiers: "\u{7F}", isARepeat: false, keyCode: 51) {
+            textView.keyDown(with: event)
+        }
+        await settle(editor)
+        textView.displayIfNeeded()
+        let after = pageY(editor, at: textView.selectedRange().location) ?? -1
+        print("snapshot: \(step): selected \(selected), first line at \(before), caret after deleting at \(after)")
+        check(selected.location == start && selected.length > 0, step, "the mouse selected from the first line")
+        // The merged paragraph may take the spacing of the paragraph whose end it keeps.
+        check(abs(after - before) < 4, step, "the caret stays on the selection's first line")
+        await checkStaysAfterSaving(controller, step, "delete")
+    }
+
+    /// Checks that the line at the caret, as the last action left it, stays where it is on the page once the
+    /// rendering lands and the note is written, as automatic saving writes it once typing stops.
+    private static func checkStaysAfterSaving(_ controller: NoteWindowController, _ step: String, _ action: String) async {
+        let editor = controller.editor
+        let textView = editor.textView
+        guard let scrollView = textView.enclosingScrollView else { return }
+        await settle(editor)
+        textView.displayIfNeeded()
+        let caret = textView.selectedRange().location
+        let before = pageY(editor, at: caret)
+        var applied = false
+        editor.onApply = { _ in applied = true }
+        controller.write(reporting: false)
+        await waitUntil(seconds: 5) { applied }
+        editor.onApply = nil
+        textView.displayIfNeeded()
+        try? await Task.sleep(for: .milliseconds(300))
+        let after = pageY(editor, at: caret)
+        let page = scrollView.contentView.bounds.height - scrollView.contentInsets.top - scrollView.contentInsets.bottom
+        let shown = after.map { $0 >= 0 && $0 < page } ?? false
+        let still = before.flatMap { first in after.map { abs($0 - first) < 1 } } ?? false
+        print("snapshot: \(step): \(action): caret \(caret) at \(before.map { "\($0)" } ?? "nil"), "
+              + "after writing at \(after.map { "\($0)" } ?? "nil") of \(page)")
+        check(applied, step, "\(action): writing the note restyled it")
+        check(still && shown, step, "\(action): the caret's line stays in place on the page after writing")
+    }
+
+    /// Where the line holding the character at `index` is below the top of the page, as laid out now; nil when that
+    /// line is not laid out.
+    private static func pageY(_ editor: EditorViewController, at index: Int) -> CGFloat? {
+        let textView = editor.textView
+        guard let scrollView = textView.enclosingScrollView, let layout = textView.textLayoutManager,
+              let content = layout.textContentManager,
+              let location = content.location(content.documentRange.location, offsetBy: index),
+              let fragment = layout.textLayoutFragment(for: location), fragment.state == .layoutAvailable
+        else { return nil }
+        let inParagraph = index - content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
+        let line = fragment.textLineFragments.first { inParagraph < NSMaxRange($0.characterRange) } ?? fragment.textLineFragments.last
+        let top = fragment.layoutFragmentFrame.minY + (line?.typographicBounds.minY ?? 0) + textView.textContainerOrigin.y
+        return top - scrollView.contentView.bounds.minY - scrollView.contentInsets.top
+    }
+
+    /// Scrolls down the page in steps of `step` points, drawing each, as a scroll wheel does, until `offset` sits
+    /// `below` points under the top of the page.
+    private static func wheel(_ editor: EditorViewController, to offset: Int, below: CGFloat, step: CGFloat = 40) {
+        let textView = editor.textView
+        guard let scrollView = textView.enclosingScrollView else { return }
+        let clip = scrollView.contentView
+        for _ in 0..<2000 {
+            if let y = pageY(editor, at: offset), y <= below + step { break }
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + step))
+            scrollView.reflectScrolledClipView(clip)
+            textView.displayIfNeeded()
+        }
+    }
 
     /// The offset of the first occurrence of `text` in the editor's note.
     private static func index(_ editor: EditorViewController, of text: String) -> Int {

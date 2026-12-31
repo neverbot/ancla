@@ -244,6 +244,7 @@ enum SnapshotFixtures {
 
                 """,
             "scrolling.md": scrollingNote(),
+            "deleting.md": deletingNote(),
             "long.md": longNote(kilobytes: 50),
             "table.md": longTable(rows: 300),
             "wide-table.md": wideTable(rows: 300),
@@ -382,6 +383,51 @@ enum SnapshotFixtures {
             After the code.
 
             """ + "\n" + filler.joined(separator: "\n\n") + "\n"
+    }
+
+    /// Sections of several pages, each with a heading, a paragraph with a link, a list, a table, a fenced code
+    /// block, a math block, a diagram and plain paragraphs.
+    static func deletingNote() -> String {
+        (1...10).map { section in
+            let plain = (1...4).map { "Line \($0) of section \(section), plain words about the beds and the paths." }
+            return """
+                ## Section \(section)
+
+                Paragraph \(section) has *emphasis* and a link to the [readme](readme.md) in a sentence that goes on \
+                for a while so that it wraps across more than one line of the column.
+
+                - First point of section \(section)
+                - [ ] A task to do
+
+                | Bed | Plants | Litres |
+                |:----|:------:|-------:|
+                | North \(section) | Roses and lavender | 4 |
+                | South \(section) | Tulips | 12 |
+
+                \(plain[0])
+
+                ```swift
+                let section = \(section)
+                print(section * 2)
+                ```
+
+                $$
+                w_{\(section)} = 4 \\times n + \\frac{l}{2}
+                $$
+
+                \(plain[1])
+
+                ```mermaid
+                flowchart LR
+                  Sow\(section) --> Water\(section) --> Harvest\(section)
+                ```
+
+                \(plain[2])
+
+                \(plain[3])
+
+                """
+        }.joined(separator: "\n")
     }
 
     /// A note holding one table of `rows` body rows nearly as wide as the column; without its delimiter row, the

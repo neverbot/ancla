@@ -131,4 +131,22 @@ import Testing
             edits: UTF16Range(location: 2, length: 1), delta: 1)
         #expect(changed.isEmpty)
     }
+
+    @Test func imagesWhosePathChanged() {
+        let ranges = [UTF16Range(location: 0, length: 5), UTF16Range(location: 10, length: 5), UTF16Range(location: 20, length: 5)]
+        let changed = RenderingDiff.changedImages(old: ["a.png", nil, "c.png"], new: ["a.png", "b.png", "c.png"], ranges: ranges)
+        #expect(changed == [UTF16Range(location: 10, length: 5)])
+    }
+
+    @Test func imagesWithTheSamePathsAreNotRestyled() {
+        let ranges = [UTF16Range(location: 0, length: 5)]
+        let changed = RenderingDiff.changedImages(old: ["a.png"], new: ["a.png"], ranges: ranges)
+        #expect(changed.isEmpty)
+    }
+
+    @Test func noImageWhenAnEditChangedTheCount() {
+        let ranges = [UTF16Range(location: 0, length: 5), UTF16Range(location: 10, length: 5)]
+        let changed = RenderingDiff.changedImages(old: ["a.png"], new: ["b.png", "a.png"], ranges: ranges)
+        #expect(changed.isEmpty)
+    }
 }
