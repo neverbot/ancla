@@ -223,19 +223,24 @@ private struct PlanBuilder {
     }
 
     /// The opening line and the closing delimiter's line hide with their line breaks, so they take no room.
+    /// Inside a quote the node also takes the next line's quote marker; the block ends with its closing line.
     private mutating func fencedCode(_ node: SyntaxNode) {
         let language = node.first("info_string")?.first("language").map { text.substring($0.range) }
-        run(.codeBlock(language: language), node.range)
+        let delimiters = node.children.filter { $0.kind == "fenced_code_block_delimiter" }
+        var block = node.range
+        if delimiters.count > 1, let last = delimiters.last {
+            block = ByteRange(block.start, min(block.end, lineEnd(after: last.range.end)))
+        }
+        run(.codeBlock(language: language), block)
         if language == "math" || language == "mermaid" {
             let content = node.first("code_fence_content")?.range
                 ?? ByteRange(lineEnd(after: node.range.start), lineEnd(after: node.range.start))
             if language == "math" {
-                math.append(PlannedMath(kind: .fenced, range: utf16(node.range), source: utf16(content)))
+                math.append(PlannedMath(kind: .fenced, range: utf16(block), source: utf16(content)))
             } else {
-                diagrams.append(PlannedDiagram(range: utf16(node.range), source: utf16(content)))
+                diagrams.append(PlannedDiagram(range: utf16(block), source: utf16(content)))
             }
         }
-        let delimiters = node.children.filter { $0.kind == "fenced_code_block_delimiter" }
         guard let first = delimiters.first else { return }
         var ownerEnd = max(node.range.end, lineEnd(after: first.range.end))
         let openStart = fenceLineStart(first.range.start)

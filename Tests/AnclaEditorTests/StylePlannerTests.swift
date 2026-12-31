@@ -235,6 +235,13 @@ import Testing
         #expect(quotes == 3)
     }
 
+    @Test func fenceInsideAQuoteEndsWithItsClosingLine() {
+        let (plan, text) = plan("> ```\n> x\n> ```\n> After.\n")
+        let code = plan.runs.filter { $0.role == .codeBlock(language: nil) }
+        let covered = strings(code.map(\.range), in: text)
+        #expect(covered == ["```\n> x\n> ```\n"])
+    }
+
     @Test func fenceInsideAListHidesItsIndentation() {
         let (plan, text) = plan("- a\n  ```\n  x\n  ```\n")
         let fences = strings(plan.markers.filter { $0.kind == .fence }.map(\.range), in: text)
