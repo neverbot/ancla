@@ -435,3 +435,4 @@
 "This diagram has too many connections to draw." = "Este diagrama tiene demasiadas conexiones para dibujarlo.";
 "This diagram has nothing to draw." = "Este diagrama no tiene nada que dibujar.";
 "This diagram is too large to draw." = "Este diagrama es demasiado grande para dibujarlo.";
+"Hold ⌘ to preview" = "Mantén ⌘ para ver el resultado";

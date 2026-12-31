@@ -416,6 +416,14 @@ final class EditorTextView: NSTextView {
         /// Nil for a block that keeps its own fill (code): only the border is drawn.
         let fill: NSColor?
         let border: NSColor
+        /// The hint drawn with the frame, outside the text, and where its top-left corner sits in text view
+        /// coordinates; drawn, never part of the text, so assistive apps do not read it as the note's.
+        var hint: NSAttributedString? = nil
+        var hintOrigin: NSPoint = .zero
+
+        var hintRect: NSRect? {
+            hint.map { NSRect(origin: hintOrigin, size: $0.size()) }
+        }
     }
 
     static let editingFrameRadius: CGFloat = 3
@@ -433,6 +441,7 @@ final class EditorTextView: NSTextView {
         let old = editingFrames
         editingFrames = frames
         for frame in old + frames { setNeedsDisplay(Self.dirtyRect(of: frame)) }
+        defer { showFrameHint() }
         let isNew = frames.contains { frame in !old.contains { $0.rect.intersects(frame.rect) } }
         guard isNew, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, !SnapshotMode.isActive else {
             if frames.isEmpty { stopEditingFrameFade() }
@@ -456,6 +465,7 @@ final class EditorTextView: NSTextView {
         let progress = min(1, Date().timeIntervalSince(start) / Self.editingFrameFade)
         // Ease out.
         editingFrameOpacity = CGFloat(1 - (1 - progress) * (1 - progress))
+        frameHint.alphaValue = editingFrameOpacity
         for frame in editingFrames { setNeedsDisplay(Self.dirtyRect(of: frame)) }
         if progress >= 1 { stopEditingFrameFade() }
     }
@@ -465,10 +475,38 @@ final class EditorTextView: NSTextView {
         editingFrameTimer = nil
         editingFrameFadeStart = nil
         editingFrameOpacity = 1
+        frameHint.alphaValue = 1
     }
 
     private static func dirtyRect(of frame: EditingFrameLook) -> NSRect {
         frame.rect.insetBy(dx: -2, dy: -2)
+    }
+
+    /// Shows the hint of the first frame that has one, over the text and the blocks' own fills, or hides it.
+    private func showFrameHint() {
+        guard let frame = editingFrames.first(where: { $0.hint != nil }), let rect = frame.hintRect else {
+            frameHint.isHidden = true
+            frameHint.text = nil
+            return
+        }
+        frameHint.text = frame.hint
+        frameHint.frame = rect
+        frameHint.alphaValue = editingFrameOpacity
+        frameHint.isHidden = false
+        frameHint.needsDisplay = true
+        if frameHint.superview !== self || subviews.last !== frameHint {
+            addSubview(frameHint, positioned: .above, relativeTo: nil)
+        }
+    }
+
+    private let frameHint = FrameHintView()
+
+    /// Views the text view adds for its lines go under the hint.
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        if subview !== frameHint, frameHint.superview === self {
+            addSubview(frameHint, positioned: .above, relativeTo: nil)
+        }
     }
 
     override func drawBackground(in rect: NSRect) {
@@ -495,6 +533,24 @@ final class EditorTextView: NSTextView {
         }
         context.restoreGState()
     }
+}
+
+/// The hint of an editing frame: drawn over the page, never the note's text, so assistive apps skip it and clicks
+/// pass through to the text under it.
+final class FrameHintView: NSView {
+    var text: NSAttributedString?
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        text?.draw(at: .zero)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func isAccessibilityElement() -> Bool { false }
+
+    override func accessibilityChildren() -> [Any]? { [] }
 }
 
 /// A link under the pointer and what a click on it does.

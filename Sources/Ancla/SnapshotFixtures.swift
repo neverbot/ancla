@@ -148,6 +148,42 @@ enum SnapshotFixtures {
                 The end.
 
                 """,
+            "preview.md": """
+                # Preview
+
+                The beds this spring.
+
+                ```mermaid
+                flowchart LR
+                  Sow --> Water --> Harvest
+                ```
+
+                $$
+                w = 4 \\times n + \\frac{l}{2}
+                $$
+
+                | Bed | Plants | Litres |
+                |:----|:------:|-------:|
+                | North | **Roses** | 4 |
+                | South | Tulips | 12 |
+
+                | Bed | Plants growing along the north wall under the old apple tree and the hedge |
+                |:----|:-----|
+                | North | Roses |
+
+                $$ w = 4 \\times n + \\frac{l}{2} + \\sum_{i=1}^{n} b_i + \\frac{\\pi r^2}{2} + c_1 + c_2 + c_3 + c_4 $$
+
+                $$
+                w = \\frac{4
+                $$
+
+                ```swift
+                let beds = ["north", "south"]
+                ```
+
+                The end.
+
+                """,
             "frames.md": """
                 ---
                 title: Garden plan

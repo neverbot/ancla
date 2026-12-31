@@ -416,6 +416,10 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         if newNote, mode != .styled || showsSource { closeSourceForNewNote() }
         textView.session = session
         hideHoverLabel()
+        previewed = nil
+        heldCommand.reset()
+        stopHeldCommandTimer()
+        showsCaret(true)
         applier.reset()
         textView.setEditingFrames([])
         needsFullApply = true
@@ -600,7 +604,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         view.appearance = NSAppearance(named: theme.variant == .night ? .darkAqua : .aqua)
         scrollView.backgroundColor = theme.paper
         textView.backgroundColor = theme.paper
-        textView.insertionPointColor = theme.ink
+        showsCaret(previewed == nil)
         textView.typingAttributes = pageAttributes
         gutter.setTextAttributes(theme.source)
         gutter.color = theme.muted
@@ -1009,7 +1013,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     /// The lines covered by each selected range.
     private func currentRevealedLines() -> [UTF16Range] {
-        rest.revealedLines(selection: textView.selectedRanges.map(\.rangeValue), in: textView.string as NSString)
+        let lines = rest.revealedLines(selection: textView.selectedRanges.map(\.rangeValue), in: textView.string as NSString)
+        return BlockPreview.revealed(lines, previewing: previewed)
     }
 
     /// Ends the page's rest, when it is at rest. With `reveal`, the lines of the selection show their markup at once;
@@ -1345,6 +1350,9 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     @objc private func windowDidResignKey(_ notification: Notification) {
         guard (notification.object as? NSWindow) === view.window else { return }
         hideHoverLabel()
+        // The release of ⌘ goes to the window that has the keys now.
+        heldCommand.reset()
+        heldCommandChanged()
     }
 
     // MARK: - Tables
@@ -1577,6 +1585,14 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
 
     private func charactersDidChange(in edited: UTF16Range, delta: Int) {
         version += 1
+        // The text changed under the preview (a reload from disk): the block shows as it did, and the next rendering
+        // reveals its lines again.
+        if previewed != nil {
+            previewed = nil
+            heldCommand.otherInput()
+            stopHeldCommandTimer()
+            showsCaret(true)
+        }
         // Text changed while the mouse is down (a drop): the held tables' offsets are stale, so the hold ends and the
         // next rendering styles the whole note.
         if applier.heldTables != nil {
@@ -1624,11 +1640,16 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     /// markup never takes the hidden style.
     func textViewDidChangeSelection(_ notification: Notification) {
         rest.selectionChanged(to: textView.selectedRanges.map(\.rangeValue))
+        if let previewed, !selectionLies(in: previewed) {
+            self.previewed = nil
+            showsCaret(true)
+        }
         showSelectionReveal()
     }
 
-    /// Restyles the markers whose reveal changed since the last pass, and frames the block being edited.
-    private func showSelectionReveal() {
+    /// Restyles the markers whose reveal changed since the last pass, and frames the block being edited. The line at
+    /// `anchor` stays in place on the page; the caret's line when nil.
+    private func showSelectionReveal(keeping anchor: Int? = nil) {
         guard let storage = textView.textStorage, !textView.hasMarkedText() else { return }
         guard !showsSource else {
             textView.typingAttributes = applier.theme.source
@@ -1645,7 +1666,7 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let changed = applier.markersChanging(from: RevealedLines(appliedRevealed), to: revealed)
         appliedRevealed = revealedRanges
         if !changed.isEmpty {
-            keepingLineInPlace(at: textView.selectedRange().location, clicked: selectionByGridClick) {
+            keepingLineInPlace(at: anchor ?? textView.selectedRange().location, clicked: selectionByGridClick) {
                 applier.apply(rendering, revealed: revealed, ranges: changed, to: storage)
                 return Self.union(changed)
             }
@@ -1724,12 +1745,21 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let theme = applier.theme
         let fill = theme.paper.blended(withFraction: 0.4, of: theme.code) ?? theme.code
         var cut = false
+        let previewable = framedBlocks.count == 1 && applier.rendering.map { rendering in
+            framedBlocks.allSatisfy { BlockPreview.isPreviewable($0, in: rendering.plan) }
+        } == true
         textView.setEditingFrames(framedBlocks.compactMap { block in
             guard let found = editingFrameRect(block) else { return nil }
             if found.cut { cut = true }
             guard let rect = found.rect else { return nil }
-            return EditorTextView.EditingFrameLook(
+            var look = EditorTextView.EditingFrameLook(
                 rect: rect, fill: block.kind == .code ? nil : fill, border: theme.muted)
+            if previewable, !found.cut || rect.minY > textView.visibleRect.minY {
+                let hint = previewHint(code: block.kind == .code)
+                look.hint = hint
+                look.hintOrigin = previewHintOrigin(hint.size(), block: block, frame: rect)
+            }
+            return look
         })
         editingFramesCut = cut
     }
@@ -1802,6 +1832,163 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let top = cutTop ? min(rect.minY, origin.y + reachTop - Self.editingFrameEnds) : rect.minY
         let bottom = cutBottom ? max(rect.maxY, origin.y + reachBottom + Self.editingFrameEnds) : rect.maxY
         return (NSRect(x: rect.minX, y: top, width: rect.width, height: bottom - top), cutTop || cutBottom)
+    }
+
+    // MARK: - Preview while ⌘ is held
+
+    /// The framed block shown rendered while ⌘ is held alone: its lines reveal nothing, so it looks as it does with
+    /// the selection elsewhere. The text and the selection stay as they are.
+    private(set) var previewed: FramedBlock?
+    private var heldCommand = HeldCommand()
+    private var heldCommandTimer: Timer?
+    private var eventMonitor: Any?
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        guard eventMonitor == nil else { return }
+        eventMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] event in
+            self?.heldCommandSaw(event)
+            return event
+        }
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
+        eventMonitor = nil
+        heldCommand.reset()
+        heldCommandChanged()
+    }
+
+    /// Follows ⌘ through the app's events before they are handled: a key or a click anywhere spends the press and
+    /// ends the preview first, so the key or click then acts on the block as markdown.
+    func heldCommandSaw(_ event: NSEvent) {
+        switch event.type {
+        case .flagsChanged:
+            guard let window = view.window, event.window === window else { return }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let others = !flags.intersection([.shift, .option, .control, .function]).isEmpty
+            heldCommand.modifiersChanged(
+                command: flags.contains(.command), others: others, at: ProcessInfo.processInfo.systemUptime)
+        default:
+            heldCommand.otherInput()
+        }
+        heldCommandChanged()
+    }
+
+    private func heldCommandChanged() {
+        switch heldCommand.phase {
+        case .waiting(let since):
+            guard heldCommandTimer == nil else { break }
+            let wait = max(0, since + HeldCommand.delay - ProcessInfo.processInfo.systemUptime)
+            let timer = Timer(timeInterval: wait + 0.005, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.heldCommandTimerFired() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            heldCommandTimer = timer
+        case .showing:
+            break
+        case .idle, .spent:
+            stopHeldCommandTimer()
+        }
+        if !heldCommand.shows { endPreview() }
+    }
+
+    private func heldCommandTimerFired() {
+        heldCommandTimer = nil
+        if heldCommand.tick(at: ProcessInfo.processInfo.systemUptime) {
+            startPreview()
+        } else {
+            heldCommandChanged()
+        }
+    }
+
+    private func stopHeldCommandTimer() {
+        heldCommandTimer?.invalidate()
+        heldCommandTimer = nil
+    }
+
+    /// Shows the block being edited rendered, when it is the one framed block and can be: display math, a table, a
+    /// `math` or `mermaid` block, in the styled view with the keys in the text.
+    private func startPreview() {
+        guard previewed == nil, mode == .styled, !showsSource, !textView.hasMarkedText(), !rest.isResting,
+              view.window?.firstResponder === textView, framedBlocks.count == 1, let block = framedBlocks.first,
+              let storage = textView.textStorage, let rendering = applier.rendering, rendering.version == version,
+              rendering.utf16Length == storage.length, BlockPreview.isPreviewable(block, in: rendering.plan),
+              selectionLies(in: block)
+        else { return }
+        previewed = block
+        showsCaret(false)
+        showSelectionReveal(keeping: Self.lineAbove(block))
+    }
+
+    /// Shows the previewed block as markdown again, its top line where it was.
+    private func endPreview() {
+        guard let block = previewed else { return }
+        previewed = nil
+        showsCaret(true)
+        showSelectionReveal(keeping: Self.lineAbove(block))
+    }
+
+    /// A character of the line above `block`, which the block changing height never moves; the block's own start
+    /// when it starts the text.
+    private static func lineAbove(_ block: FramedBlock) -> Int {
+        max(0, block.lines.location - 1)
+    }
+
+    /// Whether every selected range lies inside the lines of `block`.
+    private func selectionLies(in block: FramedBlock) -> Bool {
+        textView.selectedRanges.map(\.rangeValue).allSatisfy {
+            $0.location >= block.lines.location && NSMaxRange($0) <= block.lines.end + 1
+        }
+    }
+
+    /// The caret is drawn in ink, or not at all while the block it is in shows rendered.
+    private func showsCaret(_ shows: Bool) {
+        textView.insertionPointColor = shows ? applier.theme.ink : .clear
+    }
+
+    /// The hint at the top right of a framed block that holding ⌘ previews: the code fill's label colour over code.
+    private func previewHint(code: Bool) -> NSAttributedString {
+        let theme = applier.theme
+        return NSAttributedString(string: String(localized: "Hold ⌘ to preview"), attributes: [
+            .font: NSFont.systemFont(ofSize: Self.previewHintSize),
+            .foregroundColor: code ? theme.codeLabel : theme.muted,
+        ])
+    }
+
+    static let previewHintSize: CGFloat = 11
+    /// Room kept between the end of the block's first line and the hint beside it.
+    static let previewHintGap: CGFloat = 12
+    /// Room between the hint above a frame and the frame's top edge.
+    static let previewHintLift: CGFloat = 3
+
+    /// Where the hint of size `size` sits for `block`, framed by `frame`, in text view coordinates: at the right end
+    /// of the block's first line, where a code block writes its language, when that line leaves room for it;
+    /// otherwise just above the frame's top edge, right-aligned with the text, so it never covers the block's text.
+    private func previewHintOrigin(_ size: NSSize, block: FramedBlock, frame: NSRect) -> NSPoint {
+        let code = block.kind == .code
+        // The code fill lies 1 point inside the frame; the text column, the frame's side room inside it.
+        let right = code ? frame.maxX - 1 - BlockLayoutFragment.languageLabelRight : frame.maxX - Self.editingFrameSides
+        let above = NSPoint(x: right - size.width, y: frame.minY - Self.previewHintLift - size.height)
+        guard let layout = textView.textLayoutManager, let content = layout.textContentManager,
+              let start = content.location(content.documentRange.location, offsetBy: block.lines.location),
+              let fragment = layout.textLayoutFragment(for: start), let line = fragment.textLineFragments.first
+        else { return above }
+        let origin = textView.textContainerOrigin
+        let lineTop = origin.y + fragment.layoutFragmentFrame.minY + line.typographicBounds.minY
+        let lineText = line.attributedString.string as NSString
+        var end = NSMaxRange(line.characterRange)
+        while end > line.characterRange.location, [10, 13].contains(lineText.character(at: end - 1)) { end -= 1 }
+        let textEnd = origin.x + fragment.layoutFragmentFrame.minX + line.typographicBounds.minX
+            + line.locationForCharacter(at: end).x
+        let top = code
+            ? frame.minY + 1 + BlockLayoutFragment.languageLabelTop
+            : (lineTop + line.typographicBounds.height / 2 - size.height / 2).rounded()
+        guard textEnd + Self.previewHintGap <= right - size.width else { return above }
+        return NSPoint(x: right - size.width, y: top)
     }
 
     /// The smallest range holding every range of `ranges`; nil when there is none.

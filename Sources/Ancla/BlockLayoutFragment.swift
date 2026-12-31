@@ -275,6 +275,8 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
     static let codeCornerRadius: CGFloat = 3
     static let codeSpanPadding: CGFloat = 4
     static let languageLabelTop: CGFloat = 6
+    /// Room between the language label and the right edge of the code fill.
+    static let languageLabelRight: CGFloat = 10
 
     static func isDecorated(_ paragraph: NSTextParagraph) -> Bool {
         let text = paragraph.attributedString
@@ -395,7 +397,7 @@ final class BlockLayoutFragment: NSTextLayoutFragment {
             .font: NSFont.systemFont(ofSize: 11), .foregroundColor: code.labelColor,
         ])
         let size = label.size()
-        drawText(label, at: CGPoint(x: rect.maxX - 10 - size.width, y: rect.minY + Self.languageLabelTop), in: context)
+        drawText(label, at: CGPoint(x: rect.maxX - Self.languageLabelRight - size.width, y: rect.minY + Self.languageLabelTop), in: context)
     }
 
     /// Draws `notice` on one line under `block`, cut short with an ellipsis when wider than the column.

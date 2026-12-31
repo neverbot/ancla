@@ -69,7 +69,7 @@ enum SnapshotMode {
 
     static var steps: [Step] {
         let documentation = only.contains { $0.hasPrefix("docs") } ? docs : []
-        return start + editing + formatting + blocks + frames + tables + math + diagrams + scrolling + source + links + panels + noteList + search + tags + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
+        return start + editing + formatting + blocks + frames + preview + tables + math + diagrams + scrolling + source + links + panels + noteList + search + tags + quickOpen + watching + encodings + imageAdding + looks + git + gitAccount
             + (gitClones != nil ? gitPull + gitAutoSave : [])
             + (PerfProbe.isRequested ? [perf] : [])
             + (memoryNote != nil ? [memory] : [])
@@ -637,6 +637,176 @@ enum SnapshotMode {
                       "the frame ends just below the table's last row")
             },
         ]
+    }
+
+    /// Holding ⌘ alone shows the block being edited rendered in place; the frame of a block that can show so carries
+    /// a hint that never covers the block's text. ⌘ pressed with a key or a click shows nothing.
+    private static var preview: [Step] {
+        let places: [(String, String, Appearance, Bool)] = [
+            ("diagram", "Sow -->", .day, true), ("diagram-night", "Sow -->", .night, true),
+            ("math", "times n", .day, true), ("table", "| North | **", .day, true),
+            ("table-long", "| North | Roses |", .day, true), ("math-long", "b_i +", .day, true),
+            ("math-invalid", "frac{4", .day, true), ("code", "let beds", .day, false),
+        ]
+        // Blocks low in the note are shown from the long table.
+        let low: Set<String> = ["math-invalid", "code"]
+        return places.flatMap { place, text, appearance, hinted in
+            let from = low.contains(place) ? "| Bed | Plants growing" : "# Preview"
+            return [
+                note("preview-\(place)-hint", "preview.md") { controller in
+                    await look(appearance: appearance)
+                    await showPreviewNote(controller, caret: text, from: from)
+                    let step = "preview-\(place)-hint"
+                    let frames = controller.editor.textView.editingFrames
+                    let hints = frames.compactMap(\.hint).count
+                    check(frames.count == 1 && hints == (hinted ? 1 : 0), step,
+                          "1 frame, \(hinted ? 1 : 0) hint, found \(frames.count) and \(hints)")
+                    checkHintClear(controller.editor, step)
+                },
+                note("preview-\(place)-held", "preview.md") { controller in
+                    await look(appearance: appearance)
+                    await showPreviewNote(controller, caret: text, from: from)
+                    let step = "preview-\(place)-held"
+                    let editor = controller.editor
+                    let selection = editor.textView.selectedRange()
+                    let top = editor.textView.visibleRect.minY
+                    await holdCommand(editor)
+                    let held = editor.textView.visibleRect.minY
+                    check(held == top, step, "the page stays in place (top \(top), held \(held))")
+                    await waitUntil(seconds: 10) { !editor.diagrams.isBusy }
+                    await settle(editor)
+                    try? await Task.sleep(for: .milliseconds(200))
+                    let shown = editor.previewed != nil
+                    let frames = editor.textView.editingFrames.count
+                    check(shown == hinted && (frames == 0) == hinted, step,
+                          "previewed \(shown), \(frames) frame(s)")
+                    let file = controller.session.onDisk.map { String(decoding: $0, as: UTF8.self) }
+                    check(file == editor.textView.string, step, "the text is the file's, unchanged")
+                    check(editor.textView.selectedRange() == selection, step, "the caret stays where it was")
+                },
+            ]
+        } + [
+            note("preview-released", "preview.md", snaps: false) { controller in
+                let editor = controller.editor
+                await showPreviewNote(controller, caret: "Sow -->")
+                let selection = editor.textView.selectedRange()
+                let before = editor.textView.editingFrames.first?.rect
+                await holdCommand(editor)
+                editor.heldCommandSaw(flagsEvent(editor, []))
+                await settle(editor)
+                let after = editor.textView.editingFrames.first?.rect
+                check(editor.previewed == nil && editor.textView.selectedRange() == selection && before == after,
+                      "preview-released", "the source shows again with the caret and frame where they were")
+            },
+            note("preview-shortcut", "preview.md", snaps: false) { controller in
+                let editor = controller.editor
+                await showPreviewNote(controller, caret: "Sow -->")
+                editor.heldCommandSaw(flagsEvent(editor, .command))
+                if let key = NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                    windowNumber: editor.view.window?.windowNumber ?? 0, context: nil, characters: "s",
+                    charactersIgnoringModifiers: "s", isARepeat: false, keyCode: 1) {
+                    editor.heldCommandSaw(key)
+                }
+                try? await Task.sleep(for: .milliseconds(600))
+                check(editor.previewed == nil, "preview-shortcut", "⌘S held on shows nothing")
+                editor.heldCommandSaw(flagsEvent(editor, []))
+            },
+            note("preview-click", "preview.md", snaps: false) { controller in
+                let editor = controller.editor
+                await showPreviewNote(controller, caret: "Sow -->")
+                await holdCommand(editor)
+                let shown = editor.previewed != nil
+                if let click = NSEvent.mouseEvent(
+                    with: .leftMouseDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                    windowNumber: editor.view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1,
+                    pressure: 1) {
+                    editor.heldCommandSaw(click)
+                }
+                await settle(editor)
+                check(shown && editor.previewed == nil && editor.textView.editingFrames.count == 1, "preview-click",
+                      "a click ends the preview at once")
+                editor.heldCommandSaw(flagsEvent(editor, []))
+            },
+            note("preview-typing", "preview.md", snaps: false) { controller in
+                let editor = controller.editor
+                await showPreviewNote(controller, caret: "Sow -->")
+                await holdCommand(editor)
+                let shown = editor.previewed != nil
+                if let key = NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: editor.view.window?.windowNumber ?? 0, context: nil, characters: "x",
+                    charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7) {
+                    editor.heldCommandSaw(key)
+                    editor.textView.keyDown(with: key)
+                }
+                await settle(editor)
+                let typed = editor.textView.string.contains("Soxw -->")
+                check(shown && editor.previewed == nil && typed, "preview-typing",
+                      "a key ends the preview and types in the source")
+            },
+            note("preview-source-view", "preview.md", snaps: false) { controller in
+                let editor = controller.editor
+                await showPreviewNote(controller, caret: "Sow -->")
+                editor.setMode(.source)
+                await settle(editor)
+                await holdCommand(editor)
+                let hints = editor.textView.editingFrames.compactMap(\.hint).count
+                check(editor.previewed == nil && hints == 0, "preview-source-view", "no hint and no preview in source")
+                editor.heldCommandSaw(flagsEvent(editor, []))
+            },
+        ]
+    }
+
+    /// Opens the preview note at its top with the caret two characters into `caret`.
+    private static func showPreviewNote(
+        _ controller: NoteWindowController, caret: String, from: String = "# Preview"
+    ) async {
+        await showDiagrams(controller, from: from, caret: caret)
+    }
+
+    /// A change of the modifier keys to `flags` in the editor's window.
+    private static func flagsEvent(_ editor: EditorViewController, _ flags: NSEvent.ModifierFlags) -> NSEvent {
+        NSEvent.keyEvent(
+            with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: 0,
+            windowNumber: editor.view.window?.windowNumber ?? 0, context: nil, characters: "",
+            charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55)!
+    }
+
+    /// Holds ⌘ alone past the delay.
+    private static func holdCommand(_ editor: EditorViewController) async {
+        editor.heldCommandSaw(flagsEvent(editor, .command))
+        try? await Task.sleep(for: .milliseconds(Int(HeldCommand.delay * 1000) + 150))
+        await settle(editor)
+    }
+
+    /// Checks that no hint drawn covers a line of text on the page.
+    private static func checkHintClear(_ editor: EditorViewController, _ step: String) {
+        let textView = editor.textView
+        let hints = textView.editingFrames.compactMap(\.hintRect)
+        guard !hints.isEmpty, let layout = textView.textLayoutManager else { return }
+        let origin = textView.textContainerOrigin
+        var covered: [String] = []
+        layout.enumerateTextLayoutFragments(from: layout.documentRange.location, options: [.ensuresLayout]) { fragment in
+            let frame = fragment.layoutFragmentFrame
+            for line in fragment.textLineFragments {
+                let text = line.attributedString.string as NSString
+                var end = NSMaxRange(line.characterRange)
+                while end > line.characterRange.location, [10, 13].contains(text.character(at: end - 1)) { end -= 1 }
+                guard end > line.characterRange.location else { continue }
+                let left = origin.x + frame.minX + line.typographicBounds.minX
+                let right = left + line.locationForCharacter(at: end).x
+                let rect = NSRect(
+                    x: left, y: origin.y + frame.minY + line.typographicBounds.minY,
+                    width: right - left, height: line.typographicBounds.height)
+                if hints.contains(where: { $0.intersects(rect) }) {
+                    covered.append(text.substring(with: NSRange(location: line.characterRange.location,
+                                                                length: end - line.characterRange.location)))
+                }
+            }
+            return true
+        }
+        check(covered.isEmpty, step, "the hint covers no text: \(covered)")
     }
 
     private static var tables: [Step] {
