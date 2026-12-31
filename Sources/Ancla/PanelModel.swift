@@ -62,8 +62,8 @@ struct PanelFonts: Equatable {
     }
 }
 
-/// What the side panels of one window show, and whether they are open. Whether a panel is pinned is shared by
-/// every window and kept in the preferences.
+/// What the side panels of one window show, and whether they are open. Whether a panel is pinned, and whether it was
+/// left open, is shared by every window and kept in the preferences.
 @Observable @MainActor
 final class PanelModel {
     var leftVisible = false
@@ -137,8 +137,8 @@ final class PanelModel {
         self.preferences = preferences
         colors = PanelColors(theme)
         fonts = PanelFonts(theme)
-        leftVisible = preferences.leftPanelPinned
-        rightVisible = preferences.rightPanelPinned
+        leftVisible = preferences.leftPanelOpensOpen
+        rightVisible = preferences.rightPanelOpensOpen
         expandAncestors()
         followAllFilesSetting()
     }
@@ -163,12 +163,16 @@ final class PanelModel {
         side == .left ? leftVisible : rightVisible
     }
 
-    func setVisible(_ side: PanelSide, _ visible: Bool) {
+    /// Opens or closes a panel. The user opening or closing it is remembered for the windows opened next; a floating
+    /// panel hidden because typing resumed or the page was clicked (`remembered` false) is not.
+    func setVisible(_ side: PanelSide, _ visible: Bool, remembered: Bool = true) {
         switch side {
         case .left:
             leftVisible = visible
+            if remembered { preferences.leftPanelOpen = visible }
         case .right:
             rightVisible = visible
+            if remembered { preferences.rightPanelOpen = visible }
         }
     }
 

@@ -321,7 +321,7 @@ final class PanelHost: NSViewController {
     func closeFloating() -> Bool {
         var closed = false
         for side in [PanelSide.left, .right] where placements[side] == .floating {
-            model.setVisible(side, false)
+            model.setVisible(side, false, remembered: false)
             closed = true
         }
         if closed { update(animated: true) }

@@ -53,7 +53,7 @@ A note chosen in the note list or through a link opens in the same window, in pl
 - **Backlinks** (⌘2) shows the notes that link to the open one, with the lines around each link.
 - **Tags** (⌘3) lists the tags of the notes. See [Tags and search](tags-and-search.md).
 
-Each panel floats over the page or stays pinned beside it. A pinned panel takes the width its edge is dragged to.
+Each panel floats over the page or stays pinned beside it. A pinned panel takes the width its edge is dragged to. A new window shows a pinned panel open or closed as it was last left; a floating panel starts closed.
 
 ![The note list pinned beside a note, the open note marked in the list](shots/writing-panels.png)
 

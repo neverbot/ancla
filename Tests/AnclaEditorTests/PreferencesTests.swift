@@ -117,6 +117,42 @@ import Testing
         #expect(third.rightPanelPinned)
     }
 
+    @Test func pinnedPanelsStartOpen() {
+        let preferences = Preferences(defaults: defaults())
+        #expect(preferences.leftPanelOpen)
+        #expect(preferences.rightPanelOpen)
+        #expect(!preferences.leftPanelOpensOpen)
+        preferences.leftPanelPinned = true
+        #expect(preferences.leftPanelOpensOpen)
+        #expect(!preferences.rightPanelOpensOpen)
+    }
+
+    @Test func remembersClosedPanels() {
+        let store = defaults()
+        let first = Preferences(defaults: store)
+        first.leftPanelPinned = true
+        first.rightPanelPinned = true
+        first.leftPanelOpen = false
+        let second = Preferences(defaults: store)
+        #expect(!second.leftPanelOpen)
+        #expect(second.rightPanelOpen)
+        #expect(!second.leftPanelOpensOpen)
+        #expect(second.rightPanelOpensOpen)
+        second.leftPanelOpen = true
+        second.rightPanelOpen = false
+        let third = Preferences(defaults: store)
+        #expect(third.leftPanelOpensOpen)
+        #expect(!third.rightPanelOpensOpen)
+    }
+
+    @Test func floatingPanelsLeftOpenStartClosed() {
+        let preferences = Preferences(defaults: defaults())
+        preferences.leftPanelOpen = true
+        preferences.rightPanelOpen = true
+        #expect(!preferences.leftPanelOpensOpen)
+        #expect(!preferences.rightPanelOpensOpen)
+    }
+
     @Test func savingDefaults() {
         let preferences = Preferences(defaults: defaults())
         #expect(preferences.autoSave)

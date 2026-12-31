@@ -2078,6 +2078,48 @@ enum SnapshotMode {
             let open = controller.panels.model.leftVisible && controller.panels.model.rightVisible
             print("snapshot: panels-pinned-after-typing: panels open \(open)")
         },
+        // A pinned panel closed with its key stays closed in the next window; one left open opens there.
+        note("panels-pinned-closed-new-window", "guides/setup.md", window: { _ in workspace?.windows["compost.md"]?.window }) { controller in
+            let step = "panels-pinned-closed-new-window"
+            await pinPanels(controller, sides: [.left])
+            controller.togglePanel(.left)
+            try? await Task.sleep(for: .milliseconds(300))
+            let next = await openWindow("compost.md")
+            let open = next?.panels.model.isVisible(.left)
+            print("snapshot: \(step): note list open in the new window \(open.map { "\($0)" } ?? "no window")")
+            check(open == false, step, "the note list opens closed")
+        },
+        note("panels-pinned-open-new-window", "guides/setup.md", window: { _ in workspace?.windows["compost.md"]?.window }) { controller in
+            let step = "panels-pinned-open-new-window"
+            await pinPanels(controller, sides: [.left])
+            // Typing leaves a pinned panel open.
+            type(" ", in: controller)
+            await settle(controller.editor)
+            let next = await openWindow("compost.md")
+            let open = next?.panels.model.isVisible(.left)
+            print("snapshot: \(step): note list open in the new window \(open.map { "\($0)" } ?? "no window")")
+            check(open == true, step, "the note list opens open")
+            check(next?.panels.model.isPinned(.left) == true, step, "the note list is pinned")
+        },
+        // A floating panel left open, and one hidden by typing, start closed in the next window.
+        note("panels-floating-new-window", "guides/setup.md", snaps: false) { controller in
+            let step = "panels-floating-new-window"
+            openPanels(controller, sides: [.left])
+            try? await Task.sleep(for: .milliseconds(300))
+            let next = await openWindow("compost.md")
+            check(next?.panels.model.isVisible(.left) == false, step, "the floating note list opens closed")
+            if let next {
+                await pinPanels(next, sides: [.left])
+                next.panels.model.onTogglePin?(.left)
+                type(" ", in: next)
+                await settle(next.editor)
+                check(next.panels.model.isVisible(.left) == false, step, "typing hides the floating note list")
+                next.panels.model.onTogglePin?(.left)
+                let third = await openWindow("readme.md")
+                check(third?.panels.model.isVisible(.left) == true, step,
+                      "pinned again, it opens open: hiding while typing is not closing")
+            }
+        },
         note("panels-pinned-minimum", "guides/setup.md") { controller in
             await pinPanels(controller)
             guard let window = controller.window else { return }
@@ -4227,6 +4269,16 @@ enum SnapshotMode {
         try? await Task.sleep(for: .milliseconds(300))
     }
 
+    /// Opens `path` in a window of its own, placed as the step's windows are, and returns it once its text is styled.
+    private static func openWindow(_ path: String) async -> NoteWindowController? {
+        workspace?.openNote(path: path)
+        guard let controller = workspace?.windows[path] else { return nil }
+        if let window = controller.window { place(window) }
+        await settle(controller.editor)
+        try? await Task.sleep(for: .milliseconds(300))
+        return controller
+    }
+
     /// Pins both panels and closes them, so the next open places them as pinned panels.
     private static func pinPanelsClosed(_ controller: NoteWindowController) async {
         await pinPanels(controller)
@@ -4898,6 +4950,8 @@ enum SnapshotMode {
         let preferences = workspace.preferences
         preferences.leftPanelPinned = false
         preferences.rightPanelPinned = false
+        preferences.leftPanelOpen = true
+        preferences.rightPanelOpen = true
         preferences.leftPanelWidth = PanelFit.defaultPanelWidth
         preferences.rightPanelWidth = PanelFit.defaultPanelWidth
         preferences.commitName = nil

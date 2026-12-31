@@ -18,6 +18,8 @@ public final class Preferences {
         static let textScale = "textScale"
         static let leftPanelPinned = "leftPanelPinned"
         static let rightPanelPinned = "rightPanelPinned"
+        static let leftPanelOpen = "leftPanelOpen"
+        static let rightPanelOpen = "rightPanelOpen"
         static let leftPanelWidth = "leftPanelWidth"
         static let rightPanelWidth = "rightPanelWidth"
         static let commitName = "commitName"
@@ -79,6 +81,23 @@ public final class Preferences {
     public var rightPanelPinned: Bool {
         didSet { store(rightPanelPinned, for: Key.rightPanelPinned) }
     }
+
+    /// The note list was left open, the last time it was opened or closed in any window.
+    public var leftPanelOpen: Bool {
+        didSet { store(leftPanelOpen, for: Key.leftPanelOpen) }
+    }
+
+    /// The backlinks panel was left open, the last time it was opened or closed in any window.
+    public var rightPanelOpen: Bool {
+        didSet { store(rightPanelOpen, for: Key.rightPanelOpen) }
+    }
+
+    /// A new window opens with the note list open: it is pinned and was left open. A floating panel starts closed,
+    /// so it never covers the page of a window just opened.
+    public var leftPanelOpensOpen: Bool { leftPanelPinned && leftPanelOpen }
+
+    /// A new window opens with the backlinks open: they are pinned and were left open.
+    public var rightPanelOpensOpen: Bool { rightPanelPinned && rightPanelOpen }
 
     /// The width of the note list, in points, always inside the range `PanelFit` allows.
     public var leftPanelWidth: Double {
@@ -182,6 +201,8 @@ public final class Preferences {
         clampedTextScale = TextScale.clamped(storedScale ?? TextScale.standard)
         leftPanelPinned = defaults.bool(forKey: Key.leftPanelPinned)
         rightPanelPinned = defaults.bool(forKey: Key.rightPanelPinned)
+        leftPanelOpen = defaults.object(forKey: Key.leftPanelOpen) as? Bool ?? true
+        rightPanelOpen = defaults.object(forKey: Key.rightPanelOpen) as? Bool ?? true
         leftWidth = PanelFit.clampedWidth(
             defaults.object(forKey: Key.leftPanelWidth) as? Double ?? PanelFit.defaultPanelWidth)
         rightWidth = PanelFit.clampedWidth(
