@@ -153,7 +153,7 @@
 "Terminal command" = "Comando de Terminal";
 "Note list" = "Lista de notas";
 "Show all files" = "Mostrar todos los archivos";
-"Files that are not notes show dimmed. A click opens one in its default app." = "Los archivos que no son notas se ven atenuados. Un clic abre uno en su app predeterminada.";
+"Files that are not notes show dimmed. A double click opens one in its default app." = "Los archivos que no son notas se ven atenuados. Un doble clic abre uno en su app predeterminada.";
 "Run this line once in Terminal; it asks for your password. Then “ancla <folder>” opens a folder in Ancla, and “ancla” alone opens the current one." = "Ejecuta esta línea una vez en Terminal; te pedirá tu contraseña. Después, “ancla <carpeta>” abre una carpeta en Ancla, y “ancla”, sin más, abre la carpeta actual.";
 "Move Ancla to the folder where you keep it, for example Applications, then open it again to link the command." = "Mueve Ancla a la carpeta donde la guardes, por ejemplo Aplicaciones, y ábrela de nuevo para enlazar el comando.";
 "Theme" = "Tema";

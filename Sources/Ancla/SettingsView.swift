@@ -73,7 +73,7 @@ private struct GeneralSettings: View {
         SettingsGrid.pane {
             SettingsGrid.row(
                 String(localized: "Note list"),
-                help: String(localized: "Files that are not notes show dimmed. A click opens one in its default app."),
+                help: String(localized: "Files that are not notes show dimmed. A double click opens one in its default app."),
                 helpIndent: SettingsGrid.checkboxIndent
             ) {
                 Toggle(String(localized: "Show all files"), isOn: showsAllFiles)
