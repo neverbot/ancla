@@ -50,7 +50,7 @@ enum SettingsPane: String, CaseIterable {
         case .general:
             GeneralSettings(
                 preferences: workspace.preferences, command: OpenCommand.linkCommand(app: SnapshotMode.appURL),
-                copy: Pasteboard.copy)
+                isTranslocated: OpenCommand.isTranslocated(app: SnapshotMode.appURL), copy: Pasteboard.copy)
         case .appearance: AppearanceSettings(preferences: workspace.preferences, workspace: workspace)
         case .editor: EditorSettings(preferences: workspace.preferences)
         case .saving: SavingSettings(preferences: workspace.preferences)
@@ -60,10 +60,12 @@ enum SettingsPane: String, CaseIterable {
 }
 
 /// Whether the note list shows every file, and the line that links the `ancla` command inside this copy of the app
-/// into the `PATH`, with a button that copies it.
+/// into the `PATH`, with a button that copies it. An app running from a temporary copy shows how to install it
+/// instead, since a link into that copy breaks once the app quits.
 private struct GeneralSettings: View {
     let preferences: Preferences
     let command: String
+    let isTranslocated: Bool
     /// Puts the text on the clipboard.
     let copy: (String) -> Void
 
@@ -77,16 +79,24 @@ private struct GeneralSettings: View {
                 Toggle(String(localized: "Show all files"), isOn: showsAllFiles)
             }
             SettingsGrid.separator
-            SettingsGrid.row(
-                String(localized: "Terminal command"),
-                help: String(localized: "Run this line once in Terminal; it asks for your password. Then “ancla <folder>” opens a folder in Ancla, and “ancla” alone opens the current one.")
-            ) {
-                Text(verbatim: command)
-                    .font(.system(size: 11, design: .monospaced))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: SettingsGrid.controlWidth, alignment: .leading)
-                Button(String(localized: "Copy")) { copy(command) }
+            if isTranslocated {
+                SettingsGrid.row(String(localized: "Terminal command")) {
+                    SettingsGrid.helpText(
+                        String(localized: "Move Ancla to the folder where you keep it, for example Applications, then open it again to link the command."))
+                        .frame(width: SettingsGrid.controlWidth, alignment: .leading)
+                }
+            } else {
+                SettingsGrid.row(
+                    String(localized: "Terminal command"),
+                    help: String(localized: "Run this line once in Terminal; it asks for your password. Then “ancla <folder>” opens a folder in Ancla, and “ancla” alone opens the current one.")
+                ) {
+                    Text(verbatim: command)
+                        .font(.system(size: 11, design: .monospaced))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: SettingsGrid.controlWidth, alignment: .leading)
+                    Button(String(localized: "Copy")) { copy(command) }
+                }
             }
         }
     }
@@ -408,7 +418,7 @@ enum SettingsGrid {
     }
 
     /// Explanatory text, wrapping within the control column.
-    private static func helpText(_ text: String) -> some View {
+    static func helpText(_ text: String) -> some View {
         Text(verbatim: text)
             .font(.system(size: 11))
             .foregroundStyle(.secondary)

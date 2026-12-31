@@ -98,6 +98,25 @@ private final class OpenRun: @unchecked Sendable {
         #expect(odd.contains(#""/Users/someone/My \"Apps\" \$1/Ancla.app/Contents/SharedSupport/bin/ancla""#))
     }
 
+    @Test func translocatedAppIsDetected() {
+        let underPrivate = OpenCommand.isTranslocated(
+            app: URL(fileURLWithPath: "/private/var/folders/xy/abc123/T/AppTranslocation/0A1B2C3D/d/Ancla.app"))
+        let short = OpenCommand.isTranslocated(
+            app: URL(fileURLWithPath: "/var/folders/xy/abc123/T/AppTranslocation/0A1B2C3D/d/Ancla.app"))
+        let installed = OpenCommand.isTranslocated(app: URL(fileURLWithPath: "/Applications/Ancla.app"))
+        let downloads = OpenCommand.isTranslocated(app: URL(fileURLWithPath: "/Users/someone/Downloads/Ancla.app"))
+        let elsewhere = OpenCommand.isTranslocated(
+            app: URL(fileURLWithPath: "/Users/someone/AppTranslocation/Ancla.app"))
+        let lookalike = OpenCommand.isTranslocated(
+            app: URL(fileURLWithPath: "/private/var/folders/xy/abc123/T/AppTranslocations/Ancla.app"))
+        #expect(underPrivate)
+        #expect(short)
+        #expect(!installed)
+        #expect(!downloads)
+        #expect(!elsewhere)
+        #expect(!lookalike)
+    }
+
     @Test func opensTheCurrentFolder() async {
         let run = OpenRun()
         let status = await OpenCommand.run([], environment: run.environment(items: ["/Users/someone/notes": .folder]))

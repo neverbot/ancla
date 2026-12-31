@@ -2969,6 +2969,11 @@ enum SnapshotMode {
                 await look(appearance: .night)
                 await showSettings(.general, step: "settings-general-night")
             },
+            // An app run from the temporary copy macOS makes of a download shows how to install it, no command.
+            app("settings-general-translocated", window: { appDelegate?.settings?.window }) {
+                shownAppURL = URL(fileURLWithPath: "/private/var/folders/xy/abc123/T/AppTranslocation/0A1B2C3D/d/Ancla.app")
+                await showSettings(.general, step: "settings-general-translocated")
+            },
             app("settings-appearance-day", window: { appDelegate?.settings?.window }) {
                 await showSettings(.appearance, step: "settings-appearance-day")
             },
@@ -5093,7 +5098,7 @@ enum SnapshotMode {
         workspace.dismissSheet()
         workspace.signInFlow = nil
         shownAppURL = nil
-        appDelegate?.settings?.close()
+        appDelegate?.discardSettings()
         for controller in workspace.windows.values {
             controller.quickOpen.close(restoringFocus: false)
             controller.editor.hideHoverLabel()

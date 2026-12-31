@@ -115,6 +115,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if settings == nil { settings = SettingsWindowController(workspace: workspace) }
         settings?.showWindow(nil)
     }
+
+    /// Closes the Settings window and forgets it, so the next one is built afresh. Snapshot steps change where the
+    /// app says it is, which Settings reads when it is built.
+    func discardSettings() {
+        settings?.close()
+        settings = nil
+    }
     @objc func newNote(_ sender: Any?) {
         keyNoteWindow?.newNoteBesideCurrent()
     }

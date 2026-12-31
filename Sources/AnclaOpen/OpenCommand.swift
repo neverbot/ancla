@@ -108,6 +108,14 @@ public enum OpenCommand {
         return "sudo mkdir -p \(linkFolder) && sudo ln -sf \(shellQuoted(helper)) \(link)"
     }
 
+    /// Whether macOS runs the app at `app` from a temporary read-only copy, as it does for an app opened where it was
+    /// downloaded. A link into that copy stops working once the app quits.
+    public static func isTranslocated(app: URL) -> Bool {
+        let path = app.standardizedFileURL.path
+        guard path.hasPrefix("/private/var/folders/") || path.hasPrefix("/var/folders/") else { return false }
+        return app.standardizedFileURL.pathComponents.contains("AppTranslocation")
+    }
+
     /// `text` in double quotes, with the characters the shell reads inside them escaped.
     static func shellQuoted(_ text: String) -> String {
         var quoted = "\""
