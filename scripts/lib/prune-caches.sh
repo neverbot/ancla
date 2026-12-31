@@ -5,7 +5,8 @@
 #   ModuleCache.noindex            clang's module cache, one folder per compiler context.
 #
 # Reads leave no trace: APFS does not update access times when a file is read, and touching a module would change
-# the file stamps the build compares and could make it compile again. "Used" is therefore read from what the build writes:
+# the file stamps the build compares and could make it compile again. "Used" is therefore read from what the build
+# writes:
 #   - A precompiled system module is used while a module map of the build (`<target>-dependencies-<n>.json` under
 #     Intermediates.noindex, written by every compile of a target with the exact module files that compile loads)
 #     names it. Each run records the names it finds as empty marker files in `.build/module-use/`, so a module
