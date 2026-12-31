@@ -531,9 +531,19 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         guard previousNotice == nil, session.notice == nil, let storage = textView.textStorage else {
             let location = currentLocation()
             let wasResting = rest.isResting
+            let selection = textView.selectedRange()
+            let kept = previousNotice?.hidesText == true ? nil : keptPlace()
+            let old = NSString(string: textView.string)
             showSession()
             renderAll()
-            if !wasResting { scroll(to: .location(location)) }
+            guard !wasResting else { return }
+            guard session.notice?.hidesText != true, let kept else {
+                scroll(to: .location(location))
+                return
+            }
+            let change = TextChange(from: old, to: textView.string as NSString)
+            select(Self.mapped(selection, through: change))
+            putBack(kept, through: change)
             return
         }
         hideHoverLabel()
@@ -547,17 +557,25 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
             in: NSRange(location: 0, length: storage.length),
             with: NSAttributedString(string: session.text, attributes: pageAttributes))
         if clearingUndo { textView.undoManager?.removeAllActions() }
+        restore(selection: Self.mapped(selection, through: change), origin: origin)
+        if let kept { putBack(kept, through: change) }
+        renderAll()
+    }
+
+    /// `selection`, in a text replaced by `change`, in the new text.
+    private static func mapped(_ selection: NSRange, through change: TextChange) -> NSRange {
         let start = change.map(selection.location)
         let end = max(change.map(NSMaxRange(selection)), start)
-        restore(selection: NSRange(location: start, length: end - start), origin: origin)
-        // The whole text was laid out again from estimated heights: the kept line goes back to its place now, and
-        // again once the styles, which change heights, are applied.
-        if let kept {
-            let moved = PagePlace(offset: change.map(kept.offset), measure: kept.measure, pageY: kept.pageY)
-            place(moved)
-            pendingPlace = moved
-        }
-        renderAll()
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// Puts the line of `kept`, in a text just replaced by `change`, back where it was on the page. The whole text was
+    /// laid out again from estimated heights: the line goes back now, and again once the styles, which change
+    /// heights, are applied.
+    private func putBack(_ kept: PagePlace, through change: TextChange) {
+        let moved = PagePlace(offset: change.map(kept.offset), measure: kept.measure, pageY: kept.pageY)
+        place(moved)
+        pendingPlace = moved
     }
 
     /// A line and where it is on the page: its top, as `measure` places it, `pageY` points below the top of the
@@ -601,7 +619,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
     }
 
     /// Replaces the text with `bytes`, just written to the note's file, as one undoable edit named `actionName`:
-    /// Undo brings the earlier text back. The selection (clamped) and the scroll position stay.
+    /// Undo brings the earlier text back. The selection follows its text through the change, and the line at the
+    /// caret (the first line on the page when the caret is off it) stays where it was on the page.
     func replaceText(with bytes: Data, actionName: String) {
         guard let storage = textView.textStorage else { return }
         if textView.hasMarkedText() { textView.unmarkText() }
@@ -609,6 +628,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         let text = String(decoding: bytes, as: UTF8.self)
         let selection = textView.selectedRange()
         let origin = scrollView.contentView.bounds.origin
+        let kept = keptPlace()
+        let change = TextChange(from: NSString(string: storage.string), to: text as NSString)
         let all = NSRange(location: 0, length: storage.length)
         textView.breakUndoCoalescing()
         guard textView.shouldChangeText(in: all, replacementString: text) else { return }
@@ -617,7 +638,8 @@ final class EditorViewController: NSViewController, NSTextStorageDelegate, NSTex
         textView.breakUndoCoalescing()
         textView.undoManager?.setActionName(actionName)
         session.adopt(bytes)
-        restore(selection: selection, origin: origin)
+        restore(selection: Self.mapped(selection, through: change), origin: origin)
+        if let kept { putBack(kept, through: change) }
         renderAll()
     }
 

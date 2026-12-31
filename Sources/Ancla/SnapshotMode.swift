@@ -1206,7 +1206,86 @@ enum SnapshotMode {
                 return text.replacingCharacters(in: start..<end, with: "A short line instead.\n\n")
             }
         },
+        // Typed text, then the file changed on disk: Use the File on Disk replaces the text as one edit.
+        note("reloading-file-on-disk", "deleting.md", snaps: false) { controller in
+            let step = "reloading-file-on-disk"
+            let editor = controller.editor
+            let textView = editor.textView
+            await placeCaret(controller, at: "Line 2 of section 5")
+            let original = textView.string
+            type("Typed. ", in: controller)
+            await settle(editor)
+            write(withoutTableOfSection2(original), to: controller.session.path)
+            await waitUntil(seconds: 5) { controller.session.diskNotice != nil }
+            await settle(editor)
+            textView.displayIfNeeded()
+            try? await Task.sleep(for: .milliseconds(300))
+            let anchor = "Line 2 of section 5, plain words"
+            let before = visibleY(editor, at: index(editor, of: anchor))
+            controller.editor.noticeBar.press(String(localized: "Use the File on Disk"))
+            await settle(editor)
+            textView.displayIfNeeded()
+            try? await Task.sleep(for: .milliseconds(500))
+            let after = visibleY(editor, at: index(editor, of: anchor))
+            print("snapshot: \(step): \"\(anchor)\" at \(before), after Use the File on Disk at \(after)")
+            check(textView.string == withoutTableOfSection2(original), step, "the note shows the file's text")
+            check(textView.selectedRange().location == index(editor, of: anchor), step, "the caret stays on its text")
+            check(abs(after - before) < 1, step, "the line stays in place on the page")
+        },
+        // The file rewritten in another encoding, then as UTF-8 again: the text shows read-only with its notice, then
+        // editable, each time where it was.
+        note("reloading-other-encoding", "deleting.md", snaps: false) { controller in
+            let step = "reloading-other-encoding"
+            let editor = controller.editor
+            let textView = editor.textView
+            await placeCaret(controller, at: "Line 2 of section 5")
+            let anchor = "Line 2 of section 5, plain words"
+            let latin = "Caf\u{E9} garden.\n\n" + withoutTableOfSection2(textView.string)
+            for (label, text, bytes) in [
+                ("other encoding", latin, latin.data(using: .isoLatin1)!),
+                ("UTF-8 again", String(latin.dropFirst(14)), Data(latin.dropFirst(14).utf8)),
+            ] {
+                let before = visibleY(editor, at: index(editor, of: anchor))
+                do { try workspace?.files?.write(bytes, to: controller.session.path) } catch { print("snapshot: \(error)") }
+                await waitUntil(seconds: 5) { textView.string == text }
+                await settle(editor)
+                textView.displayIfNeeded()
+                try? await Task.sleep(for: .milliseconds(500))
+                let after = visibleY(editor, at: index(editor, of: anchor))
+                print("snapshot: \(step): \(label): \"\(anchor)\" at \(before), after the reload at \(after), "
+                      + "notice \(controller.session.notice.map { "\($0)" } ?? "none")")
+                check(textView.string == text, step, "\(label): the note shows the file's text")
+                check(textView.selectedRange().location == index(editor, of: anchor), step,
+                      "\(label): the caret stays on its text")
+                check(abs(after - before) < 1, step, "\(label): the line stays in place on the page")
+            }
+        },
     ] }
+
+    /// The deleting note without the table, the line after it and the code block of section 2.
+    private static func withoutTableOfSection2(_ text: String) -> String {
+        let start = text.range(of: "| Bed | Plants | Litres |\n|:----|:------:|-------:|\n| North 2")!.lowerBound
+        let end = text.range(of: "$$\nw_{2}")!.lowerBound
+        return text.replacingCharacters(in: start..<end, with: "A short line instead.\n\n")
+    }
+
+    /// Scrolls the second line of section 5 near the bottom of the page as a scroll wheel does and clicks the caret
+    /// into `text`.
+    private static func placeCaret(_ controller: NoteWindowController, at text: String) async {
+        let editor = controller.editor
+        wheel(editor, to: index(editor, of: "Line 2 of section 5"), below: 380)
+        try? await Task.sleep(for: .milliseconds(1500))
+        if let point = textPoint(editor, at: index(editor, of: text)) { clickPoint(editor.textView, at: point) }
+        await settle(editor)
+        try? await Task.sleep(for: .milliseconds(300))
+    }
+
+    /// Where the line holding the character at `index` is below the top of the text view's visible part, whatever
+    /// the notice bar adds above the page; -1 when it is not laid out.
+    private static func visibleY(_ editor: EditorViewController, at index: Int) -> CGFloat {
+        guard let y = pageY(editor, at: index), let scrollView = editor.textView.enclosingScrollView else { return -1 }
+        return y + scrollView.contentInsets.top
+    }
 
     /// Scrolls the second line of section 5 near the bottom of the page as a scroll wheel does, clicks the caret
     /// into `caret` (or leaves it at the end of the note, off the page), has another program write `rewrite` of the
